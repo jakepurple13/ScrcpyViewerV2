@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.skins
 
 import com.programmersbox.scrcpyviewer.skins.winamp.WinampConversion
 import com.programmersbox.scrcpyviewer.skins.winamp.WinampConverter
+import com.programmersbox.scrcpyviewer.skins.winamp.WinampFiles
 import com.programmersbox.scrcpyviewer.skins.winamp.WinampRow
 import com.programmersbox.scrcpyviewer.skins.winamp.WinampZip
 import kotlinx.coroutines.CancellationException
@@ -23,6 +24,7 @@ import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.extension
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.name
@@ -131,6 +133,18 @@ class SkinRepository(
     private val lastGood = ConcurrentHashMap<Pair<SkinId, Boolean>, ResolvedSkinSpec>()
     private val started = AtomicBoolean(false)
     private val scanLock = Any()
+
+    /** How many packages [readPackage] has unpacked: a test seam for "a clean inbox package is unpacked once". */
+    internal val unpacks = AtomicInteger()
+
+    /** How many times a Winamp zip was scanned; a test seam. */
+    internal val winampScans = AtomicInteger()
+
+    /** The last zip [isWinamp] scanned, kept for the import that follows so one import scans once. */
+    private class Inspected(val source: Path, val size: Long, val modified: Long, val result: Result<WinampFiles?>)
+
+    @Volatile
+    private var inspected: Inspected? = null
     private val imageColors = ConcurrentHashMap<Triple<Path, Long, List<Int>>, Long>()
 
     /** The [imageColors] keys the scan in progress asked for; what it didn't ask for is dropped when it ends. */
@@ -159,12 +173,17 @@ class SkinRepository(
         runCatching {
             if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return
             val stale = Files.list(dir).use { s -> s.filter { it.name.startsWith(".import-") || it.name.startsWith(".replaced-") || it.name.startsWith(EDIT_PREFIX) }.toList() }
+            if (stale.any { it.name.startsWith(".replaced-") }) rescan()
+            val listed = _entries.value.filter { !it.id.isBuiltin }.mapTo(mutableSetOf()) { it.name.lowercase() }
             stale.forEach { leftover ->
                 runCatching {
                     // A skin set aside by a replace that never finished is the only copy: put it back when nothing took its place.
+                    // A crash after the new skin landed leaves the old one's aside too: restoring it would list the name twice.
                     val origin = asideOrigin(leftover.name)
-                    if (origin != null && !Files.exists(dir.resolve(origin), LinkOption.NOFOLLOW_LINKS)) {
+                    val asideName = origin?.let { asideSkinName(leftover) }?.lowercase()
+                    if (origin != null && !Files.exists(dir.resolve(origin), LinkOption.NOFOLLOW_LINKS) && (asideName == null || asideName !in listed)) {
                         Files.move(leftover, dir.resolve(origin))
+                        asideName?.let(listed::add)
                     } else {
                         deleteTree(leftover)
                     }
@@ -173,6 +192,16 @@ class SkinRepository(
             recoverImageSwaps()
         }
     }
+
+    /** The skin name inside an aside (its `skin.json`, or the file itself), or null when it can't be read. */
+    private fun asideSkinName(aside: Path): String? = runCatching {
+        val text = if (Files.isDirectory(aside, LinkOption.NOFOLLOW_LINKS)) {
+            Files.readString(aside.resolve(SKIN_JSON))
+        } else {
+            Files.readString(aside)
+        }
+        (SkinParser.parse(text) as? SkinParse.Ok)?.file?.name
+    }.getOrNull()
 
     /** The skin's own file or folder name inside a `.replaced-<uuid>-<name>` aside, or null for any other name. */
     private fun asideOrigin(asideName: String): String? {
@@ -571,23 +600,55 @@ class SkinRepository(
     /** True for a `.wsz`, and for a `.zip` that looks like a classic Winamp skin rather than a package. */
     fun isWinamp(source: Path): Boolean = when (source.extension.lowercase()) {
         "wsz" -> true
-        "zip" -> WinampZip.looksLikeWinamp(source)
+        "zip" -> inspect(source).getOrNull() != null
         else -> false
+    }
+
+    /** One scan of [source], remembered for the import of the same unchanged file. */
+    private fun inspect(source: Path): Result<WinampFiles?> {
+        val size = runCatching { Files.size(source) }.getOrDefault(-1L)
+        val modified = runCatching { Files.getLastModifiedTime(source).toMillis() }.getOrDefault(-1L)
+        inspected?.takeIf { it.source == source && it.size == size && it.modified == modified }?.let { return it.result }
+        winampScans.incrementAndGet()
+        val result = WinampZip.inspect(source)
+        inspected = Inspected(source, size, modified, result)
+        return result
+    }
+
+    /** The files of the Winamp skin [source]: from the scan [isWinamp] just made, or a new one. */
+    private fun winampFiles(source: Path): Result<WinampFiles> {
+        if (source.extension.equals("zip", ignoreCase = true)) {
+            return inspect(source).mapCatching { it ?: throw IOException("This isn't a Winamp skin.") }
+        }
+        winampScans.incrementAndGet()
+        return WinampZip.read(source)
     }
 
     /**
      * Converts the Winamp skin [source] into `.import-<uuid>`, then installs it as a package is. The skin is named for
-     * the file. Contrast lines over the new pictures are added to the summary; they never refuse the import.
+     * the file, and a name a user skin already has is a [ImportResult.Clash] before anything converts. Contrast lines
+     * over the new pictures are added to the summary; they never refuse the import.
      */
     private fun importWinamp(source: Path, onClash: ClashChoice?, progress: (Float) -> Unit): ImportResult {
         Files.createDirectories(dir)
         val temp = dir.resolve(".import-${UUID.randomUUID()}")
         try {
             Files.createDirectory(temp)
-            val files = WinampZip.read(source).getOrElse {
+            val files = winampFiles(source).getOrElse {
                 return ImportResult.Invalid(SkinError.Parse(it.message ?: "Could not read the skin.", null))
             }
             val skinName = source.nameWithoutExtension.trim().ifEmpty { "Winamp skin" }
+            if (onClash == null) {
+                val existing = synchronized(scanLock) {
+                    rescan()
+                    // A sample's name is numbered at install, never asked about: same order as installPrepared.
+                    val named = entries.value.filter { it.name.equals(skinName, ignoreCase = true) }
+                    if (named.any { it.id.isBuiltin }) null else named.firstOrNull()
+                }
+                // The answer comes back as another import of the same file: keep its scan for that.
+                if (existing != null) return ImportResult.Clash(existing.name)
+            }
+            inspected = null
             // The converter fills the first 90%; the last tenth is the install.
             val conversion = WinampConverter.convert(files, skinName, fonts, temp) { progress(it * 0.9f) }.getOrElse {
                 return ImportResult.Invalid(SkinError.Parse(it.message ?: "Could not convert the skin.", null))
@@ -725,6 +786,7 @@ class SkinRepository(
     /** Unpacks [source] into the existing [temp], reads its `skin.json` and checks every picture. */
     private fun readPackage(source: Path, temp: Path): PackageRead {
         fun fail(e: SkinError) = PackageRead(null, emptyList(), e)
+        unpacks.incrementAndGet()
         val notes = SkinPackage.unpack(source, temp).getOrElse {
             return fail(SkinError.Parse(it.message ?: "Could not read the package.", null))
         }
@@ -772,6 +834,39 @@ class SkinRepository(
             throw e
         } catch (e: Exception) {
             SkinCheck(null, listOf("Could not read the package: ${e.message}"))
+        } finally {
+            cleanUpQuietly(temp)
+        }
+    }
+
+    /**
+     * [checkPackage] and [putPackageFromInbox] in one unpack: the package is unpacked, checked, and installed from that
+     * same folder when the check is clean (a skin and no problems). The result is null when nothing was installed.
+     */
+    fun checkAndPutPackageFromInbox(source: Path): Pair<SkinCheck, Result<Pair<SkinId, Boolean>>?> = synchronized(scanLock) {
+        val temp = dir.resolve(".import-${UUID.randomUUID()}")
+        try {
+            Files.createDirectories(dir)
+            Files.createDirectory(temp)
+            val read = readPackage(source, temp)
+            val parsed = read.parsed ?: return SkinCheck(null, listOf(read.error!!.label())) to null
+            val (resolved, _) = draftImages(parsed.file, temp)
+            val check = checkParsed(parsed.copy(file = resolved))
+            if (check.file == null || check.problems.isNotEmpty()) return check to null
+            var replaced = false
+            val put = writing {
+                when (val r = installPrepared(temp, parsed.file, read.notes, ClashChoice.Replace) { replaced = true }) {
+                    is ImportResult.Imported -> r.id to replaced
+                    is ImportResult.Invalid -> error(r.error.label())
+                    is ImportResult.Failed -> error(r.message)
+                    is ImportResult.Clash -> error("A skin named ${r.existing} exists.")
+                }
+            }
+            check to put
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            SkinCheck(null, listOf("Could not read the package: ${e.message}")) to null
         } finally {
             cleanUpQuietly(temp)
         }

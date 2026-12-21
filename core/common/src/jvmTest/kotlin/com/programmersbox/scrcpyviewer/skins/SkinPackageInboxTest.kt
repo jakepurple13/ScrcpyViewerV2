@@ -225,4 +225,17 @@ class SkinPackageInboxTest {
         assertTrue(Files.readString(folder.resolve("skin.json")).contains("\"Oak\""))
         assertEquals(emptyList(), leftovers(".replaced-"))
     }
+
+    @Test
+    fun startDropsAsideWhoseSkinLivesUnderAnotherFileName() {
+        val folder = dir.resolve("oak")
+        Files.createDirectories(folder)
+        Files.writeString(folder.resolve("skin.json"), skin("Oak"))
+        val aside = dir.resolve(".replaced-123e4567-e89b-12d3-a456-426614174000-oak.json")
+        Files.writeString(aside, skin("Oak"))
+        repo().start()
+        assertFalse(Files.exists(dir.resolve("oak.json")))
+        assertEquals(emptyList(), leftovers(".replaced-"))
+        assertTrue(Files.isRegularFile(folder.resolve("skin.json")))
+    }
 }

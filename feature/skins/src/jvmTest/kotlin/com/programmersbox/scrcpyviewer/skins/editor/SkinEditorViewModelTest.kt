@@ -237,13 +237,37 @@ class SkinEditorViewModelTest {
         val r = rig()
         val edited = """{"format":1,"name":"Mine","corner":4}"""
         r.vm.edit(edited)
+        // Hold the write on its IO thread: without this the write can finish inside runCurrent() and clear `saving`.
+        val release = java.util.concurrent.CountDownLatch(1)
+        r.vm.beforeWrite = { release.await(30, java.util.concurrent.TimeUnit.SECONDS) }
         val first = async { r.vm.save() }
         runCurrent()
-        assertTrue(r.state().saving)
+        assertTrue(r.state().saving, "the first save is running")
         assertFalse(r.vm.save(), "a second save while one runs")
-        assertTrue(first.await())
-        assertFalse(r.state().saving)
+        release.countDown()
+        assertTrue(first.await(), "the first save succeeds")
+        assertFalse(r.state().saving, "saving clears when the first save ends")
         assertEquals(edited, Files.readString(file))
+    }
+
+    @Test
+    fun skinDeletedDuringASaveIsReportedWhenItEnds() = runTest {
+        val r = rig()
+        r.vm.edit("""{"format":1,"name":"Mine","corner":4}""")
+        // The file becomes a non-empty folder (the skin is gone and the write fails); the rescan lands mid-save.
+        val release = java.util.concurrent.CountDownLatch(1)
+        r.vm.beforeWrite = {
+            Files.delete(file)
+            Files.createDirectory(file)
+            Files.writeString(file.resolve("keep"), "x")
+            r.skins.rescan()
+            release.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        val first = async { r.vm.save() }
+        runCurrent()
+        release.countDown()
+        assertFalse(first.await())
+        assertEquals(DiskNotice.Deleted, r.state().disk)
     }
 
     @Test

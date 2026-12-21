@@ -43,16 +43,26 @@ class WinampZipTest {
         val f = WinampZip.read(p).getOrThrow()
         assertEquals(setOf("gen.bmp"), f.known.keys)
         assertEquals(1, f.known.getValue("gen.bmp")[0].toInt())
-        assertTrue(WinampZip.looksLikeWinamp(p))
+        assertTrue(isWinamp(p))
     }
 
     @Test
     fun looksLikeWinamp() {
-        assertTrue(WinampZip.looksLikeWinamp(write(TestWinampSkin.zip(mapOf("main.bmp" to byteArrayOf(1))))))
-        assertFalse(WinampZip.looksLikeWinamp(write(TestWinampSkin.zip(mapOf("skin.json" to "{}".toByteArray(), "main.bmp" to byteArrayOf(1))))))
-        assertFalse(WinampZip.looksLikeWinamp(write(TestWinampSkin.zip(mapOf("Folder/skin.json" to "{}".toByteArray(), "Folder/gen.bmp" to byteArrayOf(1))))))
-        assertFalse(WinampZip.looksLikeWinamp(write(TestWinampSkin.zip(mapOf("readme.txt" to byteArrayOf(1))))))
-        assertFalse(WinampZip.looksLikeWinamp(Path.of("/does/not/exist.zip")))
+        assertTrue(isWinamp(write(TestWinampSkin.zip(mapOf("main.bmp" to byteArrayOf(1))))))
+        assertFalse(isWinamp(write(TestWinampSkin.zip(mapOf("skin.json" to "{}".toByteArray(), "main.bmp" to byteArrayOf(1))))))
+        assertFalse(isWinamp(write(TestWinampSkin.zip(mapOf("Folder/skin.json" to "{}".toByteArray(), "Folder/gen.bmp" to byteArrayOf(1))))))
+        assertFalse(isWinamp(write(TestWinampSkin.zip(mapOf("readme.txt" to byteArrayOf(1))))))
+        assertFalse(isWinamp(Path.of("/does/not/exist.zip")))
+    }
+
+    private fun isWinamp(p: Path) = WinampZip.inspect(p).getOrNull() != null
+
+    @Test
+    fun inspectGivesTheFilesOrNull() {
+        val f = WinampZip.inspect(write(TestWinampSkin.skinZip())).getOrThrow()
+        assertEquals(WinampZip.KNOWN, f!!.known.keys)
+        assertEquals(null, WinampZip.inspect(write(TestWinampSkin.zip(mapOf("skin.json" to "{}".toByteArray(), "main.bmp" to byteArrayOf(1))))).getOrThrow())
+        assertTrue(WinampZip.inspect(write(TestWinampSkin.zip(mapOf("big.dat" to ByteArray(100 * 1024 * 1024))))).isFailure)
     }
 
     @Test
@@ -90,7 +100,7 @@ class WinampZipTest {
         val p = write(bytes)
         val f = WinampZip.read(p).getOrThrow()
         assertEquals(setOf("main.bmp", "pledit.txt"), f.known.keys)
-        assertTrue(WinampZip.looksLikeWinamp(p))
+        assertTrue(isWinamp(p))
         assertEquals("Skin/", com.programmersbox.scrcpyviewer.skins.SkinPackage.topFolder(p, Charsets.ISO_8859_1))
     }
 
@@ -107,7 +117,7 @@ class WinampZipTest {
     fun knownFilesOnlyAtRootOrInTheTopFolder() {
         val two = write(TestWinampSkin.zip(mapOf("pack/a/gen.bmp" to byteArrayOf(1), "pack/b/gen.bmp" to byteArrayOf(2))))
         assertTrue(WinampZip.read(two).getOrThrow().known.isEmpty())
-        assertFalse(WinampZip.looksLikeWinamp(two))
+        assertFalse(isWinamp(two))
         val deep = write(TestWinampSkin.zip(mapOf("pack/a/gen.bmp" to byteArrayOf(1), "pack/pledit.txt" to byteArrayOf(2))))
         assertEquals(setOf("pledit.txt"), WinampZip.read(deep).getOrThrow().known.keys)
         val rootAndDeep = write(TestWinampSkin.zip(mapOf("a/gen.bmp" to byteArrayOf(1), "pledit.txt" to byteArrayOf(2))))

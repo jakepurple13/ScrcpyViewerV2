@@ -1,5 +1,8 @@
 package com.programmersbox.scrcpyviewer.ui.skins.editor.inspector
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -22,6 +25,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +40,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.PathEffect
@@ -54,6 +60,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedTextField
 import com.programmersbox.scrcpyviewer.ui.theme.skin.SkinBitmap
 import kotlin.math.abs
@@ -72,10 +79,10 @@ private val MaxPreviewHeight = 320.dp
 
 private val GuideHit = 16.dp
 
-/** The largest [edge] can be: the image's extent across it, less the opposite edge; no limit while the size is unknown. */
+/** The largest [edge] can be: the image's extent across it, less the opposite edge and a pixel between them; no limit while the size is unknown. */
 private fun maxInset(slice: List<Int>, edge: Int, size: Pair<Int, Int>): Int {
     val extent = if (edge % 2 == 0) size.second else size.first
-    return if (extent <= 0) Int.MAX_VALUE else (extent - slice[(edge + 2) % 4]).coerceAtLeast(0)
+    return if (extent <= 0) Int.MAX_VALUE else (extent - 1 - slice[(edge + 2) % 4]).coerceAtLeast(0)
 }
 
 /** [slice] with [edge] set to [value], kept inside the image and whole. */
@@ -85,7 +92,7 @@ internal fun withEdge(slice: List<Int>, edge: Int, value: Int, size: Pair<Int, I
 /**
  * [slice] after the pointer moves [deltaImagePx] (in image pixels) with [edge] (0 top, 1 right, 2 bottom, 3 left)
  * grabbed. The top and left insets follow the pointer; the bottom and right ones grow as it moves up or left. The
- * result is whole pixels, kept within `0..(extent - opposite)`, and the other edges stay as they were.
+ * result is whole pixels, kept within `0..(extent - 1 - opposite)`, and the other edges stay as they were.
  */
 internal fun dragSlice(slice: List<Int>, edge: Int, deltaImagePx: Float, size: Pair<Int, Int>): List<Int> {
     val sign = if (edge == 0 || edge == 3) 1f else -1f
@@ -95,7 +102,8 @@ internal fun dragSlice(slice: List<Int>, edge: Int, deltaImagePx: Float, size: P
 /**
  * The stretch-edge editor: [bitmap] drawn fitted to the width over a checkerboard, four dashed guides with their
  * values, and four number fields. A guide follows the pointer in the same frame (no animation), and arrow keys move
- * a focused one by 1 px. Each edit goes to [onSlice]; [onDone] ends a drag, a key press or a field edit.
+ * a focused one by 1 px. Each edit goes to [onSlice]; [onDone] ends a drag, a held key (or a press of another key) or a
+ * field edit.
  */
 @Composable
 internal fun SliceEditor(
@@ -147,6 +155,17 @@ private fun SlicePreview(
         val currentOnDone by rememberUpdatedState(onDone)
         val guideColor = MaterialTheme.colorScheme.primary
         val haloColor = Color.White.copy(alpha = 0.85f)
+        val reduce = LocalReduceMotion.current
+        // The arrow key held on a guide, as (edge, key): its repeats are one edit, ended by its release.
+        var held by remember { mutableStateOf<Pair<Int, Key>?>(null) }
+        // A key still down when the guides go (the editor turns off or leaves) ends its edit; no release will arrive.
+        DisposableEffect(Unit) { onDispose { if (held != null) currentOnDone() } }
+        LaunchedEffect(enabled) {
+            if (!enabled && held != null) {
+                held = null
+                currentOnDone()
+            }
+        }
         // Guide positions inside the image box, in px.
         val pos = listOf(slice[0] * scale, wPx - slice[1] * scale, hPx - slice[2] * scale, slice[3] * scale)
 
@@ -204,6 +223,8 @@ private fun SlicePreview(
                 val vertical = edge % 2 == 1
                 val hit = with(density) { GuideHit.toPx() }
                 var focused by remember { mutableStateOf(false) }
+                // The focus cue fades with a short tween; under reduce motion it snaps.
+                val cue by animateFloatAsState(if (focused) 1f else 0f, if (reduce) snap() else tween(120))
                 // The strip a guide is found, focused and keyed by; the line itself is drawn above.
                 Box(
                     (if (vertical) Modifier.size(GuideHit, with(density) { hPx.toDp() }) else Modifier.size(with(density) { wPx.toDp() }, GuideHit))
@@ -214,7 +235,14 @@ private fun SlicePreview(
                         .semantics { contentDescription = EdgeNames[edge] }
                         .pointerHoverIcon(PointerIcon.Hand)
                         .onKeyEvent { e ->
-                            if (!enabled || e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                            if (!enabled) return@onKeyEvent false
+                            if (e.type == KeyEventType.KeyUp) {
+                                if (held != edge to e.key) return@onKeyEvent false
+                                held = null
+                                currentOnDone()
+                                return@onKeyEvent true
+                            }
+                            if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                             // Arrows move the guide the way it looks: up/left is toward the top/left.
                             val step = when (e.key) {
                                 Key.DirectionDown, Key.DirectionRight -> 1f
@@ -222,22 +250,30 @@ private fun SlicePreview(
                                 else -> return@onKeyEvent false
                             }
                             if ((e.key == Key.DirectionDown || e.key == Key.DirectionUp) == vertical) return@onKeyEvent false
+                            // Another key or edge while one is held ends that edit first.
+                            if (held != null && held != edge to e.key) currentOnDone()
+                            held = edge to e.key
                             currentOnSlice(dragSlice(currentSlice, edge, step, imageSize))
-                            currentOnDone()
                             true
                         }
                         .focusRequester(focusers[edge])
-                        .onFocusChanged { focused = it.isFocused }
-                        .focusable(enabled),
-                ) {
-                    if (focused) {
-                        Box(
-                            Modifier.align(Alignment.Center)
-                                .then(if (vertical) Modifier.size(3.dp, with(density) { hPx.toDp() }) else Modifier.size(with(density) { wPx.toDp() }, 3.dp))
-                                .background(guideColor.copy(alpha = 0.6f)),
-                        )
-                    }
-                }
+                        .onFocusChanged {
+                            focused = it.isFocused
+                            // Losing focus with a key held ends its edit; the release will not arrive here.
+                            if (!it.isFocused && held?.first == edge) {
+                                held = null
+                                currentOnDone()
+                            }
+                        }
+                        .focusable(enabled)
+                        .drawBehind {
+                            if (cue <= 0f) return@drawBehind
+                            val mid = this.size.center
+                            val (a, b) = if (vertical) Offset(mid.x, 0f) to Offset(mid.x, this.size.height) else Offset(0f, mid.y) to Offset(this.size.width, mid.y)
+                            drawLine(guideColor.copy(alpha = 0.3f * cue), a, b, strokeWidth = 4.dp.toPx())
+                            drawLine(guideColor.copy(alpha = cue), a, b, strokeWidth = 2.dp.toPx())
+                        },
+                )
                 val inset = (slice[edge] * scale).roundToInt()
                 GuideLabel(
                     slice[edge],

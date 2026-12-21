@@ -34,6 +34,9 @@ class SkinInbox(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    /** Throws so far per file name and modified time: a file that keeps throwing is given up on, not retried forever. */
+    private val failures = HashMap<Pair<String, Long>, Int>()
+
     private val rejectedDir get() = dir.resolve("rejected")
 
     /** Starts polling. Never throws: a folder that can't be created is reported once and retried on each poll. */
@@ -64,18 +67,32 @@ class SkinInbox(
     fun processOnce() {
         val files = try {
             Files.list(dir).use { s ->
-                s.filter { it.isRegularFile() && (it.extension == "json" || it.extension == "vwrskin") }
+                s.filter { it.isRegularFile() && it.extension.lowercase().let { e -> e == "json" || e == "vwrskin" } }
                     .map { it to it.getLastModifiedTime().toMillis() }
                     .toList()
             }
         } catch (e: IOException) {
             return
         }
+        failures.keys.retainAll(files.mapTo(mutableSetOf()) { (file, modified) -> file.name to modified })
         files.sortedWith(compareBy({ it.second }, { it.first.name })).forEach { (file, modified) ->
             try {
-                if (file.extension == "vwrskin") processPackage(file, modified) else processFile(file, modified)
+                if (file.extension.lowercase() == "vwrskin") processPackage(file, modified) else processFile(file, modified)
+                failures.remove(file.name to modified)
             } catch (e: Exception) {
-                System.err.println("Skins inbox couldn't process ${file.name}: $e")
+                val key = file.name to modified
+                val count = (failures[key] ?: 0) + 1
+                System.err.println("Skins inbox couldn't process ${file.name} (try $count of $MAX_THROWS): $e")
+                if (count < MAX_THROWS) {
+                    failures[key] = count
+                } else {
+                    failures.remove(key)
+                    try {
+                        reject(file, listOf("Couldn't read this skin: ${e.message ?: e}"))
+                    } catch (e2: Exception) {
+                        System.err.println("Skins inbox couldn't reject ${file.name}: $e2")
+                    }
+                }
             }
         }
     }
@@ -101,7 +118,8 @@ class SkinInbox(
     }
 
     private fun processPackage(file: Path, modified: Long) {
-        val check = skins.checkPackage(file)
+        // One unpack: the package is checked and, when clean, installed from the same unpacked folder.
+        val (check, put) = skins.checkAndPutPackageFromInbox(file)
         val skin = check.file
         if (skin == null) {
             // A writer may still be mid-write; give it a moment before calling the package bad.
@@ -109,7 +127,7 @@ class SkinInbox(
             return reject(file, check.problems)
         }
         if (check.problems.isNotEmpty()) return reject(file, check.problems)
-        val (id, replaced) = skins.putPackageFromInbox(file).getOrElse {
+        val (id, replaced) = put!!.getOrElse {
             return reject(file, listOf("Could not save the skin: ${it.message}"))
         }
         settings.update { it.copy(themeStyle = ThemeStyle.Custom.name, customSkin = id.value) }
@@ -132,5 +150,6 @@ class SkinInbox(
     private companion object {
         const val POLL_MS = 1000L
         const val RETRY_WINDOW_MS = 2000L
+        const val MAX_THROWS = 3
     }
 }

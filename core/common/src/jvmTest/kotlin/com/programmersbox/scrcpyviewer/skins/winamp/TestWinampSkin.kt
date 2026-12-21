@@ -43,6 +43,22 @@ object TestWinampSkin {
     fun gen(colors: Map<String, Int> = emptyMap()): ByteArray =
         bmp(160, 96, GEN.entries.mapIndexed { i, (k, r) -> r to (colors[k] ?: (0x200000 + i * 0x101010)) })
 
+    /**
+     * A `gen.bmp` whose bottom pieces are two-toned: their last four rows are [upper] for two rows, then [lower] for
+     * two. The frame keeps those four rows, so it shows whether the top edge is the bottom one flipped.
+     */
+    fun genTwoTone(upper: Int, lower: Int): ByteArray {
+        val pieces = listOf("BOTTOM_LEFT", "BOTTOM_RIGHT", "BOTTOM_FILL").map { GEN.getValue(it) }
+        val tones = pieces.flatMap { r ->
+            listOf(Rect(r.x, r.y + r.h - 4, r.w, 2) to upper, Rect(r.x, r.y + r.h - 2, r.w, 2) to lower)
+        }
+        return bmp(160, 96, GEN.entries.mapIndexed { i, (_, r) -> r to (0x200000 + i * 0x101010) } + tones)
+    }
+
+    /** A `pledit.bmp` with the scroll handles painted: [normal] at (52, 53, 8, 18), [selected] at (61, 53, 8, 18). */
+    fun pleditWithHandles(normal: Int, selected: Int): ByteArray =
+        bmp(280, 112, listOf(Rect(52, 53, 8, 18) to normal, Rect(61, 53, 8, 18) to selected))
+
     /** A `genex.bmp` 96 wide: buttons painted, and the table's color pixels from [colors] (keys of [GENEX_COLOR_X]). */
     fun genex(colors: Map<String, Int> = emptyMap(), button: Int = 0x808080, pressed: Int = 0x404040): ByteArray =
         bmp(

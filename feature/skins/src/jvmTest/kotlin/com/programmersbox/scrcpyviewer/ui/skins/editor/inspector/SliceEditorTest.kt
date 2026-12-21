@@ -90,13 +90,13 @@ class SliceEditorTest {
     @Test
     fun dragSliceClamps() {
         val size = 40 to 20
-        assertContentEquals(listOf(20 - 5, 3, 5, 2), dragSlice(listOf(1, 3, 5, 2), 0, 100f, size))
+        assertContentEquals(listOf(20 - 1 - 5, 3, 5, 2), dragSlice(listOf(1, 3, 5, 2), 0, 100f, size))
         assertContentEquals(listOf(1, 3, 5, 0), dragSlice(listOf(1, 3, 5, 2), 3, -5f, size))
         // Only the dragged edge changes, and it rounds to whole pixels.
         assertContentEquals(listOf(1, 3, 5, 4), dragSlice(listOf(1, 3, 5, 2), 3, 1.6f, size))
         // Bottom and right grow when the pointer moves up or left.
         assertContentEquals(listOf(1, 3, 7, 2), dragSlice(listOf(1, 3, 5, 2), 2, -2f, size))
-        assertContentEquals(listOf(1, 40 - 2, 5, 2), dragSlice(listOf(1, 3, 5, 2), 1, -100f, size))
+        assertContentEquals(listOf(1, 40 - 1 - 2, 5, 2), dragSlice(listOf(1, 3, 5, 2), 1, -100f, size))
     }
 
     @Test
@@ -136,6 +136,75 @@ class SliceEditorTest {
     }
 
     @Test
+    fun leftGuideStopsOnePixelShortOfTheRightOne() {
+        assertContentEquals(listOf(0, 10, 0, 29), dragSlice(listOf(0, 10, 0, 0), 3, 100f, 40 to 20))
+        assertContentEquals(listOf(0, 10, 0, 29), withEdge(listOf(0, 10, 0, 0), 3, 35, 40 to 20))
+    }
+
+    @Test
+    fun heldArrowKeyIsOneEdit() {
+        val log = Log()
+        editor(300, 30 to 30, listOf(0, 3, 3, 3), log, bitmap = checker()) {
+            frames(3)
+            tagged("guide-top").config[SemanticsActions.RequestFocus].action?.invoke()
+            frames(3)
+            repeat(10) { scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyDown)) }
+            assertEquals(10, log.slices.size)
+            assertEquals(0, log.done, "still held")
+            scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyUp))
+            assertEquals(1, log.done)
+        }
+    }
+
+    @Test
+    fun losingFocusMidHoldEndsTheEdit() {
+        val log = Log()
+        editor(300, 30 to 30, listOf(5, 3, 3, 3), log, bitmap = checker()) {
+            frames(3)
+            tagged("guide-top").config[SemanticsActions.RequestFocus].action?.invoke()
+            frames(3)
+            repeat(3) { scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyDown)) }
+            assertEquals(0, log.done)
+            tagged("guide-left").config[SemanticsActions.RequestFocus].action?.invoke()
+            frames(3)
+            assertEquals(1, log.done, "focus moved away with the key still down")
+            scene.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyUp))
+            assertEquals(2, log.done)
+        }
+    }
+
+    @Test
+    fun changingKeyWhileHeldEndsTheEdit() {
+        val log = Log()
+        editor(300, 30 to 30, listOf(5, 3, 3, 3), log, bitmap = checker()) {
+            frames(3)
+            tagged("guide-top").config[SemanticsActions.RequestFocus].action?.invoke()
+            frames(3)
+            scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.DirectionUp, KeyEventType.KeyDown))
+            assertEquals(1, log.done)
+            scene.sendKeyEvent(KeyEvent(Key.DirectionUp, KeyEventType.KeyUp))
+            assertEquals(2, log.done)
+        }
+    }
+
+    @Test
+    fun focusedGuideIsDrawnApartFromUnfocused() {
+        var plain: List<Color> = emptyList()
+        var focused: List<Color> = emptyList()
+        // The left guide sits at x = 30 (a 10x scale); sample the columns around it.
+        fun column(d: SceneDriver) = (20..40).map { d.pixel(it, 150) }
+        editor(300, 30 to 30, listOf(3, 3, 3, 3), Log(), bitmap = checker()) {
+            plain = column(this)
+            tagged("guide-left").config[SemanticsActions.RequestFocus].action?.invoke()
+            frames(5)
+            focused = column(this)
+        }
+        assertNotEquals(plain, focused)
+    }
+
+    @Test
     fun numberFieldsEdit() {
         val log = Log()
         editor(300, 30 to 30, listOf(3, 3, 3, 3), log, bitmap = checker()) {
@@ -146,7 +215,7 @@ class SliceEditorTest {
             assertContentEquals(listOf(3, 3, 7, 3), log.slices.last())
             fields[2].config[SemanticsActions.SetText].action?.invoke(AnnotatedString("99"))
             frames(3)
-            assertContentEquals(listOf(3, 3, 27, 3), log.slices.last())
+            assertContentEquals(listOf(3, 3, 26, 3), log.slices.last())
         }
     }
 

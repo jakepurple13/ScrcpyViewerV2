@@ -116,6 +116,9 @@ class SkinEditorViewModel(
     /** Test seam: how the draft's images are checked (off the main thread). */
     internal var imageCheck: (SkinFile, Path) -> Pair<SkinFile, List<String>> = { f, staging -> skins.draftImages(f, staging) }
 
+    /** Test seam: runs on the IO thread just before [save] writes, so a test can hold a save running. */
+    internal var beforeWrite: () -> Unit = {}
+
     /** Test seam: makes the staging folder for a skin (off the main thread). */
     internal var stageSeam: (SkinId) -> Path = { skins.stageImages(it) }
 
@@ -378,6 +381,7 @@ class SkinEditorViewModel(
         val staging = s.staging
         val withImages = staging != null && (file?.usesImages() == true || skins.folderOf(id) != null)
         val result = withContext(Dispatchers.IO) {
+            beforeWrite()
             if (withImages) skins.saveWithImages(id, out, staging!!, added.toSet()) else skins.save(id, out).map { id }
         }
         return if (result.isSuccess) {
@@ -387,15 +391,18 @@ class SkinEditorViewModel(
                 diskText = out
                 val fileName = skins.entries.value.firstOrNull { it.id == saved }?.fileName
                 _state.update { it.copy(saving = false, disk = null, id = saved, fileName = fileName) }
+                onEntries(skins.entries.value)
                 withContext(Dispatchers.IO) {
                     settings.update { if (it.customSkin == id.value) it.copy(customSkin = saved.value) else it }
                 }
             } else {
                 _state.update { it.copy(saving = false, disk = null) }
+                onEntries(skins.entries.value)
             }
             true
         } else {
             _state.update { it.copy(saving = false, savedText = previous, failure = failed("save", result.exceptionOrNull())) }
+            onEntries(skins.entries.value)
             false
         }
     }
@@ -503,10 +510,13 @@ class SkinEditorViewModel(
         editFile(file.withRecipe(slot, state, file.recipeAt(slot, state).copy(fill = fill, border = border)))
     }
 
-    /** Sets the 9-slice insets [top, right, bottom, left], clamped to the picture. A drag shares one [gesture]. */
+    /**
+     * Sets the 9-slice insets [top, right, bottom, left], clamped to the picture: each opposite pair leaves at least
+     * one pixel between its guides. The edge that moved gives way; the other stays. A drag shares one [gesture].
+     */
     fun setSlice(slot: SkinSlot, state: SkinState?, slice: List<Int>, gesture: Any?) {
         require(slice.size == 4) { "A slice has four insets." }
-        changeImage(slot, state, gesture) { it.copy(slice = clamp(slice, sizeOf(it.path))) }
+        changeImage(slot, state, gesture) { it.copy(slice = clamp(slice, sizeOf(it.path), it.slice)) }
     }
 
     fun setRepeat(slot: SkinSlot, state: SkinState?, repeat: SliceRepeat) = changeImage(slot, state, null) { it.copy(repeat = repeat) }
@@ -542,19 +552,27 @@ class SkinEditorViewModel(
 
     private fun sizeOf(path: String): Pair<Long, Long>? = sizes[path] ?: imageFile(path)?.let(SkinImageFiles::size)?.also { sizes[path] = it }
 
-    /** [slice] with negatives at 0 and each opposite pair scaled down, keeping its ratio, to fit the picture. */
-    private fun clamp(slice: List<Int>, size: Pair<Long, Long>?): List<Int> {
+    /**
+     * [slice] with negatives at 0 and each opposite pair fitted to leave a pixel of the picture between its guides.
+     * A pair where only one edge differs from [previous] gives way on that edge; else both scale down, keeping their ratio.
+     */
+    private fun clamp(slice: List<Int>, size: Pair<Long, Long>?, previous: List<Int>? = null): List<Int> {
         val (top, right, bottom, left) = slice.map { it.coerceAtLeast(0) }
         if (size == null) return listOf(top, right, bottom, left)
-        val (v1, v2) = fit(top, bottom, size.second)
-        val (h1, h2) = fit(left, right, size.first)
+        val (v1, v2) = fit(top, bottom, size.second - 1, previous?.get(0), previous?.get(2))
+        val (h1, h2) = fit(left, right, size.first - 1, previous?.get(3), previous?.get(1))
         return listOf(v1, h2, v2, h1)
     }
 
-    private fun fit(a: Int, b: Int, limit: Long): Pair<Int, Int> {
+    private fun fit(a: Int, b: Int, limit: Long, oldA: Int?, oldB: Int?): Pair<Int, Int> {
+        val room = limit.coerceAtLeast(0)
         val sum = a.toLong() + b
-        if (sum <= limit) return a to b
-        return (a * limit / sum).toInt() to (b * limit / sum).toInt()
+        if (sum <= room) return a to b
+        if (oldA != null && oldB != null) {
+            if (a != oldA && b == oldB) return (room - b).coerceAtLeast(0).toInt() to b
+            if (b != oldB && a == oldA) return a to (room - a).coerceAtLeast(0).toInt()
+        }
+        return (a * room / sum).toInt() to (b * room / sum).toInt()
     }
 
     private fun failed(what: String, e: Throwable?) = "Couldn't $what: ${e?.message ?: "Unknown error"}"
@@ -568,6 +586,9 @@ class SkinEditorViewModel(
         val id = s.id ?: return
         val entry = entries.firstOrNull { it.id == id }
         if (entry == null) {
+            // A loose skin that becomes a folder skin vanishes under its old id for a moment: our own save, not a deletion.
+            // Whatever is still missing when the save ends is checked again there.
+            if (s.saving) return
             if (s.disk != DiskNotice.Deleted) _state.update { it.copy(disk = DiskNotice.Deleted) }
             return
         }

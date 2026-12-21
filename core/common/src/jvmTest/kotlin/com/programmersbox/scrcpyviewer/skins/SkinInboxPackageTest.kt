@@ -197,4 +197,22 @@ class SkinInboxPackageTest {
         assertTrue(Files.isRegularFile(folder.resolve("images/p.png")))
         assertTrue(Files.readString(folder.resolve("skin.json")).contains("#112233"))
     }
+
+    @Test
+    fun cleanPackageIsUnpackedOnce() {
+        drop("wood.vwrskin")
+        val before = skins.unpacks.get()
+        inbox.processOnce()
+        assertFalse(Files.exists(inboxDir.resolve("wood.vwrskin")))
+        assertEquals(1, skins.unpacks.get() - before)
+        assertEquals(listOf("✦ Claude made the skin Wood"), messages)
+    }
+
+    @Test
+    fun uppercasePackageExtensionIsTaken() {
+        drop("wood.VWRSKIN")
+        inbox.processOnce()
+        assertFalse(Files.exists(inboxDir.resolve("wood.VWRSKIN")))
+        idOf("Wood")
+    }
 }

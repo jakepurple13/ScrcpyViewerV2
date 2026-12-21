@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
@@ -128,7 +129,7 @@ class WinampImportTest {
         assertNull(vm.dialog())
     }
 
-    /** Holds the repository's scan lock, so an import blocks (dialog up, conversion done) until [release]. */
+    /** Holds the repository's scan lock, so an import blocks (dialog up) until [release]. */
     private inner class Hold {
         private val release = java.util.concurrent.CountDownLatch(1)
         private val held = java.util.concurrent.CountDownLatch(1)
@@ -198,8 +199,11 @@ class WinampImportTest {
         val hold = Hold()
         vm.importSkin(wsz("One"))
         waitFor { vm.dialog() is SkinDialog.Winamp }
+        val messages = mutableListOf<String>()
+        scope.launch { vm.messages.collect { messages += it } }
         // The second request returns at the guard while the first is still held; had it not, this would time out.
         await(launched { vm.importSkin(wsz("Two")) })
+        assertEquals(listOf("Finishing the import of One.wsz first"), messages)
         hold.release()
         assertEquals("One.wsz", vm.summary().fileName)
         assertEquals(1, userEntries().size)

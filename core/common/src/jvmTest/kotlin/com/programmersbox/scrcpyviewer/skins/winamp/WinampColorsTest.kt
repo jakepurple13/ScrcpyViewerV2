@@ -25,6 +25,11 @@ class WinampColorsTest {
     }
 
     @Test
+    fun pleditRefusesASignedValue() {
+        assertEquals(mapOf("current" to 0xFF123456.toInt()), WinampColors.pledit("normal=-FFFFF\nnormalbg=+12345\ncurrent=#123456"))
+    }
+
+    @Test
     fun genexPixels() {
         val colors = TestWinampSkin.GENEX_COLOR_X.keys.mapIndexed { i, k -> k to (0x010203 * (i + 1)) }.toMap()
         val p = Bmp.decode(TestWinampSkin.genex(colors)).getOrThrow()
