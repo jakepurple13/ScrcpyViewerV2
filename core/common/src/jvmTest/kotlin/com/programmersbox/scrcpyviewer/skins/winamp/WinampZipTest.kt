@@ -77,6 +77,44 @@ class WinampZipTest {
     }
 
     @Test
+    fun nonAsciiEntryNamesDoNotFail() {
+        // 0x81 and 0xE9 alone are not UTF-8; old tools wrote names like this.
+        val bytes = TestWinampSkin.zip(
+            linkedMapOf(
+                "Skin/\u0081odd caf\u00E9.txt" to byteArrayOf(9),
+                "Skin/main.bmp" to byteArrayOf(1),
+                "Skin/pledit.txt" to byteArrayOf(2),
+            ),
+            Charsets.ISO_8859_1,
+        )
+        val p = write(bytes)
+        val f = WinampZip.read(p).getOrThrow()
+        assertEquals(setOf("main.bmp", "pledit.txt"), f.known.keys)
+        assertTrue(WinampZip.looksLikeWinamp(p))
+        assertEquals("Skin/", com.programmersbox.scrcpyviewer.skins.SkinPackage.topFolder(p, Charsets.ISO_8859_1))
+    }
+
+    @Test
+    fun packageUnpackFailsCleanlyOnANonUtf8Name() {
+        val p = write(TestWinampSkin.zip(mapOf("skin.json" to "{}".toByteArray(), "images/\u0081.png" to byteArrayOf(1)), Charsets.ISO_8859_1))
+        val into = Files.createTempDirectory("unpack")
+        val r = com.programmersbox.scrcpyviewer.skins.SkinPackage.unpack(p, into)
+        assertTrue(r.isFailure)
+        assertTrue(r.exceptionOrNull()!!.message!!.startsWith("Could not read the package"), r.exceptionOrNull()!!.message)
+    }
+
+    @Test
+    fun knownFilesOnlyAtRootOrInTheTopFolder() {
+        val two = write(TestWinampSkin.zip(mapOf("pack/a/gen.bmp" to byteArrayOf(1), "pack/b/gen.bmp" to byteArrayOf(2))))
+        assertTrue(WinampZip.read(two).getOrThrow().known.isEmpty())
+        assertFalse(WinampZip.looksLikeWinamp(two))
+        val deep = write(TestWinampSkin.zip(mapOf("pack/a/gen.bmp" to byteArrayOf(1), "pack/pledit.txt" to byteArrayOf(2))))
+        assertEquals(setOf("pledit.txt"), WinampZip.read(deep).getOrThrow().known.keys)
+        val rootAndDeep = write(TestWinampSkin.zip(mapOf("a/gen.bmp" to byteArrayOf(1), "pledit.txt" to byteArrayOf(2))))
+        assertEquals(setOf("pledit.txt"), WinampZip.read(rootAndDeep).getOrThrow().known.keys)
+    }
+
+    @Test
     fun notAZipFails() {
         assertTrue(WinampZip.read(write(ByteArray(0))).isSuccess.not() || WinampZip.read(write(ByteArray(0))).getOrThrow().known.isEmpty())
     }

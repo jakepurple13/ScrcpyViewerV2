@@ -101,6 +101,47 @@ class WinampImportTest {
     }
 
     @Test
+    fun darkPleditHasNoWarnings() {
+        // No genex.bmp: its unpainted test pixels would be colors the skin chose.
+        val z = TestWinampSkin.zip(
+            linkedMapOf(
+                "main.bmp" to TestWinampSkin.main(),
+                "gen.bmp" to TestWinampSkin.gen(),
+                "pledit.bmp" to TestWinampSkin.pledit(),
+                "pledit.txt" to TestWinampSkin.pleditTxt().toByteArray(),
+            ),
+        )
+        val r = assertIs<ImportResult.Imported>(repo.import(write("Dark.wsz", z)))
+        val warnings = r.winamp!!.rows.filter { it.kind == WinampRow.Kind.Warning }
+        assertTrue(warnings.isEmpty(), warnings.toString())
+    }
+
+    @Test
+    fun onlyContrastLinesAreTitledContrast() {
+        val contrast = "Body text on panes (panel): contrast 1.20:1, needs 4.5:1"
+        assertEquals(WinampRow(WinampRow.Kind.Warning, "Contrast", contrast), WinampRow.fromCheckLine(contrast))
+        val dark = "Dark: $contrast"
+        assertEquals("Contrast", WinampRow.fromCheckLine(dark).title)
+        assertEquals("Note", WinampRow.fromCheckLine("Ignored: something").title)
+        assertEquals("Note", WinampRow.fromCheckLine("Font not installed on this computer: Foo").title)
+        assertEquals(WinampRow.Kind.Warning, WinampRow.fromCheckLine("Ignored: x").kind)
+    }
+
+    @Test
+    fun nonAsciiEntryNamesImport() {
+        val z = TestWinampSkin.zip(
+            linkedMapOf(
+                "main.bmp" to TestWinampSkin.main(),
+                "gen.bmp" to TestWinampSkin.gen(),
+                "pledit.txt" to TestWinampSkin.pleditTxt().toByteArray(),
+                "\u0081cr\u00E9dits.txt" to byteArrayOf(1),
+            ),
+            Charsets.ISO_8859_1,
+        )
+        assertIs<ImportResult.Imported>(repo.import(write("Old.wsz", z)))
+    }
+
+    @Test
     fun otherSkinsUntouched() {
         val other = repo.createFrom(SkinFile(name = "Other")).getOrThrow()
         val path = repo.pathOf(other)

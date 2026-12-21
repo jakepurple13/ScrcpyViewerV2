@@ -30,6 +30,9 @@ object WinampZip {
     val FONTS = setOf("numbers.bmp", "nums_ex.bmp", "text.bmp")
     val OTHER = setOf("viscolor.txt", "region.txt")
 
+    /** Old tools wrote names in CP437 or the system charset; only ASCII names are matched, so read every byte as one char. */
+    private val NAMES = Charsets.ISO_8859_1
+
     private class ZipError(message: String) : Exception(message)
 
     private class Scan(val files: WinampFiles, val hasSkinJson: Boolean)
@@ -54,7 +57,7 @@ object WinampZip {
     }
 
     private fun scanChecked(source: Path): Scan {
-        val wrapper = SkinPackage.topFolder(source)
+        val wrapper = SkinPackage.topFolder(source, NAMES)
         val known = linkedMapOf<String, ByteArray>()
         val player = linkedSetOf<String>()
         val fonts = linkedSetOf<String>()
@@ -62,7 +65,7 @@ object WinampZip {
         var skinJson = false
         var entries = 0
         var total = 0L
-        ZipInputStream(Files.newInputStream(source)).use { stream ->
+        ZipInputStream(Files.newInputStream(source), NAMES).use { stream ->
             while (true) {
                 val entry = stream.nextEntry ?: break
                 if (++entries > SkinPackage.MAX_ENTRIES) throw ZipError("The skin has more than ${SkinPackage.MAX_ENTRIES} files.")
@@ -70,11 +73,12 @@ object WinampZip {
                 val left = SkinPackage.MAX_TOTAL - total
                 val base = path.substringAfterLast('/').lowercase()
                 val ignored = path.startsWith("__MACOSX/") || base == ".ds_store"
-                if (entry.isDirectory || path.endsWith("/") || ignored || base !in KNOWN) {
+                val name = if (wrapper != null && path.startsWith(wrapper)) path.removePrefix(wrapper) else path
+                // A known file counts only at the root or in the one top folder, not at any depth.
+                if (entry.isDirectory || path.endsWith("/") || ignored || base !in KNOWN || '/' in name) {
                     // Every entry is inflated to be skipped, so every entry counts against the budget.
                     total += drain(stream, left)
                     if (!entry.isDirectory && !path.endsWith("/") && !ignored) {
-                        val name = if (wrapper != null && path.startsWith(wrapper)) path.removePrefix(wrapper) else path
                         when {
                             name == "skin.json" -> skinJson = true
                             base in PLAYER -> player += base

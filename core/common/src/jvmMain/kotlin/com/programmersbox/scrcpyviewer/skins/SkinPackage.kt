@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.skins
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.charset.Charset
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -91,15 +92,15 @@ object SkinPackage {
 
     /**
      * The `top/` prefix to strip when the package has no `skin.json` at its root and every file sits under that one
-     * folder (what Finder's Compress makes). `__MACOSX/` and `.DS_Store` don't count. Reads names, and drains each entry to find the next, so it stops at the package's size limit.
+     * folder (what Finder's Compress makes). [charset] decodes the entry names. `__MACOSX/` and `.DS_Store` don't count. Reads names, and drains each entry to find the next, so it stops at the package's size limit.
      */
-    internal fun topFolder(zip: Path, onDrained: (Long) -> Unit = {}): String? {
+    internal fun topFolder(zip: Path, charset: Charset = Charsets.UTF_8, onDrained: (Long) -> Unit = {}): String? {
         var folder: String? = null
         var count = 0
         var drained = 0L
         val buffer = ByteArray(16 * 1024)
         try {
-            ZipInputStream(Files.newInputStream(zip)).use { stream ->
+            ZipInputStream(Files.newInputStream(zip), charset).use { stream ->
                 while (true) {
                     val entry = stream.nextEntry ?: break
                     // The real pass reports the limit; stop counting here.

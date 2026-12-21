@@ -8,7 +8,7 @@ package com.programmersbox.scrcpyviewer.skins.winamp
  * top-down, with info headers of 12, 40, 52, 56, 108 or 124 bytes. Alpha is ignored: every pixel is opaque.
  */
 object Bmp {
-    const val MAX_SIDE = 4096
+    const val MAX_SIDE = 1024
 
     private const val DAMAGED = "The BMP is damaged."
     private const val OPAQUE = 0xFF shl 24

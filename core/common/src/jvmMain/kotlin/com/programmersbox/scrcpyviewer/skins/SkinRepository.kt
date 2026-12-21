@@ -594,7 +594,7 @@ class SkinRepository(
             }
             val (resolved, _) = draftImages(conversion.file, temp)
             val contrast = checkParsed(SkinParse.Ok(resolved, emptyList())).problems
-                .map { WinampRow(WinampRow.Kind.Warning, "Contrast", it) }
+                .map { WinampRow.fromCheckLine(it) }
             val withRows = conversion.copy(rows = conversion.rows + contrast)
             val result = synchronized(scanLock) { installPrepared(temp, conversion.file, emptyList(), onClash) {} }
             progress(1f)

@@ -55,15 +55,40 @@ class WinampColorsTest {
     }
 
     @Test
-    fun mainAverageFillsSurfaceOnlyWhenNoTextSource() {
+    fun mainAverageFillsSurfaceAndTextByContrast() {
         val avg = 0xFF777777.toInt()
         val r = WinampColors.roles(emptyMap(), emptyMap(), avg)
         for (k in listOf("surface", "background", "surfaceContainer", "surfaceContainerHigh")) assertEquals(avg, r[k])
-        assertFalse("onSurface" in r)
+        assertEquals(0xFF000000.toInt(), r["onSurface"])
+        assertEquals(0xFF000000.toInt(), r["onSurfaceVariant"])
+        assertEquals(0xFFFFFFFF.toInt(), WinampColors.roles(emptyMap(), emptyMap(), 0xFF101010.toInt())["onSurface"])
         val r2 = WinampColors.roles(mapOf("normalbg" to 0xFF000001.toInt()), mapOf("windowBg" to 0xFF000002.toInt()), avg)
         assertEquals(0xFF000001.toInt(), r2["surface"])
         assertEquals(avg, WinampColors.roles(emptyMap(), emptyMap(), avg)["background"])
         assertEquals(emptyMap(), WinampColors.roles(emptyMap(), emptyMap(), null))
+    }
+
+    @Test
+    fun everySurfaceRoleAndOnPartnerIsSet() {
+        val r = WinampColors.roles(mapOf("normal" to 0xFF00FF00.toInt(), "normalbg" to 0xFF000000.toInt()), emptyMap(), null)
+        val base = com.programmersbox.scrcpyviewer.skins.MaterialBase.light.keys
+        for (k in base.filter { it.startsWith("surface") || it == "background" }) assertEquals(0xFF000000.toInt(), r[k], k)
+        assertEquals(0xFF00FF00.toInt(), r["onSurface"])
+        // Every on* role the base defines for a role we set is set too, so none falls back to light Material.
+        for (k in listOf("primary", "primaryContainer", "secondaryContainer")) {
+            assertEquals(true, k in r, k)
+            val on = "on" + k.replaceFirstChar { it.uppercase() }
+            assertEquals(true, on in r, on)
+            assertEquals(true, on in base, on)
+        }
+    }
+
+    @Test
+    fun primaryWithoutSourceContrastsTheSurface() {
+        val r = WinampColors.roles(emptyMap(), emptyMap(), 0xFF101010.toInt())
+        assertEquals(0xFFFFFFFF.toInt(), r["primary"])
+        assertEquals(0xFF000000.toInt(), r["onPrimary"])
+        assertEquals(true, "secondaryContainer" in r && "onSecondaryContainer" in r)
     }
 
     @Test

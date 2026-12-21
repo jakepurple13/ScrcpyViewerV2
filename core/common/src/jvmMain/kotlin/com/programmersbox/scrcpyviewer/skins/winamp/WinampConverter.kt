@@ -18,6 +18,13 @@ import java.nio.file.Path
 /** One line of the import summary. */
 data class WinampRow(val kind: Kind, val title: String, val detail: String) {
     enum class Kind { Converted, Skipped, Warning }
+
+    companion object {
+        private val CONTRAST = Regex(": contrast [0-9.]+:1, needs ")
+
+        /** A warning row for one line of a skin check: "Contrast" for a contrast line, "Note" for any other. */
+        internal fun fromCheckLine(line: String) = WinampRow(Kind.Warning, if (CONTRAST.containsMatchIn(line)) "Contrast" else "Note", line)
+    }
 }
 
 /** What [WinampConverter.convert] made: the skin, its summary rows, and PNG bytes of a preview when there is one. */
@@ -26,7 +33,11 @@ data class WinampConversion(val file: SkinFile, val rows: List<WinampRow>, val p
 /** Turns Winamp art into an ordinary image skin: `skin.json` and the PNGs in `images/`, every image scaled 2×. */
 object WinampConverter {
     private const val SMALL = "smaller than Winamp's layout"
+    private const val NO_ART = "The skin has none of gen.bmp, pledit.bmp, pledit.txt or genex.bmp."
     private const val NOT_CLASSIC = "This isn't a classic Winamp skin."
+
+    /** Winamp px kept from each edge of a frame piece. */
+    private const val EDGE = 4
 
     private class Frames(val title: Pixels, val frame: Pixels, val titleSlice: List<Int>, val frameSlice: List<Int>, val source: String)
 
@@ -96,7 +107,9 @@ object WinampConverter {
         if (frames == null) usable("pledit.bmp", WinampLayout.PLEDIT)?.let { frames = frames(it, WinampLayout.PLEDIT, surface, "pledit.bmp") }
         step(0.4f)
 
-        if (frames == null && pledit.isEmpty() && genex.isEmpty()) throw ConvertError(NOT_CLASSIC)
+        if (frames == null && pledit.isEmpty() && genex.isEmpty()) {
+            throw ConvertError(if (files.known.keys == setOf("main.bmp")) NO_ART else NOT_CLASSIC)
+        }
 
         // Buttons.
         var buttons: Pair<Pixels, Pixels>? = null
@@ -159,7 +172,9 @@ object WinampConverter {
             )
             row(WinampRow.Kind.Converted, "Scrollbar", "Thumb colors from genex.bmp")
         }
-        genex["itemBg"]?.let { components[SkinSlot.Field] = Recipe(fill = SkinFill.Solid(hex(it))) }
+        genex["itemBg"]?.let { bg ->
+            components[SkinSlot.Field] = Recipe(fill = SkinFill.Solid(hex(bg)), text = hex(genex["itemFg"] ?: WinampColors.onColor(bg)))
+        }
 
         val colorCount = if (pledit.isNotEmpty()) pledit.size else genex.size
         if (colorCount > 0) {
@@ -214,26 +229,30 @@ object WinampConverter {
         title.paste(tf, tl.width, 0)
         title.paste(tr, tl.width + tf.width, 0)
 
-        val sl = l.sideLeft.w
-        val sr = l.sideRight.w
-        val fill = WinampLayout.FILL
+        // The frame keeps only the outer EDGE px of each piece: corners from the bottom pieces (flipped for the top),
+        // the bottom edge from the bottom fill (flipped for the top), the sides from the side pieces. The middle is the surface.
         val bh = l.bottomLeft.h
-        val bottom = Pixels.blank(sl + fill + sr, bh, 0)
-        bottom.paste(piece(l.bottomLeft).crop(0, 0, sl, bh), 0, 0)
-        bottom.paste(piece(l.bottomFill).crop(0, 0, fill, bh), sl, 0)
-        bottom.paste(piece(l.bottomRight).let { it.crop(it.width - sr, 0, sr, bh) }, sl + fill, 0)
-
-        val sideH = l.sideLeft.h
-        val frame = Pixels.blank(sl + fill + sr, bh + sideH + bh, surface)
-        frame.paste(bottom.flipVertical(), 0, 0)
-        frame.paste(piece(l.sideLeft), 0, bh)
-        frame.paste(piece(l.sideRight), sl + fill, bh)
-        frame.paste(bottom, 0, bh + sideH)
+        val edge = EDGE
+        val bl = piece(l.bottomLeft).crop(0, bh - edge, edge, edge)
+        val br = piece(l.bottomRight).let { it.crop(it.width - edge, bh - edge, edge, edge) }
+        val be = piece(l.bottomFill).crop(0, bh - edge, 2 * edge, edge)
+        val left = piece(l.sideLeft).crop(0, 0, edge, 2 * edge)
+        val right = piece(l.sideRight).let { it.crop(it.width - edge, 0, edge, 2 * edge) }
+        val size = 4 * edge
+        val frame = Pixels.blank(size, size, surface)
+        frame.paste(bl.flipVertical(), 0, 0)
+        frame.paste(be.flipVertical(), edge, 0)
+        frame.paste(br.flipVertical(), size - edge, 0)
+        frame.paste(left, 0, edge)
+        frame.paste(right, size - edge, edge)
+        frame.paste(bl, 0, size - edge)
+        frame.paste(be, edge, size - edge)
+        frame.paste(br, size - edge, size - edge)
 
         return Frames(
             title.scale2x(), frame.scale2x(),
             listOf(0, 50, 0, 50),
-            listOf(bh * 2, sr * 2, bh * 2, sl * 2),
+            List(4) { edge * 2 },
             source,
         )
     }

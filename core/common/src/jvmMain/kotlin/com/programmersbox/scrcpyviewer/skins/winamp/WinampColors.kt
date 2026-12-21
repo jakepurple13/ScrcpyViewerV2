@@ -5,6 +5,7 @@ import kotlin.math.pow
 /** Color roles from a Winamp skin's `pledit.txt`, `genex.bmp` and `main.bmp`. All colors are opaque ARGB. */
 object WinampColors {
     private const val OPAQUE = 0xFF shl 24
+    private val SURFACES = listOf("background", "surface", "surfaceContainer", "surfaceContainerHigh")
     private val PLEDIT_KEYS = setOf("normal", "current", "normalbg", "selectedbg")
 
     /** `genex.bmp` color pixels, in row 0: x to key. */
@@ -43,28 +44,37 @@ object WinampColors {
         return out
     }
 
-    /** Each role from the first source that has it; roles with no source are left out (Material fills them in). */
+    /**
+     * Each role from the first source that has it. Roles with no source at all stay out (Material fills them in), but
+     * every role is set together with its `on` partner, so no text falls back to a light Material color on a Winamp
+     * surface: a missing text color is black or white by contrast, a missing accent contrasts the surface.
+     */
     fun roles(pledit: Map<String, Int>, genex: Map<String, Int>, mainAverage: Int?): Map<String, Int> {
         fun first(vararg c: Int?): Int? = c.firstOrNull { it != null }
         val out = linkedMapOf<String, Int>()
-        first(pledit["normal"], genex["windowText"])?.let { out["onSurface"] = it; out["onSurfaceVariant"] = it }
-        val primary = first(pledit["current"], genex["selBg"])
+        val surface = first(pledit["normalbg"], genex["windowBg"], mainAverage)
+        val text = first(pledit["normal"], genex["windowText"]) ?: surface?.let { onColor(it) }
+        if (surface != null) for (k in SURFACES) out[k] = surface
+        text?.let { out["onSurface"] = it; out["onSurfaceVariant"] = it }
+        val primary = first(pledit["current"], genex["selBg"]) ?: surface?.let { onColor(it) }
         if (primary != null) {
             out["primary"] = primary
             out["onPrimary"] = onColor(primary)
         }
-        first(pledit["normalbg"], genex["windowBg"], mainAverage)?.let {
-            for (k in listOf("surface", "background", "surfaceContainer", "surfaceContainerHigh")) out[k] = it
-        }
         val container = first(pledit["selectedbg"], genex["selBg"])
-        if (container != null) out["secondaryContainer"] = container
-        first(genex["selText"], container?.let { onColor(it) })?.let { out["onSecondaryContainer"] = it }
+        val shown = container ?: primary
+        if (shown != null) {
+            out["secondaryContainer"] = shown
+            out["onSecondaryContainer"] = (if (container != null) genex["selText"] else null) ?: onColor(shown)
+            out["primaryContainer"] = shown
+            out["onPrimaryContainer"] = onColor(shown)
+        }
         genex["divider"]?.let { out["outline"] = it; out["outlineVariant"] = it }
         return out
     }
 
     /** Black or white, whichever contrasts more with [bg]. */
-    private fun onColor(bg: Int): Int {
+    internal fun onColor(bg: Int): Int {
         val l = luminance(bg)
         val white = 1.05 / (l + 0.05)
         val black = (l + 0.05) / 0.05

@@ -61,9 +61,9 @@ object TestWinampSkin {
         "[Text]\r\nNormal=#$normal\r\nCurrent=#$current\r\nNormalBG=#$normalBg\r\nSelectedBG=#$selectedBg\r\nFont=$font\r\n"
 
     /** A zip of [files] (entry name to bytes, names used as given, so pass mixed case or folders), in order. */
-    fun zip(files: Map<String, ByteArray>): ByteArray {
+    fun zip(files: Map<String, ByteArray>, charset: java.nio.charset.Charset = Charsets.UTF_8): ByteArray {
         val out = ByteArrayOutputStream()
-        ZipOutputStream(out).use { z ->
+        ZipOutputStream(out, charset).use { z ->
             for ((name, data) in files) {
                 z.putNextEntry(ZipEntry(name))
                 z.write(data)

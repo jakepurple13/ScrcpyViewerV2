@@ -121,7 +121,13 @@ class BmpTest {
         val file = TestBmp.file(100000, 100000, 24, ByteArray(0))
         assertEquals(54, file.size)
         val e = Bmp.decode(file).exceptionOrNull()
-        assertTrue(e?.message?.contains("larger than 4096") == true, e?.message)
+        assertTrue(e?.message?.contains("larger than 1024") == true, e?.message)
+    }
+
+    @Test
+    fun sideOver1024IsRefused() {
+        val e = Bmp.decode(TestBmp.file(1025, 1, 24, ByteArray(0))).exceptionOrNull()
+        assertTrue(e?.message?.contains("larger than 1024") == true, e?.message)
     }
 
     @Test
@@ -177,7 +183,7 @@ class BmpTest {
 
     @Test
     fun uncompressedHugeWithNoDataFails() {
-        val e = Bmp.decode(TestBmp.file(4096, 4096, 24, ByteArray(0))).exceptionOrNull()
+        val e = Bmp.decode(TestBmp.file(1024, 1024, 24, ByteArray(0))).exceptionOrNull()
         assertEquals("The BMP is damaged.", e?.message)
     }
 

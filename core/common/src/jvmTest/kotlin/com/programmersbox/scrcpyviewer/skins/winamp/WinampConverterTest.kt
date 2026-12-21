@@ -55,7 +55,7 @@ class WinampConverterTest {
         for (slot in listOf(SkinSlot.Window, SkinSlot.Panel, SkinSlot.Dialog, SkinSlot.Menu)) {
             val f = r.file.components.getValue(slot).fill as SkinFill.Image
             assertEquals("images/frame.png", f.path)
-            assertEquals(listOf(28, 16, 28, 22), f.slice)
+            assertEquals(listOf(8, 8, 8, 8), f.slice)
         }
         assertEquals("From gen.bmp, sliced at Winamp's own edges", r.row("Title bar and window frames")!!.detail)
     }
@@ -66,7 +66,7 @@ class WinampConverterTest {
     fun framePixelsFromGen() {
         val out = dir()
         val gen = TestWinampSkin.gen(
-            mapOf("TOP_FILL" to 0x00AA00, "TOP_RIGHT" to 0x0000AA, "BOTTOM_LEFT" to 0xAA0000, "BOTTOM_RIGHT" to 0xAAAA00),
+            mapOf("TOP_FILL" to 0x00AA00, "TOP_RIGHT" to 0x0000AA, "BOTTOM_LEFT" to 0xAA0000, "BOTTOM_RIGHT" to 0xAAAA00, "BOTTOM_FILL" to 0x00AAAA, "SIDE_LEFT" to 0xAA00AA, "SIDE_RIGHT" to 0x55AA55),
         )
         WinampConverter.convert(
             files(full() + ("gen.bmp" to gen) + ("pledit.txt" to TestWinampSkin.pleditTxt(normalBg = "123456").toByteArray())),
@@ -75,30 +75,66 @@ class WinampConverterTest {
         val title = png(out.resolve("images/title.png"))
         assertEquals(0x00AA00, rgb(title, 75, 20))
         assertEquals(0x0000AA, rgb(title, 149, 39))
+        // Outer 4 Winamp px on each side, doubled: 8 dp slices around a 16 px image's 32 px.
         val f = png(out.resolve("images/frame.png"))
-        assertEquals(88, f.width)
-        assertEquals(114, f.height)
+        assertEquals(32, f.width)
+        assertEquals(32, f.height)
         assertEquals(0xAA0000, rgb(f, 0, 0))
-        assertEquals(0xAA0000, rgb(f, 0, 113))
-        assertEquals(0xAAAA00, rgb(f, 87, 113))
-        assertEquals(0xAAAA00, rgb(f, 87, 0))
-        assertEquals(0x123456, rgb(f, 44, 57))
+        assertEquals(0xAA0000, rgb(f, 0, 31))
+        assertEquals(0xAAAA00, rgb(f, 31, 31))
+        assertEquals(0xAAAA00, rgb(f, 31, 0))
+        assertEquals(0x00AAAA, rgb(f, 16, 0))
+        assertEquals(0x00AAAA, rgb(f, 16, 31))
+        assertEquals(0xAA00AA, rgb(f, 0, 16))
+        assertEquals(0x55AA55, rgb(f, 31, 16))
+        assertEquals(0x123456, rgb(f, 16, 16))
+        assertEquals(0x123456, rgb(f, 8, 8))
     }
 
     @Test
     fun framePixelsFromPledit() {
         val out = dir()
-        val ple = TestWinampSkin.pledit(mapOf("P_BOTTOM_LEFT" to 0xAA0000, "P_BOTTOM_RIGHT" to 0xAAAA00))
+        val ple = TestWinampSkin.pledit(mapOf("P_BOTTOM_LEFT" to 0xAA0000, "P_BOTTOM_RIGHT" to 0xAAAA00, "P_SIDE_LEFT" to 0xAA00AA, "P_SIDE_RIGHT" to 0x55AA55))
         WinampConverter.convert(
             files(full() - "gen.bmp" + ("pledit.bmp" to ple)), "S", emptySet(), out,
         ).getOrThrow()
         val f = png(out.resolve("images/frame.png"))
-        assertEquals(114, f.width)
-        assertEquals(210, f.height)
+        assertEquals(32, f.width)
+        assertEquals(32, f.height)
         assertEquals(0xAA0000, rgb(f, 0, 0))
-        assertEquals(0xAA0000, rgb(f, 0, 209))
-        assertEquals(0xAAAA00, rgb(f, 113, 209))
-        assertEquals(0x000000, rgb(f, 57, 105))
+        assertEquals(0xAA0000, rgb(f, 0, 31))
+        assertEquals(0xAAAA00, rgb(f, 31, 31))
+        assertEquals(0xAA00AA, rgb(f, 0, 16))
+        assertEquals(0x55AA55, rgb(f, 31, 16))
+        assertEquals(0x000000, rgb(f, 16, 16))
+    }
+
+    @Test
+    fun mainBmpAloneIsRefused() {
+        val r = WinampConverter.convert(files(mapOf("main.bmp" to TestWinampSkin.main())), "S", emptySet(), dir())
+        assertEquals("The skin has none of gen.bmp, pledit.bmp, pledit.txt or genex.bmp.", r.exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun mainAndPleditBmpGetTextByContrast() {
+        val r = WinampConverter.convert(
+            files(mapOf("main.bmp" to TestWinampSkin.main(0x808080), "pledit.bmp" to TestWinampSkin.pledit())), "S", emptySet(), dir(),
+        ).getOrThrow()
+        assertEquals(SkinColor.Hex(0xFF808080), r.file.colors["surface"])
+        assertEquals(SkinColor.Hex(0xFF000000), r.file.colors["onSurface"])
+    }
+
+    @Test
+    fun fieldTextIsItemFg() {
+        val r = WinampConverter.convert(
+            files(full(mapOf("itemBg" to 0x778899, "itemFg" to 0xEEEEEE))), "S", emptySet(), dir(),
+        ).getOrThrow()
+        val field = r.file.components.getValue(SkinSlot.Field)
+        assertEquals(SkinColor.Hex(0xFFEEEEEE), field.text)
+        // A genex.bmp 49 px wide has itemBg (x 48) but not itemFg (x 50).
+        val narrow = TestWinampSkin.bmp(49, 32, listOf(TestWinampSkin.Rect(48, 0, 1, 1) to 0x000000))
+        val noFg = WinampConverter.convert(files(full() + ("genex.bmp" to narrow)), "S", emptySet(), dir()).getOrThrow()
+        assertEquals(SkinColor.Hex(0xFFFFFFFF), noFg.file.components.getValue(SkinSlot.Field).text)
     }
 
     @Test
@@ -136,7 +172,7 @@ class WinampConverterTest {
         val r = WinampConverter.convert(files(full() - "gen.bmp"), "S", emptySet(), out).getOrThrow()
         assertEquals("From pledit.bmp", r.row("Title bar and window frames")!!.detail)
         val f = r.file.components.getValue(SkinSlot.Window).fill as SkinFill.Image
-        assertEquals(listOf(76, 40, 76, 24), f.slice)
+        assertEquals(listOf(8, 8, 8, 8), f.slice)
     }
 
     @Test
