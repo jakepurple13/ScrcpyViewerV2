@@ -1,0 +1,135 @@
+package com.programmersbox.scrcpyviewer.repro
+
+import com.programmersbox.scrcpyviewer.scrcpy.AudioSink
+import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
+import com.programmersbox.scrcpyviewer.scrcpy.MediaPacket
+import com.programmersbox.scrcpyviewer.scrcpy.VideoCodecMeta
+import com.programmersbox.scrcpyviewer.scrcpy.VideoSink
+import com.programmersbox.scrcpyviewer.state.KeepWindow
+import com.programmersbox.scrcpyviewer.state.ReproSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class ReproKeeperTest {
+    private class FakeSource : ReproSource {
+        val videoSinks = mutableListOf<VideoSink>()
+        val audioSinks = mutableListOf<AudioSink>()
+        override val sent = MutableSharedFlow<ControlMessage>(extraBufferCapacity = 64)
+        override fun addVideoSink(sink: VideoSink) {
+            videoSinks += sink
+            sink.onMeta(VideoCodecMeta(1, 1080, 2400))
+        }
+        override fun removeVideoSink(sink: VideoSink) { videoSinks -= sink }
+        override fun addAudioSink(sink: AudioSink) {
+            audioSinks += sink
+            sink.onCodec(2)
+        }
+        override fun removeAudioSink(sink: AudioSink) { audioSinks -= sink }
+
+        fun video(ms: Long, key: Boolean = false) = videoSinks.forEach { it.onPacket(MediaPacket(ms * 1000, false, key, ByteArray(1_000))) }
+        fun audio(ms: Long) = audioSinks.forEach { it.onPacket(MediaPacket(ms * 1000, false, false, ByteArray(100))) }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val settings = MutableStateFlow(ReproSettings())
+    private var now = 10_000L
+    private fun keeper() = ReproKeeper("SER", settings, scope) { now }
+
+    @AfterTest
+    fun tearDown() = scope.cancel()
+
+    @Test
+    fun attachKeepsVideoAndSteps() {
+        val k = keeper()
+        val src = FakeSource()
+        k.attach(src)
+        src.video(0, key = true)
+        src.audio(0)
+        assertTrue(src.sent.tryEmit(ControlMessage.InjectKeycode(0, 4, 0, 0)))
+        val s = k.snapshot()
+        assertEquals(1, assertNotNull(s.video).packets.size)
+        assertEquals(1, assertNotNull(s.audio).packets.size)
+        assertEquals(VideoCodecMeta(1, 1080, 2400), s.videoMeta)
+        assertEquals(2, s.audioCodec)
+        assertEquals(1, s.steps.size)
+        assertEquals(10_000L, s.steps.single().atMs)
+        assertEquals(10_000L, s.video!!.startMs, "pts mapped to the computer clock")
+        assertTrue(k.bytes >= 1_100)
+    }
+
+    @Test
+    fun videoOffRemovesTheSinkAndFreesBytes() {
+        val k = keeper()
+        val src = FakeSource()
+        k.attach(src)
+        src.video(0, key = true)
+        settings.value = ReproSettings(video = false)
+        assertTrue(src.videoSinks.isEmpty() && src.audioSinks.isEmpty())
+        assertNull(k.snapshot().video)
+        assertEquals(0, k.bytes)
+        settings.value = ReproSettings()
+        assertEquals(1, src.videoSinks.size, "back on: the sink returns")
+    }
+
+    @Test
+    fun windowOffClearsEverything() {
+        val k = keeper()
+        val src = FakeSource()
+        k.attach(src)
+        src.video(0, key = true)
+        src.sent.tryEmit(ControlMessage.InjectKeycode(0, 4, 0, 0))
+        settings.value = ReproSettings(window = KeepWindow.Off)
+        val s = k.snapshot()
+        assertNull(s.video)
+        assertTrue(s.steps.isEmpty())
+        src.sent.tryEmit(ControlMessage.InjectKeycode(0, 4, 0, 0))
+        assertTrue(k.snapshot().steps.isEmpty(), "no longer listening")
+    }
+
+    @Test
+    fun reattachMovesToTheNewSession() {
+        val k = keeper()
+        val old = FakeSource()
+        val new = FakeSource()
+        k.attach(old)
+        k.attach(new)
+        assertTrue(old.videoSinks.isEmpty() && old.audioSinks.isEmpty())
+        assertEquals(1, new.videoSinks.size)
+        old.sent.tryEmit(ControlMessage.InjectKeycode(0, 4, 0, 0))
+        assertTrue(k.snapshot().steps.isEmpty(), "the old session's input isn't kept")
+    }
+
+    @Test
+    fun detachFreesAll() {
+        val k = keeper()
+        val src = FakeSource()
+        k.attach(src)
+        src.video(0, key = true)
+        k.detach()
+        assertTrue(src.videoSinks.isEmpty())
+        assertEquals(0, k.bytes)
+        assertNull(k.snapshot().video)
+    }
+
+    @Test
+    fun keepersCloseOnlyTheirOwn() {
+        val keepers = ReproKeepers(settings, scope)
+        val first = keepers.open("SER")
+        val second = keepers.open("SER")
+        keepers.close("SER", first)
+        assertSame(second, keepers.keeper("SER"))
+        keepers.close("SER", second)
+        assertNull(keepers.keeper("SER"))
+    }
+}

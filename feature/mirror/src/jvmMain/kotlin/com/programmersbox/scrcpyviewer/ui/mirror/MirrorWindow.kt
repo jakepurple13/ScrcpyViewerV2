@@ -89,6 +89,7 @@ import com.programmersbox.scrcpyviewer.ui.window.raiseWindow
 import com.programmersbox.scrcpyviewer.ui.window.animateMacFrame
 import com.programmersbox.scrcpyviewer.ui.common.PcClipboard
 import org.koin.compose.koinInject
+import com.programmersbox.scrcpyviewer.repro.asReproSource
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
 import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests
@@ -192,6 +193,8 @@ fun MirrorWindow(
     /** Arrange mirror windows: the title bar's Arrange button applies layouts through it. */
     arranger: WindowArranger = koinInject(),
     telemetry: Telemetry = koinInject(),
+    /** Keeps this window's last minute for a repro; null where repro isn't set up (some tests). */
+    reproKeepers: com.programmersbox.scrcpyviewer.repro.ReproKeepers? = org.koin.compose.getKoin().getOrNull(),
     /** The Actions tab's Bug report tile takes reports through it. */
     bugReportJobs: BugReportJobs = koinInject(),
     /** ⌘⇧O opens a picked report through it. */
@@ -346,6 +349,13 @@ fun MirrorWindow(
     // not the dropped ones: the drop target may still read them, so the start-up sweep removes those.
     DisposableEffect(serial) {
         onDispose { thread(name = "drag-cache-delete") { DragCache().deleteSession(serial) } }
+    }
+    // The last minute for a repro: one keeper for the window's life, moved to each new session a Reconnect makes.
+    val reproKeeper = remember(serial, reproKeepers) { reproKeepers?.open(serial) }
+    DisposableEffect(reproKeeper) { onDispose { reproKeeper?.let { reproKeepers?.close(serial, it) } } }
+    DisposableEffect(reproKeeper, session) {
+        reproKeeper?.attach(session.asReproSource())
+        onDispose { reproKeeper?.detach() }
     }
     // Read when a picker closes: a Reconnect meanwhile replaces the transfers (pickAndStart).
     val currentTransfers by rememberUpdatedState(transfers)
