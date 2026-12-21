@@ -6,6 +6,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.AgentRecordings
 import com.programmersbox.scrcpyviewer.agent.tools.AgentSessions
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.tools.actionRunTools
+import com.programmersbox.scrcpyviewer.agent.tools.macroTools
 import com.programmersbox.scrcpyviewer.agent.tools.actionTools
 import com.programmersbox.scrcpyviewer.agent.tools.appControlTools
 import com.programmersbox.scrcpyviewer.agent.tools.appTools
@@ -183,6 +184,7 @@ class AgentToolsImpl(
         deviceTools(reg)
         actionTools(reg)
         actionRunTools(reg)
+        macroTools(reg)
         reg.controlTools()
         conditionTools(reg)
         reg.clearAndSaveTools()
@@ -843,6 +845,8 @@ class AgentToolsImpl(
             "push_file" to "copied a file to the phone",
             "set_device_setting" to "changed a setting",
             "run_action" to "ran a quick action",
+            "list_macros" to "listed macros",
+            "play_macro" to "played a macro",
             "logcat_clear" to "cleared logcat",
             "start_session" to "started a session",
             "stop_session" to "ended its session",
@@ -870,7 +874,7 @@ class AgentToolsImpl(
             "list_dir", "pull_file", "device_state", "list_actions",
             "tap", "swipe", "type_text", "press_key",
             "launch_app", "stop_app", "clear_app_data", "set_permission", "open_link",
-            "push_file", "set_device_setting", "run_action", "logcat_clear",
+            "push_file", "set_device_setting", "run_action", "logcat_clear", "list_macros", "play_macro",
             "start_session", "stop_session",
         )
 

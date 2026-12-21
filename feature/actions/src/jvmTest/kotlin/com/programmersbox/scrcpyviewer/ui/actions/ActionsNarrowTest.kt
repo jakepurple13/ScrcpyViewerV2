@@ -189,6 +189,21 @@ class ActionsNarrowTest {
     }
 
     @Test
+    fun `the export bar at 360 dp keeps Leave typed text out and Export inside`() = scene(
+        PHONE,
+        editing.copy(
+            actions = listOf(awake, logcat, StepsAction("m", "Log in", steps = listOf(com.programmersbox.scrcpyviewer.actions.macros.Type("pw")))),
+            selectedId = null, draft = null, exportSelection = setOf("m"),
+        ),
+        pushed = false,
+    ) {
+        for (label in listOf("Leave typed text out", "Export 1")) {
+            val b = assertNotNull(text(label).firstOrNull(), label).boundsInRoot
+            assertTrue(b.left >= 0f && b.right <= PHONE, "$label inside: $b")
+        }
+    }
+
+    @Test
     fun `a 1000 dp window shows two panes`() = scene(1000, pushed = false, windowWidth = 1000) {
         assertTrue(text("Logcat errors").isNotEmpty(), "the list shows")
         assertTrue(text("Save").isNotEmpty(), "the editor shows beside it")

@@ -2336,7 +2336,7 @@ class NarrowWidthsTest {
                     },
                     scope = scope,
                 )
-                for ((label, where) in listOf("Record a macro" to "first time", "Play" to "library")) {
+                for ((label, where) in listOf("Record a macro" to "first time", "Play" to "library", "Import…" to "library")) {
                     if (where == "library") {
                         store.upsert(
                             com.programmersbox.scrcpyviewer.actions.StepsAction(

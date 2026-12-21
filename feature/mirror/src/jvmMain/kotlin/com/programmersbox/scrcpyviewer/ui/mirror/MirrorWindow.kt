@@ -561,7 +561,12 @@ fun MirrorWindow(
     val macros = quickActions.macros
     val macrosShown = com.programmersbox.scrcpyviewer.macros.ui.rememberMacrosChipShown(macros)
     val macrosTab: (@Composable (androidx.compose.ui.unit.Dp, Boolean) -> Unit)? = macros?.let { m ->
-        { width, motion -> com.programmersbox.scrcpyviewer.macros.ui.MacrosTab(m, width, motion, deviceName = model) }
+        { width, motion ->
+            com.programmersbox.scrcpyviewer.macros.ui.MacrosTab(
+                m, width, motion, deviceName = model,
+                onPlayOnMany = if (quickActions.canPlayOnMany) quickActions::playOnMany else null,
+            )
+        }
     }
     LaunchedEffect(quickActions) {
         snapshotFlow { windowState.isMinimized || !shown }.collect { quickActions.onMinimized(it) }

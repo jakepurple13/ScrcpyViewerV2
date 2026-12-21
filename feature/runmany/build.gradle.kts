@@ -18,5 +18,9 @@ kotlin {
             implementation(libs.lifecycle.viewmodel)
             implementation(libs.lifecycle.runtime.compose)
         }
+        jvmTest.dependencies {
+            // FakeStepInput, for macros played on many phones.
+            implementation(project(":feature:actions", "testOutput"))
+        }
     }
 }

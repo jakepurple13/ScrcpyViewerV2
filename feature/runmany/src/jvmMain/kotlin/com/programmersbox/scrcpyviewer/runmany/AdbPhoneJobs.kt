@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.runmany
 
+import com.programmersbox.scrcpyviewer.actions.macros.MacroRunner
+import com.programmersbox.scrcpyviewer.actions.macros.PlayResult
+import com.programmersbox.scrcpyviewer.actions.macros.stepSummary
+import kotlinx.coroutines.flow.channelFlow
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.ProcessResult
 import com.programmersbox.scrcpyviewer.adb.ShellEvent
@@ -39,7 +43,12 @@ private val INSTALL_FAILURE = Regex("""Failure \[""")
  * polls the file's size on the phone every [pollMs] for progress, and asks the media scanner to index it once done.
  * Cancelling the collector destroys the adb process.
  */
-class AdbPhoneJobs(private val adb: AdbClient, private val pollMs: Long = 500) : PhoneJobs {
+class AdbPhoneJobs(
+    private val adb: AdbClient,
+    /** Plays macros: through a phone's mirror session when one is open, else adb. Null where macros can't play. */
+    private val macros: MacroRunner? = null,
+    private val pollMs: Long = 500,
+) : PhoneJobs {
     override fun start(task: RunTask, serial: String): Flow<JobEvent> = when (task) {
         is RunTask.Shell -> shell(serial, task.command)
         is RunTask.Action -> shell(serial, task.command)
@@ -64,6 +73,32 @@ class AdbPhoneJobs(private val adb: AdbClient, private val pollMs: Long = 500) :
             }
         }
         is RunTask.Push -> push(serial, task)
+        is RunTask.Macro -> macro(serial, task)
+    }
+
+    /** "Step 2/6: Tap “Add”" as each step starts, then Exit(0), or the failed step's reason. */
+    private fun macro(serial: String, task: RunTask.Macro): Flow<JobEvent> = channelFlow {
+        val runner = macros ?: run {
+            send(JobEvent.Failure("Macros can't play here"))
+            return@channelFlow
+        }
+        var current = 1
+        val result = try {
+            runner.play(serial, task.steps, task.timing, task.texts) { step ->
+                current = step
+                trySend(JobEvent.Output("Step $step/${task.steps.size}: ${stepSummary(task.steps[step - 1])}"))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            PlayResult.Failed(current, "Step $current: couldn't reach the phone (${e.message ?: e})")
+        }
+        send(
+            when (result) {
+                PlayResult.Done -> JobEvent.Exit(0)
+                is PlayResult.Failed -> JobEvent.Failure(result.reason)
+            },
+        )
     }
 
     private fun shell(serial: String, command: String): Flow<JobEvent> = ShellRunner(adb, serial).stream(command).map {

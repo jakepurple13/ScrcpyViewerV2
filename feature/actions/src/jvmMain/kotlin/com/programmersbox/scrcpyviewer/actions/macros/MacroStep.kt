@@ -65,6 +65,29 @@ enum class PlayTiming {
 
 const val MAX_WAIT_MS = 30_000L
 
+/** The longest pause before a step, and the longest press or swipe, a macro keeps. */
+const val MAX_DELAY_MS = 60_000L
+const val MAX_PRESS_MS = 10_000L
+
+/** The shortest time a wait-until-text waits. */
+const val MIN_TEXT_WAIT_MS = 1_000L
+
+private fun Point.clamped() = Point(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
+
+/** This step with its times and positions in range: what a file read from elsewhere can hold. */
+fun MacroStep.clamped(): MacroStep {
+    val d = delayMs.coerceIn(0, MAX_DELAY_MS)
+    return when (this) {
+        is Tap -> copy(at = at.clamped(), delayMs = d)
+        is LongPress -> copy(at = at.clamped(), durationMs = durationMs.coerceIn(0, MAX_PRESS_MS), delayMs = d)
+        is Swipe -> copy(from = from.clamped(), to = to.clamped(), durationMs = durationMs.coerceIn(0, MAX_PRESS_MS), delayMs = d)
+        is Key -> copy(delayMs = d)
+        is Type -> copy(delayMs = d)
+        is WaitForText -> copy(timeoutMs = timeoutMs.coerceIn(MIN_TEXT_WAIT_MS, MAX_WAIT_MS), delayMs = d)
+        is WaitFor -> copy(ms = ms.coerceIn(0, MAX_WAIT_MS), delayMs = d)
+    }
+}
+
 /** [WaitForText.timeoutMs], kept to 1 ms..30 s. */
 val WaitForText.timeout: Long get() = timeoutMs.coerceIn(1, MAX_WAIT_MS)
 

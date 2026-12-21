@@ -91,6 +91,8 @@ class PhoneDeps(
     val home: () -> Path = { Path.of(System.getProperty("user.home")) },
     /** How long `db_query` lets one statement run before stopping it. */
     val dbQueryTimeoutMs: Long = 10_000,
+    /** Plays macros for `play_macro`; null where macros can't play. */
+    val macros: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner? = null,
 ) {
     companion object {
         internal const val UNAVAILABLE = "Phone tools aren't available"

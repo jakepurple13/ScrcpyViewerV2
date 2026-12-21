@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.runmany
 
+import kotlin.test.assertIs
 import com.programmersbox.scrcpyviewer.actions.ActionSource
 import com.programmersbox.scrcpyviewer.actions.RunOnceAction
 import com.programmersbox.scrcpyviewer.actions.ToggleAction
@@ -37,7 +38,7 @@ class ActionTilesTest {
 
     @Test
     fun toggleTaskUsesOnOrOff() =
-        assertEquals("svc wifi disable", ActionTile.BuiltIn(QuickToggle.WiFi).task(on = false, values = emptyMap())!!.command)
+        assertEquals("svc wifi disable", ActionTile.BuiltIn(QuickToggle.WiFi).task(on = false, values = emptyMap()).let { it as RunTask.Action }.command)
 
     @Test
     fun refusedSubstitutionIsNull() =
@@ -70,4 +71,29 @@ class ActionTilesTest {
     private fun usb(serial: String) = Device(serial, DeviceState.Device, "device", null, null, null, isTcp = false)
 
     private fun wifi(serial: String) = Device(serial, DeviceState.Device, "device", null, null, null, isTcp = true)
+
+    private val addToCart = com.programmersbox.scrcpyviewer.actions.StepsAction(
+        "m", "Buy",
+        steps = listOf(
+            com.programmersbox.scrcpyviewer.actions.macros.Tap(
+                com.programmersbox.scrcpyviewer.actions.macros.Point(0.5f, 0.5f),
+                com.programmersbox.scrcpyviewer.actions.macros.StepTarget(text = "Add to cart"),
+            ),
+            com.programmersbox.scrcpyviewer.actions.macros.Key(4),
+        ),
+        timing = com.programmersbox.scrcpyviewer.actions.macros.PlayTiming.KeepMyTiming,
+    )
+
+    @Test
+    fun macrosAreListed() {
+        val tiles = actionTiles(listOf(toggle("taps"), addToCart))
+        val macro = tiles.single { it.id == "m" }
+        assertEquals(false, macro.isToggle)
+        assertEquals(listOf("m"), filterTiles(tiles, "", TileFilter.Macros, emptyList(), emptyList()).map { it.id })
+        assertEquals(listOf("m"), filterTiles(tiles, "add to cart", TileFilter.All, emptyList(), emptyList()).map { it.id })
+        val task = assertIs<RunTask.Macro>(macro.task(false, emptyMap()))
+        assertEquals(addToCart.steps, task.steps)
+        assertEquals(addToCart.timing, task.timing)
+        assertEquals("Buy", task.name)
+    }
 }

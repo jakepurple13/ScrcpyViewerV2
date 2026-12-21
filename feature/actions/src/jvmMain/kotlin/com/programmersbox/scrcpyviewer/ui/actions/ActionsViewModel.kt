@@ -121,7 +121,8 @@ data class ActionsUiState(
 data class OpenDraft(val draft: ActionDraft, val editorKey: Int)
 
 /** The import being reviewed. When [error] is set the file was rejected and [items] is empty. */
-data class ActionImportUiState(val items: List<ActionImportItem> = emptyList(), val error: String? = null) {
+/** [note]: what the file held that this app can't read ("1 macro needs a newer Scrcpy Vwr"), left out. */
+data class ActionImportUiState(val items: List<ActionImportItem> = emptyList(), val error: String? = null, val note: String? = null) {
     /** Actions that confirming would add or change: included, and not a conflict that is set to Skip. */
     val importCount: Int
         get() = items.count { it.include && !(it.conflictsWith != null && it.choice == ConflictChoice.Skip) }
@@ -392,7 +393,8 @@ class ActionsViewModel(
     }
 
     /** The file text for the actions in [ids], in list order. */
-    fun exportJson(ids: Collection<String>): String = ActionCodec.encode(store.actions.value.filter { it.id in ids })
+    fun exportJson(ids: Collection<String>, leaveTypedTextOut: Boolean = false): String =
+        ActionCodec.encode(store.actions.value.filter { it.id in ids }, leaveTypedTextOut)
 
     /** Enters selection mode with every action ticked. */
     fun startExport() {
@@ -417,7 +419,8 @@ class ActionsViewModel(
 
     fun beginImport(text: String) {
         _importState.value = try {
-            ActionImportUiState(ActionImportPlan.plan(store.actions.value, ActionCodec.decode(text)))
+            val file = ActionCodec.decodeAll(text)
+            ActionImportUiState(ActionImportPlan.plan(store.actions.value, file.actions), note = file.needsNewer)
         } catch (e: ActionFileException) {
             ActionImportUiState(error = e.message ?: "Not a Scrcpy Vwr actions file")
         }

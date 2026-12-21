@@ -226,7 +226,7 @@ Rules:
 The `scrcpy-vwr` server also reads the phone itself: `logcat_query` and `logcat_wait_for` (the log),
 `bugreport_start`, `bugreport_status` and `bugreport_summary` (bug reports), `ui_tree` (what is on screen),
 `list_apps` and `app_info` (installed apps and their permissions), `device_state` (battery, network, language,
-display), `list_actions` (the user's quick actions), `screenshot` (a picture of the screen), `recording_start` and
+display), `list_actions` (the user's quick actions), `list_macros` (the user's recorded macros), `screenshot` (a picture of the screen), `recording_start` and
 `recording_stop` (a screen recording), `list_databases` and `db_query` (read-only SELECT on an app's SQLite
 database), and `list_dir` and `pull_file` (browse folders and copy a file to Downloads/Scrcpy Vwr/agent). Use these instead of `adb` while Scrcpy Vwr is connected:
 they need no mirror window, and each follows its switch in **Settings › AI › Phone**. A refused call names the
@@ -258,6 +258,7 @@ These tools change the phone, each behind its own switch in **Settings › AI �
 | `push_file` | Copy a file to the phone. Local files only from the user's home folder, outside hidden folders. |
 | `set_device_setting` | Dark mode, font size, animations, stay awake, show taps. It returns `previous`: pass it back to undo. Locale is refused. |
 | `run_action` | Run one of the user's quick actions (see `list_actions`). Ones that confirm, and ones an agent made or changed, ask the user every time. |
+| `play_macro` | Play one of the user's macros (see `list_macros`) and get each step's result. Steps whose text was left out need `text`, by step number. |
 | `logcat_clear` | Empty the phone's log. |
 
 A tool set to **Off** is refused (tell the user; don't retry). At **Ask** the user gets a prompt on the first

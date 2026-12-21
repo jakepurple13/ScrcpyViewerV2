@@ -217,7 +217,14 @@ private fun Tile(
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Text(tile.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val kind = if (tile.isToggle) "Toggle" else "Runs once"
+            val kind = when {
+                tile.isToggle -> "Toggle"
+                tile is ActionTile.Custom && tile.action is com.programmersbox.scrcpyviewer.actions.StepsAction -> {
+                    val n = (tile.action as com.programmersbox.scrcpyviewer.actions.StepsAction).steps.size
+                    "Macro · $n ${if (n == 1) "step" else "steps"}"
+                }
+                else -> "Runs once"
+            }
             Text(if (tile.builtIn) "$kind · Built-in" else kind, fontSize = 11.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Star(favorite, motion, onStar)

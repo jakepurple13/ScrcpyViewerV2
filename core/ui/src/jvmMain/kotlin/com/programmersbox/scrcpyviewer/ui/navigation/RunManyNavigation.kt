@@ -13,16 +13,19 @@ import java.nio.file.Path
 @Serializable
 enum class RunMode { Shell, Adb, Install, Push, Action }
 
-/** Open Run on many with [serials] picked, on [mode] when not null, with [file] (an APK or a file to push) filled in. */
-data class RunManyRequest(val serials: List<String>, val mode: RunMode? = null, val file: Path? = null)
+/**
+ * Open Run on many with [serials] picked, on [mode] when not null, with [file] (an APK or a file to push) filled in,
+ * and with [actionId]'s quick action (or macro) picked.
+ */
+data class RunManyRequest(val serials: List<String>, val mode: RunMode? = null, val file: Path? = null, val actionId: String? = null)
 
 /** Requests from other screens to open Run on many. Consumed by the main window. Safe from any thread. */
 class RunManyNavigation {
     private val _requests = MutableSharedFlow<RunManyRequest>(extraBufferCapacity = 8)
     val requests: SharedFlow<RunManyRequest> = _requests.asSharedFlow()
 
-    fun open(serials: List<String>, mode: RunMode? = null, file: Path? = null) {
-        _requests.tryEmit(RunManyRequest(serials, mode, file))
+    fun open(serials: List<String>, mode: RunMode? = null, file: Path? = null, actionId: String? = null) {
+        _requests.tryEmit(RunManyRequest(serials, mode, file, actionId))
     }
 
     private val _selectingCount = MutableStateFlow(0)

@@ -20,9 +20,11 @@ import com.programmersbox.scrcpyviewer.scrcpy.SessionStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
@@ -52,9 +54,11 @@ class MacrosWiringTest {
         scope = scope,
     )
 
+    private val runMany = com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation()
+
     private fun quickActions(m: MacrosState) = QuickActions(
         DeviceQuickActions(adb, "SER"), scope, serial = "SER", store = store, runner = ShellRunner(adb, "SER"),
-        console = null, memory = QuickActionsMemory(), macros = m,
+        console = null, memory = QuickActionsMemory(), macros = m, runMany = runMany,
     ) {}
 
     private fun until(what: String, cond: () -> Boolean) = runBlocking {
@@ -146,5 +150,29 @@ class MacrosWiringTest {
         until("a step") { (m.screen.value as? MacrosScreen.Recording)?.recording?.steps?.value?.isNotEmpty() == true }
         qa.onSessionStatus(SessionStatus.Disconnected)
         until("review") { m.screen.value is MacrosScreen.Review }
+    }
+
+    @Test
+    fun tileWithTextLeftOutOpensTheTab() {
+        store.upsert(com.programmersbox.scrcpyviewer.actions.StepsAction("m", "Log in", steps = listOf(com.programmersbox.scrcpyviewer.actions.macros.Type(null))))
+        val m = macros()
+        val qa = quickActions(m)
+        until("library") { m.screen.value == MacrosScreen.Library }
+        qa.onEvent(QuickActionEvent.RunCustom("m"))
+        until("ask") { m.screen.value is MacrosScreen.AskText }
+        assertTrue(qa.uiState.open)
+        assertEquals(SheetTab.Macros, qa.uiState.tab)
+    }
+
+    @Test
+    fun playOnManyOpensMany() = runBlocking {
+        val qa = quickActions(macros())
+        val got = async(Dispatchers.Default) { withTimeout(5_000) { runMany.requests.first() } }
+        delay(50)
+        qa.playOnMany("m")
+        assertEquals(
+            com.programmersbox.scrcpyviewer.ui.navigation.RunManyRequest(listOf("SER"), com.programmersbox.scrcpyviewer.ui.navigation.RunMode.Action, actionId = "m"),
+            got.await(),
+        )
     }
 }
