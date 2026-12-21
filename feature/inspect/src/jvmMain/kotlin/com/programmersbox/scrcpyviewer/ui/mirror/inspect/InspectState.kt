@@ -1,0 +1,191 @@
+package com.programmersbox.scrcpyviewer.ui.mirror.inspect
+
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import com.programmersbox.scrcpyviewer.inspect.ScreenNode
+import com.programmersbox.scrcpyviewer.inspect.ScreenTree
+import com.programmersbox.scrcpyviewer.inspect.TreeReadException
+import com.programmersbox.scrcpyviewer.inspect.TreeSource
+import com.programmersbox.scrcpyviewer.inspect.parseWmDensity
+import com.programmersbox.scrcpyviewer.inspect.parseWmSize
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/** The Inspect tab's tools, in segment order. [chipName] is how the title-bar chip names one that is on. */
+enum class InspectTool(val label: String, val chipName: String) {
+    Layout("Layout", "Layout"),
+    Performance("Performance", "Perf HUD"),
+    Accessibility("Accessibility", "A11y"),
+}
+
+/** Where the Layout tool's tree stands. */
+sealed interface LayoutRead {
+    /** Layout is off. */
+    data object Idle : LayoutRead
+
+    /** A read is running; [last] is the tree it replaces, null when that one went stale (a rotation). */
+    data class Reading(val last: ScreenTree?) : LayoutRead
+
+    data class Ready(val tree: ScreenTree) : LayoutRead
+
+    /** The read failed with [reason]; [last] is the last good tree, still shown. */
+    data class Failed(val reason: String, val last: ScreenTree?) : LayoutRead
+}
+
+/** Least time from one read's end to the next start. */
+private const val READ_GAP_MS = 1_000L
+
+/**
+ * One mirror window's Inspect tab. Every tool starts off and is never remembered; minimizing the window turns them all
+ * off. Layout reads [serial]'s tree from [source] when it turns on, then once per [onScreenChanged], at least
+ * [READ_GAP_MS] after the last read ended, one at a time, never while frozen. [shell] runs `wm density` and `wm size`.
+ */
+class InspectState(
+    val serial: String,
+    private val source: TreeSource,
+    private val scope: CoroutineScope,
+    private val shell: suspend (String) -> String,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+) {
+    private val _on = MutableStateFlow(emptySet<InspectTool>())
+    val on: StateFlow<Set<InspectTool>> = _on.asStateFlow()
+
+    /** The segment the tab shows. */
+    val segment: MutableState<InspectTool> = mutableStateOf(InspectTool.Layout)
+
+    private val _frozen = MutableStateFlow(false)
+    val frozen: StateFlow<Boolean> = _frozen.asStateFlow()
+
+    private val _layout = MutableStateFlow<LayoutRead>(LayoutRead.Idle)
+    val layout: StateFlow<LayoutRead> = _layout.asStateFlow()
+
+    /** The node under the pointer (on the mirror or a tree row), and the one picked. */
+    val hovered = MutableStateFlow<ScreenNode?>(null)
+    val picked = MutableStateFlow<ScreenNode?>(null)
+
+    private val _density = MutableStateFlow<Int?>(null)
+
+    /** The phone's dpi (`wm density`), read when Layout first turns on. */
+    val densityDpi: StateFlow<Int?> = _density.asStateFlow()
+
+    private val _screenSize = MutableStateFlow<Pair<Int, Int>?>(null)
+
+    /** The phone's screen in natural-orientation pixels (`wm size`): what tree bounds are measured against. */
+    val screenSize: StateFlow<Pair<Int, Int>?> = _screenSize.asStateFlow()
+
+    private val _chip = MutableStateFlow<String?>(null)
+
+    /** The title-bar chip's words ("Layout · Perf HUD on"), or null with every tool off. */
+    val chip: StateFlow<String?> = _chip.asStateFlow()
+
+    private val anyOnState = mutableStateOf(false)
+
+    /** Some tool is on, read as Compose state (the tab's live dot). */
+    val anyOn: Boolean get() = anyOnState.value
+
+    private var loop: Job? = null
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private var lastEnd = Long.MIN_VALUE / 2
+    private var current: ScreenTree? = null
+
+    fun setOn(tool: InspectTool, on: Boolean) {
+        _on.value = if (on) _on.value + tool else _on.value - tool
+        val names = InspectTool.entries.filter { it in _on.value }.map { it.chipName }
+        _chip.value = names.takeIf { it.isNotEmpty() }?.joinToString(" · ", postfix = " on")
+        anyOnState.value = _on.value.isNotEmpty()
+        if (tool == InspectTool.Layout) if (on) startLayout() else stopLayout()
+    }
+
+    fun setFrozen(frozen: Boolean) {
+        _frozen.value = frozen
+        // The screen may have moved on while frozen.
+        if (!frozen) wake.trySend(Unit)
+    }
+
+    /** The mirror's picture changed; [sizeChanged] (a rotation) makes the shown tree stale at once. */
+    fun onScreenChanged(sizeChanged: Boolean) {
+        if (InspectTool.Layout !in _on.value || _frozen.value) return
+        if (sizeChanged) {
+            current = null
+            hovered.value = null
+            picked.value = null
+            _layout.value = LayoutRead.Reading(null)
+        }
+        wake.trySend(Unit)
+    }
+
+    /** Minimizing (or hiding) the window turns every tool off; restoring leaves them off. */
+    fun setMinimized(minimized: Boolean) {
+        if (minimized) InspectTool.entries.forEach { setOn(it, false) }
+    }
+
+    fun retry() {
+        if (InspectTool.Layout in _on.value) wake.trySend(Unit)
+    }
+
+    private fun startLayout() {
+        if (loop?.isActive == true) return
+        wake.trySend(Unit)
+        loop = scope.launch {
+            if (_density.value == null) _density.value = readOrNull("wm density")?.let(::parseWmDensity)
+            if (_screenSize.value == null) _screenSize.value = readOrNull("wm size")?.let(::parseWmSize)
+            for (signal in wake) {
+                if (_frozen.value) continue
+                val wait = lastEnd + READ_GAP_MS - clock()
+                if (wait > 0) delay(wait)
+                if (_frozen.value) continue
+                // Changes that came while waiting are this read's: only one during the read asks for another.
+                wake.tryReceive()
+                _layout.value = LayoutRead.Reading(current)
+                val result = try {
+                    LayoutRead.Ready(source.read(serial)).also {
+                        current = it.tree
+                        // The same elements in the new tree (they may have moved); gone ones drop.
+                        picked.value = picked.value?.let { old -> it.tree.match(old) }
+                        hovered.value = hovered.value?.let { old -> it.tree.match(old) }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: TreeReadException) {
+                    LayoutRead.Failed(e.reason, current)
+                } catch (e: Exception) {
+                    LayoutRead.Failed(e.message ?: "Couldn't reach the phone", current)
+                }
+                lastEnd = clock()
+                _layout.value = result
+            }
+        }
+    }
+
+    private fun stopLayout() {
+        // Cancelling drops a read in flight: its result never lands.
+        loop?.cancel()
+        loop = null
+        current = null
+        hovered.value = null
+        picked.value = null
+        _layout.value = LayoutRead.Idle
+    }
+
+    private suspend fun readOrNull(cmd: String): String? = try {
+        shell(cmd)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/**
+ * [old]'s element in this tree: the same class, ID, text and description, nearest to where it was; null when gone.
+ */
+internal fun ScreenTree.match(old: ScreenNode): ScreenNode? = all().map { it.first }
+    .filter { it.cls == old.cls && it.resourceId == old.resourceId && it.text == old.text && it.desc == old.desc }
+    .minByOrNull { kotlin.math.abs(it.bounds.top - old.bounds.top) + kotlin.math.abs(it.bounds.left - old.bounds.left) }

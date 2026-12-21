@@ -8,6 +8,9 @@ import java.io.StringReader
 import java.util.Collections
 import java.util.IdentityHashMap
 import javax.xml.parsers.DocumentBuilderFactory
+import com.programmersbox.scrcpyviewer.inspect.ScreenNode
+import com.programmersbox.scrcpyviewer.inspect.TreeReadException
+import com.programmersbox.scrcpyviewer.inspect.parseScreenTree
 
 /** One element of the screen: [bounds] is left, top, right, bottom in pixels. */
 @Serializable
@@ -26,8 +29,6 @@ data class UiNodeDto(
 @Serializable
 data class UiTreeDto(val nodes: List<UiNodeDto>, val count: Int, val note: String? = null)
 
-private val boundsRegex = Regex("""\[(-?\d+),(-?\d+)]\[(-?\d+),(-?\d+)]""")
-
 /** A kept element before it becomes a [UiNodeDto]; [pkg] is only for the package filter. */
 private class Kept(val dto: UiNodeDto, val pkg: String) {
     val children = mutableListOf<Kept>()
@@ -35,23 +36,19 @@ private class Kept(val dto: UiNodeDto, val pkg: String) {
 
 private fun Element.flag(name: String) = getAttribute(name) == "true"
 
-/** Keeps an element with text, a description, an id, or a way to interact; the rest dissolve into their parent. */
-private fun Element.keep(): List<Kept> {
-    val kids = (0 until childNodes.length).mapNotNull { childNodes.item(it) as? Element }.flatMap { it.keep() }
-    val text = getAttribute("text").ifEmpty { null }
-    val desc = getAttribute("content-desc").ifEmpty { null }
-    val id = getAttribute("resource-id").substringAfter(":id/").ifEmpty { null }
-    val checkable = flag("checkable")
-    val clickable = flag("clickable")
-    if (text == null && desc == null && id == null && !clickable && !checkable && !flag("scrollable")) return kids
-    val bounds = boundsRegex.matchEntire(getAttribute("bounds"))?.groupValues?.drop(1)?.map(String::toInt) ?: listOf(0, 0, 0, 0)
+/** Keeps a node with text, a description, an id, or a way to interact; the rest dissolve into their parent. */
+private fun ScreenNode.keep(): List<Kept> {
+    val kids = children.flatMap { it.keep() }
+    val id = resourceId?.substringAfter(":id/")?.ifEmpty { null }
+    if (text == null && desc == null && id == null && !clickable && !checkable && !scrollable) return kids
+    val b = bounds
     val node = Kept(
         UiNodeDto(
-            text = text, desc = desc, id = id, cls = getAttribute("class").substringAfterLast('.'), bounds = bounds,
-            clickable = true.takeIf { clickable }, checked = flag("checked").takeIf { checkable },
-            enabled = false.takeIf { getAttribute("enabled") == "false" },
+            text = text, desc = desc, id = id, cls = cls.substringAfterLast('.'), bounds = listOf(b.left, b.top, b.right, b.bottom),
+            clickable = true.takeIf { clickable }, checked = checked.takeIf { checkable },
+            enabled = false.takeIf { !enabled },
         ),
-        getAttribute("package"),
+        pkg,
     )
     node.children += kids
     return listOf(node)
@@ -71,7 +68,11 @@ private fun Kept.build(keep: Set<Kept>): UiNodeDto {
  * doesn't parse, or that declares a DOCTYPE (refused, so no external entity is ever read).
  */
 fun parseUiTree(xml: String, text: String? = null, pkg: String? = null, maxNodes: Int = 400): UiTreeDto {
-    val tops = parseRoot(xml).keep()
+    val tops = try {
+        parseScreenTree(xml)
+    } catch (e: TreeReadException) {
+        throw IllegalArgumentException(e.reason, e)
+    }.roots.flatMap { it.keep() }
     if (text != null || pkg != null) {
         val matches = tops.asSequence().flatMap { it.all() }.filter {
             (text == null || it.dto.text.orEmpty().contains(text, ignoreCase = true) || it.dto.desc.orEmpty().contains(text, ignoreCase = true)) &&

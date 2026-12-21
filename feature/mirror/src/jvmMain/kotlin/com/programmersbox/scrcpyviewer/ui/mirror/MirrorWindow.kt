@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.mirror
 
+import com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectOverlay
+import com.programmersbox.scrcpyviewer.ui.mirror.inspect.pickInput
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -530,6 +532,20 @@ fun MirrorWindow(
     val stopAgentRecording = remember(session) { { if (session.recording.value != null) session.stopRecording() } }
     val agentStrip = rememberAgentStrip(quickActions.network, reduceMotion, stopAgentRecording)
     val conditionChip = rememberConditionChip(quickActions.network, reduceMotion)
+    // Inspect: the title chip, Layout's picking on the mirror, and its screen-change watch.
+    val inspect = quickActions.inspect
+    val inspectMap = remember(inspect, mapper) { inspect?.let { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectMapping(it, mapper) } }
+    val pickGate = remember(session) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.PickGate<androidx.compose.ui.input.pointer.PointerEvent>() }
+    val inspectChip by (inspect?.chip ?: NO_INSPECT_CHIP).collectAsState()
+    val inspectTools by (inspect?.on ?: NO_INSPECT_TOOLS).collectAsState()
+    val layoutOn = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Layout in inspectTools
+    val inspectFrameSize by session.frameSize.collectAsState()
+    LaunchedEffect(inspect, layoutOn) {
+        if (inspect != null && layoutOn) com.programmersbox.scrcpyviewer.ui.mirror.inspect.watchScreenChanges({ session.frames.value }, inspect)
+    }
+    LaunchedEffect(inspect) {
+        if (inspect != null) snapshotFlow { windowState.isMinimized || !shown }.collect { inspect.setMinimized(it) }
+    }
     val followRings = remember(session) { ClickIndicator(mapper::displayedRect) }
     FollowedTouchRings(serial, following, followRings, mapper::toView)
 
@@ -679,7 +695,7 @@ fun MirrorWindow(
         },
         titleBar = {
             // The overflow menu's Copy command shows its "Copied" message in the window's snackbar.
-            CompositionLocalProvider(LocalSnackbarHostState provides snackbar) { TopStrip(state, followStrip, arrangeStrip, agentStrip, conditionChip, applyZoom) }
+            CompositionLocalProvider(LocalSnackbarHostState provides snackbar) { TopStrip(state, followStrip, arrangeStrip, agentStrip, conditionChip, inspectChip, applyZoom) }
         },
     ) {
         // Every move, resize, focus and native call on the window goes through this.
@@ -1020,14 +1036,38 @@ fun MirrorWindow(
                                 "no-control" in e -> Unit
                                 capture != null -> capture.pointer(it, handle, viewSize, density.density, stageBounds, viewOrigin[0])
                                 else -> {
-                                    clickIndicator?.onPointer(it, monotonicMillis())
-                                    val msgs = mapper.pointer(it)
-                                    send(msgs)
-                                    follow.send(msgs)
+                                    val forward = { ev: androidx.compose.ui.input.pointer.PointerEvent ->
+                                        clickIndicator?.onPointer(ev, monotonicMillis())
+                                        val msgs = mapper.pointer(ev)
+                                        send(msgs)
+                                        follow.send(msgs)
+                                    }
+                                    // Layout picks on a click while its tab shows; drags, the wheel and keys still reach the phone.
+                                    val ui = quickActions.uiState
+                                    if (inspect != null && inspectMap != null && ui.open && ui.tab == SheetTab.Inspect &&
+                                        com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Layout in inspect.on.value
+                                    ) {
+                                        val at = it.changes.firstOrNull()?.position ?: Offset.Zero
+                                        if (it.type == androidx.compose.ui.input.pointer.PointerEventType.Exit) inspect.hovered.value = null
+                                        when (val d = pickGate.onEvent(it.pickInput(), at, it)) {
+                                            is com.programmersbox.scrcpyviewer.ui.mirror.inspect.PickDecision.Pick -> inspectMap.nodeAt(d.at)?.let { node -> inspect.picked.value = node }
+                                            is com.programmersbox.scrcpyviewer.ui.mirror.inspect.PickDecision.Hover -> {
+                                                inspect.hovered.value = inspectMap.nodeAt(d.at)
+                                                forward(it)
+                                            }
+                                            is com.programmersbox.scrcpyviewer.ui.mirror.inspect.PickDecision.Forward -> d.events.forEach(forward)
+                                            com.programmersbox.scrcpyviewer.ui.mirror.inspect.PickDecision.Hold -> Unit
+                                        }
+                                    } else {
+                                        pickGate.reset()
+                                        inspect?.hovered?.value = null
+                                        forward(it)
+                                    }
                                 }
                             }
                         },
                         onInputDetached = {
+                            pickGate.reset()
                             if ("no-control" !in e) {
                                 clickIndicator?.release(monotonicMillis())
                                 val msgs = mapper.releaseButtons()
@@ -1048,6 +1088,17 @@ fun MirrorWindow(
                         links = quickActions.links,
                         database = quickActions.database,
                         network = quickActions.network,
+                        inspect = inspect,
+                        onInspectTap = { node ->
+                            val size = inspectFrameSize
+                            val at = size?.let { inspectMap?.centerOf(node, it.width, it.height) }
+                            if ("no-control" !in e && at != null) {
+                                val msgs = mapper.press(at, androidx.compose.ui.input.pointer.PointerButton.Primary) +
+                                    mapper.release(at, androidx.compose.ui.input.pointer.PointerButton.Primary)
+                                send(msgs)
+                                follow.send(msgs)
+                            }
+                        },
                         onStageBounds = { stageBounds = it },
                         onViewOrigin = { viewOrigin[0] = it },
                         clickIndicator = clickIndicator,
@@ -1055,6 +1106,18 @@ fun MirrorWindow(
                         onSheetBounds = { sheetBounds[0] = it },
                         screenshotButton = cameraButton,
                         stageOverlay = {
+                            if (inspect != null && inspectMap != null && layoutOn) {
+                                val size = inspectFrameSize
+                                // The view's corner in the stage: the zoomed canvas can sit off the stage's corner.
+                                val shift = stageBounds?.let { viewOrigin[0] - it.topLeft } ?: Offset.Zero
+                                // Read so a resize places the boxes again.
+                                viewSize
+                                InspectOverlay(
+                                    inspect,
+                                    rectOf = { b -> size?.let { inspectMap.viewRect(b, it.width, it.height)?.translate(shift) } },
+                                    motion = !reduceMotion,
+                                )
+                            }
                             ScreenshotFlash(screenshotFlash, motion = !reduceMotion)
                             ScreenshotThumbnail(
                                 thumbnail,
@@ -1140,3 +1203,7 @@ fun MirrorWindow(
 
 /** What the window's sheet-growth effect last ran for; a plain holder, read and written only in that effect. */
 private class SheetRun(var open: Boolean, var tab: SheetTab)
+
+/** Stand-ins while a window has no Inspect (no adb). */
+private val NO_INSPECT_CHIP = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+private val NO_INSPECT_TOOLS = kotlinx.coroutines.flow.MutableStateFlow(emptySet<com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool>())

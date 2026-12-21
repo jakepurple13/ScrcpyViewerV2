@@ -2318,6 +2318,48 @@ class NarrowWidthsTest {
     }
 
     @Test
+    fun `Inspect - Layout off and on at every sheet width`() {
+        val add = com.programmersbox.scrcpyviewer.inspect.ScreenNode(
+            "android.widget.Button", "com.trailhead:id/add_to_cart_0", "Add", null,
+            com.programmersbox.scrcpyviewer.inspect.Bounds(0, 0, 1080, 120), "com.trailhead",
+            true, false, false, false, false, true, false, emptyList(),
+        )
+        val tree = com.programmersbox.scrcpyviewer.inspect.ScreenTree(listOf(add))
+        val source = object : com.programmersbox.scrcpyviewer.inspect.TreeSource {
+            override suspend fun read(serial: String) = tree
+        }
+        for (width in listOf(280, 340, 420, 600)) onEdt {
+            val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+            try {
+                val state = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState("s", source, scope, shell = { "Physical density: 480" })
+                val off = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    off.frames(5)
+                    check(off, "Turn on", width, "Inspect off at $width")
+                } finally {
+                    off.scene.close()
+                }
+                state.setOn(com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Layout, true)
+                kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withTimeout(5_000) {
+                        while (state.layout.value !is com.programmersbox.scrcpyviewer.ui.mirror.inspect.LayoutRead.Ready) kotlinx.coroutines.delay(10)
+                    }
+                }
+                state.picked.value = add
+                val on = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    on.frames(5)
+                    check(on, "Copy selector", width, "Inspect Layout at $width")
+                } finally {
+                    on.scene.close()
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
     fun `Network - Start watching, then Copy as cURL, at every sheet width`() {
         for (width in listOf(360, 520, QUICK_ACTIONS_NETWORK_WIDTH.value.toInt(), 700)) onEdt {
             val rig = com.programmersbox.scrcpyviewer.ui.mirror.network.NetRig()

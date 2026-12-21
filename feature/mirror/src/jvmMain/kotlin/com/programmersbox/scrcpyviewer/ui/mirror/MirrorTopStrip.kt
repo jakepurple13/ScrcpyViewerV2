@@ -118,6 +118,8 @@ fun AppTitleBarScope.TopStrip(
     agent: AgentStrip? = null,
     /** The phone's network condition while one is on (its chip sits before the agent's). */
     condition: ConditionChipState? = null,
+    /** "Layout on" while an Inspect tool is on in this window (after the condition chip). */
+    inspect: String? = null,
     onZoom: (ZoomCommand) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -126,6 +128,8 @@ fun AppTitleBarScope.TopStrip(
     // The condition last shown, so the chip keeps its name while it shrinks away (Normal again). A plain holder.
     val lastCondition = remember { arrayOfNulls<ConditionChipState>(1) }
     if (condition != null) lastCondition[0] = condition
+    val lastInspect = remember { arrayOfNulls<String>(1) }
+    if (inspect != null) lastInspect[0] = inspect
     val modelStyle = stripModelStyle()
     val chip = rememberChipWidths(state.model, modelStyle, follow)
     // The chip's widths while it leaves (following stopped, chip already null), so its width cap does not jump. A
@@ -148,7 +152,8 @@ fun AppTitleBarScope.TopStrip(
         val room = stripRoom(
             w, STRIP_MINS, state.details.isNotEmpty(), follow, chip, arrange = arrange != null,
             agent = (if (agentShown) agentWidth + STRIP_GAP else 0.dp) +
-                (if (condition != null) conditionChipWidth(agentCompact) + STRIP_GAP else 0.dp),
+                (if (condition != null) conditionChipWidth(agentCompact) + STRIP_GAP else 0.dp) +
+                (if (inspect != null) com.programmersbox.scrcpyviewer.ui.mirror.inspect.inspectChipWidth(agentCompact) + STRIP_GAP else 0.dp),
         )
         val following = follow?.role is FollowRole.Follower
         Row(
@@ -195,6 +200,9 @@ fun AppTitleBarScope.TopStrip(
             }
             StripSlot(condition != null, reduce) {
                 (condition ?: lastCondition[0])?.let { ConditionTitleChip(it, agentCompact) }
+            }
+            StripSlot(inspect != null, reduce) {
+                (inspect ?: lastInspect[0])?.let { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTitleChip(it, agentCompact) }
             }
             StripSlot(agentShown, reduce) {
                 (agent?.takeIf { it.agents.isNotEmpty() } ?: lastAgent[0])?.let { AgentChip(it, agentCompact, Modifier.interactive("agent")) }

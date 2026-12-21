@@ -22,6 +22,7 @@ with `git ls-files '*/<Name>.kt'`.
 | `:feature:shots` | screenshots and recordings | core, mirror-api, files |
 | `:feature:network` | the capture tunnel, its CA, the Network tab | core, agent-api, files, database |
 | `:feature:actions` | custom actions, the Actions screen, the AI skill | core, mirror-api, agent-api |
+| `:feature:inspect` | the Inspect tab: layout inspector, accessibility check, performance overlay | core |
 | `:feature:skins` | the skin editor window | core |
 | `:feature:devices` | Devices and Presets screens, pairing, emulators, device info | core, mirror-api, traces, bugreport |
 | `:feature:mirror` | the mirror window, its toolbar, side panel and quick actions | core, both apis, every feature but agent |
