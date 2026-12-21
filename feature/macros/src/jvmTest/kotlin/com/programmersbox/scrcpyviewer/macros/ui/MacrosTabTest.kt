@@ -41,6 +41,7 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -88,6 +89,9 @@ class MacrosTabTest {
         }
         assertTrue(squeezed.isEmpty(), "$width: squeezed ${squeezed.map { it.config.getOrNull(SemanticsProperties.Text) to it.size.width }}")
     }
+
+    private fun SceneDriver.field(text: String) =
+        nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.EditableText)?.text == text }
 
     private fun macro(id: String, name: String, vararg steps: MacroStep) =
         StepsAction(id, name, steps = steps.toList(), timing = PlayTiming.KeepMyTiming)
@@ -201,5 +205,109 @@ class MacrosTabTest {
         assertEquals("Recording 0:07 · 1 step", recordingChipText(7_000, 1))
         assertEquals("Recording 1:05 · 3 steps", recordingChipText(65_000, 3))
         assertEquals("Playing 2/6", playingChipText(2, 6))
+    }
+
+    @Test
+    fun failedChipText() {
+        assertEquals("Failed · step 3", failedChipText(3))
+    }
+
+    @Test
+    fun reviewFieldsKeepEveryTypedCharacter() {
+        // The state's coroutines run only when pumped: as on a busy window, the tab redraws before the state catches up.
+        val sched = kotlinx.coroutines.test.TestCoroutineScheduler()
+        val paused = CoroutineScope(SupervisorJob() + kotlinx.coroutines.test.StandardTestDispatcher(sched))
+        try {
+            store.upsert(macro("m1", "Mine", Type("ab"), Key(4)))
+            val s = MacrosState(
+                "s", store, MacroRunner({ FakeStepInput(viaSession = true) }, { _, _ -> "" }),
+                recordSource = { null }, scope = paused,
+            )
+            sched.runCurrent()
+            s.edit("m1")
+            sched.runCurrent()
+            val d = scene(s, 700)
+            d.click(assertNotNull(d.field("Mine"), "name field").boundsInRoot.center)
+            d.type("xyz")
+            d.click(assertNotNull(d.field("ab"), "text field").boundsInRoot.center)
+            d.type("cd")
+            sched.runCurrent()
+            d.frames(3)
+            val draft = assertIs<MacrosScreen.Review>(s.screen.value).draft
+            assertTrue("xyz" in draft.name, "name kept every character: ${draft.name}")
+            assertTrue("cd" in assertIs<Type>(draft.steps[0]).text.orEmpty(), "text kept every character: ${draft.steps[0]}")
+        } finally {
+            paused.cancel()
+        }
+    }
+
+    @Test
+    fun firstTimeScrollsInAShortWindow() {
+        val d = helpScene(360, 400) { Column { MacrosTab(state(), 360.dp, motion = false, deviceName = "Pixel 8") } }.also { it.frames(3) }
+        val scroller = assertNotNull(
+            d.nodes().firstOrNull { androidx.compose.ui.semantics.SemanticsActions.ScrollBy in it.config },
+            "the first screen scrolls",
+        )
+        scroller.config[androidx.compose.ui.semantics.SemanticsActions.ScrollBy].action!!(0f, 2_000f)
+        d.frames(5)
+        val b = assertNotNull(d.node("Record a macro")).boundsInRoot
+        assertTrue(b.bottom <= 400, "Record a macro reachable: $b")
+    }
+
+    @Test
+    fun recordingListFollowsTheNewestStep() {
+        val s = state()
+        val d = helpScene(360, 500) { Column { MacrosTab(s, 360.dp, motion = false, deviceName = "Pixel 8") } }.also { it.frames(3) }
+        until(d, "first time") { s.screen.value == MacrosScreen.FirstTime }
+        s.record()
+        until(d, "recording") { s.screen.value is MacrosScreen.Recording }
+        repeat(30) { s.addWait("marker $it") }
+        until(d, "30 steps") { (s.screen.value as? MacrosScreen.Recording)?.recording?.steps?.value?.size == 30 }
+        d.frames(30)
+        val last = assertNotNull(d.nodeContaining("marker 29"), "the newest step is shown").boundsInRoot
+        assertTrue(last.bottom <= 500, "newest step inside: $last")
+        s.stopRecording()
+    }
+
+    @Test
+    fun playingListFollowsTheCurrentStep() {
+        store.upsert(macro("m", "Long", *(List<MacroStep>(30) { Type("t$it") } + WaitFor(5_000)).toTypedArray()))
+        val s = state()
+        val d = helpScene(360, 500) { Column { MacrosTab(s, 360.dp, motion = false, deviceName = "Pixel 8") } }.also { it.frames(3) }
+        until(d, "library") { s.screen.value == MacrosScreen.Library }
+        d.click("Play")
+        until(d, "the wait") { (s.screen.value as? MacrosScreen.Playing)?.step == 31 }
+        d.frames(30)
+        val current = assertNotNull(d.node("Wait 5 s"), "the current step is shown").boundsInRoot
+        assertTrue(current.bottom <= 500, "current step inside: $current")
+        s.stop()
+    }
+
+    @Test
+    fun withoutMotionTheWaitFieldOpensAtOnce() {
+        val s = state()
+        val d = scene(s, 520)
+        until(d, "first time") { s.screen.value == MacrosScreen.FirstTime }
+        s.record()
+        until(d, "recording") { s.screen.value is MacrosScreen.Recording }
+        d.click("Add a wait")
+        // The buttons sit under the field: they move down as far as the field takes, at once.
+        val first = assertNotNull(d.node("Stop and review")).boundsInRoot.top
+        d.frames(60)
+        val settled = assertNotNull(d.node("Stop and review")).boundsInRoot.top
+        assertEquals(settled, first, 0.5f, "no expand animation without motion")
+        s.stopRecording()
+    }
+
+    @Test
+    fun aFailedPlayShowsOnTheChip() {
+        store.upsert(macro("m", "Needs typing", Type(null)))
+        val s = state()
+        val d = helpScene(400, 200) {
+            if (rememberMacrosChipShown(s)) MacrosChip(s, reduceMotion = true, compact = false, onClick = {})
+        }.also { it.frames(3) }
+        until(d, "library") { s.screen.value == MacrosScreen.Library }
+        s.play("m")
+        until(d, "failed chip") { d.nodes().any { n -> n.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Failed · step 1") == true } }
     }
 }

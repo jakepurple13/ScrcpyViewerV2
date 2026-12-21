@@ -44,13 +44,16 @@ fun recordingChipText(elapsedMs: Long, steps: Int): String {
     return "Recording ${s / 60}:${(s % 60).toString().padStart(2, '0')} · $steps ${if (steps == 1) "step" else "steps"}"
 }
 
+/** "Failed · step 3": a play that stopped at step 3, for 1.2 s. */
+fun failedChipText(step: Int): String = "Failed · step $step"
+
 /** "Playing 2/6". */
 fun playingChipText(step: Int, total: Int): String = "Playing $step/$total"
 
 /** The chip's width in the title bar: its text, or only its dot when [compact]. */
 fun macrosChipWidth(compact: Boolean): Dp = if (compact) 28.dp else 200.dp
 
-/** Whether [state] has a chip to show now: recording, playing, or a play that just finished. */
+/** Whether [state] has a chip to show now: recording, playing, or a play that just finished or failed. */
 @Composable
 fun rememberMacrosChipShown(state: MacrosState?): Boolean {
     state ?: return false
@@ -58,7 +61,7 @@ fun rememberMacrosChipShown(state: MacrosState?): Boolean {
     val result by state.lastResult.collectAsState()
     var doneShown by remember { mutableStateOf(false) }
     LaunchedEffect(result) {
-        if (result == PlayResult.Done) {
+        if (result != null) {
             doneShown = true
             delay(DONE_MS)
             doneShown = false
@@ -68,25 +71,28 @@ fun rememberMacrosChipShown(state: MacrosState?): Boolean {
 }
 
 /**
- * The title bar's macro chip: red "Recording 0:07 · 3 steps" with a pulsing dot, "Playing 2/6", then "Done" for
- * 1.2 s. Only the dot when [compact]. The dot holds still under [reduceMotion]. Show it while
+ * The title bar's macro chip: red "Recording 0:07 · 3 steps" with a pulsing dot, "Playing 2/6", then "Done" (or red
+ * "Failed · step 3", which a click opens the Macros tab on) for 1.2 s. Only the dot when [compact]. The dot holds still under [reduceMotion]. Show it while
  * [rememberMacrosChipShown] is true.
  */
 @Composable
 fun MacrosChip(state: MacrosState, reduceMotion: Boolean, compact: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val screen by state.screen.collectAsState()
     val elapsed by state.elapsedMs.collectAsState()
+    val result by state.lastResult.collectAsState()
     val colors = MaterialTheme.colorScheme
     val recording = screen as? MacrosScreen.Recording
+    val failed = (result as? PlayResult.Failed)?.takeIf { screen !is MacrosScreen.Playing && recording == null }
+    val red = recording != null || failed != null
     val steps = recording?.recording?.steps?.collectAsState()?.value?.size ?: 0
     val text = when (val s = screen) {
         is MacrosScreen.Recording -> recordingChipText(elapsed, steps)
         is MacrosScreen.Playing -> playingChipText(s.step, s.total)
-        else -> "Done"
+        else -> failed?.let { failedChipText(it.step) } ?: "Done"
     }
-    val bg by animateColorAsState(if (recording != null) colors.errorContainer else colors.primaryContainer, tween(200), label = "macroChipFill")
-    val fg by animateColorAsState(if (recording != null) colors.onErrorContainer else colors.onPrimaryContainer, tween(200), label = "macroChipText")
-    val dot = if (recording != null) colors.error else colors.primary
+    val bg by animateColorAsState(if (red) colors.errorContainer else colors.primaryContainer, tween(200), label = "macroChipFill")
+    val fg by animateColorAsState(if (red) colors.onErrorContainer else colors.onPrimaryContainer, tween(200), label = "macroChipText")
+    val dot = if (red) colors.error else colors.primary
     val pulse = if (reduceMotion || recording == null) {
         1f
     } else {

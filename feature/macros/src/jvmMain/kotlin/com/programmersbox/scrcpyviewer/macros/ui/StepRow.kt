@@ -132,15 +132,20 @@ internal fun ReviewStepRow(index: Int, step: MacroStep, edits: StepEdits, modifi
             }
         }
         when (step) {
-            is Type -> OutlinedTextField(
-                step.text.orEmpty(), edits.onText, Modifier.fillMaxWidth().padding(start = 44.dp),
+            is Type -> {
+                // Each field keeps its own text (the row's key stays with its step): see the name field in Review.
+                var text by remember { mutableStateOf(step.text.orEmpty()) }
+                OutlinedTextField(
+                text, { text = it; edits.onText(it) }, Modifier.fillMaxWidth().padding(start = 44.dp),
                 label = { Text("Text") }, singleLine = true,
                 placeholder = { if (step.text == null) Text("Left out: asked when it plays") },
             )
+            }
             is WaitForText -> {
                 FlowRow(Modifier.padding(start = 44.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    var text by remember { mutableStateOf(step.text) }
                     OutlinedTextField(
-                        step.text, edits.onWaitText, Modifier.widthIn(min = 160.dp).weight(1f),
+                        text, { text = it; edits.onWaitText(it) }, Modifier.widthIn(min = 160.dp).weight(1f),
                         label = { Text("Wait until this shows") }, singleLine = true,
                         isError = step.text.isBlank(),
                         supportingText = { if (step.text.isBlank()) Text("Type the text to wait for") },
@@ -160,9 +165,14 @@ internal fun ReviewStepRow(index: Int, step: MacroStep, edits: StepEdits, modifi
 
 @Composable
 private fun SecondsField(ms: Long, label: String, onMs: (Long) -> Unit) {
+    // Its own text, so it can be emptied while typing a new number; only a number reaches the step.
+    var text by remember { mutableStateOf((ms / 1000).toString()) }
     OutlinedTextField(
-        (ms / 1000).toString(),
-        { t -> t.filter(Char::isDigit).take(3).toLongOrNull()?.let { onMs(it * 1000) } },
+        text,
+        { t ->
+            text = t.filter(Char::isDigit).take(3)
+            text.toLongOrNull()?.let { onMs(it * 1000) }
+        },
         Modifier.width(110.dp),
         label = { Text(label, maxLines = 1) },
         singleLine = true,

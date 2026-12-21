@@ -2,6 +2,14 @@ package com.programmersbox.scrcpyviewer.macros.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
@@ -105,15 +113,23 @@ fun MacrosTab(state: MacrosState, width: Dp, motion: Boolean, deviceName: String
     ) { s ->
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
             when (s) {
-                MacrosScreen.FirstTime -> FirstTime(state, width)
-                MacrosScreen.Library -> Library(state)
-                is MacrosScreen.Recording -> Recording(state, s)
-                is MacrosScreen.Review -> Review(state, s.draft, width)
-                is MacrosScreen.Playing -> Playing(state, s, deviceName)
+                // The first screen scrolls: in a short window its cards push Record below the sheet.
+                MacrosScreen.FirstTime -> Column(Modifier.verticalScroll(rememberScrollState())) { FirstTime(state, width) }
+                MacrosScreen.Library -> Library(state, motion)
+                is MacrosScreen.Recording -> Recording(state, s, motion)
+                is MacrosScreen.Review -> Review(state, s.draft, width, motion)
+                is MacrosScreen.Playing -> Playing(state, s, deviceName, motion)
             }
         }
     }
 }
+
+/** A panel opening in place: it grows with the layout spring and fades in, or shows at once without [motion]. */
+private fun opens(motion: Boolean): EnterTransition =
+    if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else EnterTransition.None
+
+private fun closes(motion: Boolean): ExitTransition =
+    if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else ExitTransition.None
 
 @Composable
 private fun Title(text: String, trailing: @Composable () -> Unit = {}) {
@@ -177,7 +193,7 @@ private fun ColumnScope.FirstTime(state: MacrosState, width: Dp) {
 }
 
 @Composable
-private fun ColumnScope.Recording(state: MacrosState, s: MacrosScreen.Recording) {
+private fun ColumnScope.Recording(state: MacrosState, s: MacrosScreen.Recording, motion: Boolean) {
     val steps by s.recording.steps.collectAsState()
     val elapsed by state.elapsedMs.collectAsState()
     val again = s.replacing
@@ -192,7 +208,7 @@ private fun ColumnScope.Recording(state: MacrosState, s: MacrosScreen.Recording)
     }
     Sub(
         if (again != null) {
-            "Tap or type the new step on the phone. Review comes back as soon as it's recorded."
+            "Tap the new step on the phone. Review comes back as soon as it's recorded."
         } else {
             "Use the phone on the left. Steps show up here as you go."
         },
@@ -203,13 +219,20 @@ private fun ColumnScope.Recording(state: MacrosState, s: MacrosScreen.Recording)
         if (steps.isEmpty()) {
             Text("Waiting for your first tap…", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            LazyColumn(Modifier.padding(horizontal = 12.dp)) {
+            // The newest step stays in view as the list grows.
+            val list = rememberLazyListState()
+            LaunchedEffect(steps.size) {
+                if (steps.isNotEmpty()) {
+                    if (motion) list.animateScrollToItem(steps.lastIndex) else list.scrollToItem(steps.lastIndex)
+                }
+            }
+            LazyColumn(Modifier.padding(horizontal = 12.dp), state = list) {
                 itemsIndexed(steps, key = { i, _ -> i }) { _, step -> StepLine(step, Modifier.animateItem()) }
             }
         }
     }
     var waitText by remember { mutableStateOf<String?>(null) }
-    AnimatedVisibility(waitText != null) {
+    AnimatedVisibility(waitText != null, enter = opens(motion), exit = closes(motion)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(waitText.orEmpty(), { waitText = it }, Modifier.weight(1f), label = { Text("Text to wait for") }, singleLine = true)
             TextButton(onClick = {
@@ -231,17 +254,27 @@ private fun ColumnScope.Recording(state: MacrosState, s: MacrosScreen.Recording)
 }
 
 @Composable
-private fun ColumnScope.Review(state: MacrosState, draft: Draft, width: Dp) {
+private fun ColumnScope.Review(state: MacrosState, draft: Draft, width: Dp, motion: Boolean) {
     LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
         item(key = "head") {
             Column {
                 Title("Review your macro")
                 Sub("Check each step before saving. You can change any of this later.")
-                OutlinedTextField(draft.name, { state.updateDraft(draft.copy(name = it)) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
+                // The field keeps its own text: the draft catches up a moment later, and a redraw before then
+                // mustn't undo a keystroke.
+                var name by remember(draft.id) { mutableStateOf(draft.name) }
+                OutlinedTextField(
+                    name,
+                    {
+                        name = it
+                        state.rename(it)
+                    },
+                    Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true,
+                )
                 Text("Steps", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.labelLarge)
             }
         }
-        itemsIndexed(draft.steps, key = { i, step -> "$i:${step::class.simpleName}" }) { i, step ->
+        itemsIndexed(draft.steps, key = { i, _ -> draft.stepKeys.getOrElse(i) { -1L - i } }) { i, step ->
             ReviewStepRow(
                 i, step,
                 StepEdits(
@@ -249,7 +282,7 @@ private fun ColumnScope.Review(state: MacrosState, draft: Draft, width: Dp) {
                     onAddWaitAfter = { state.addWaitAfter(i) },
                     onRecordAgain = { state.recordStepAgain(i) },
                     onText = { state.setStepText(i, it) },
-                    onWaitText = { t -> state.setWait(i, t, (step as? com.programmersbox.scrcpyviewer.actions.macros.WaitForText)?.timeoutMs ?: 10_000) },
+                    onWaitText = { t -> state.setWaitText(i, t) },
                     onWaitTime = { state.setWaitTime(i, it) },
                     onWaitUntilText = { state.setWaitUntilText(i, it) },
                 ),
@@ -262,11 +295,21 @@ private fun ColumnScope.Review(state: MacrosState, draft: Draft, width: Dp) {
                 AdaptiveSegmentedButtons(
                     listOf(SegmentOption(PlayTiming.WaitForScreen, "Wait for the screen"), SegmentOption(PlayTiming.KeepMyTiming, "Keep my timing")),
                     draft.timing,
-                    { state.updateDraft(draft.copy(timing = it)) },
+                    state::setTiming,
                     size = if (width < 400.dp) ControlSize.Menu else ControlSize.Full,
                     modifier = Modifier.padding(vertical = 6.dp),
                 )
-                AnimatedContent(draft.timing, label = "timingHelp") { t ->
+                AnimatedContent(
+                    draft.timing,
+                    transitionSpec = {
+                        if (motion) {
+                            (fadeIn(tween(200)) togetherWith fadeOut(tween(120))) using SizeTransform { _, _ -> layoutSpring() }
+                        } else {
+                            (EnterTransition.None togetherWith ExitTransition.None) using SizeTransform { _, _ -> snap() }
+                        }
+                    },
+                    label = "timingHelp",
+                ) { t ->
                     Note(
                         if (t == PlayTiming.WaitForScreen) {
                             "Waits until the screen stops changing before each step. Slower but steadier."
@@ -289,7 +332,7 @@ private fun ColumnScope.Review(state: MacrosState, draft: Draft, width: Dp) {
 }
 
 @Composable
-private fun ColumnScope.Library(state: MacrosState) {
+private fun ColumnScope.Library(state: MacrosState, motion: Boolean) {
     val macros by state.macros.collectAsState()
     val result by state.lastResult.collectAsState()
     var query by remember { mutableStateOf("") }
@@ -302,7 +345,7 @@ private fun ColumnScope.Library(state: MacrosState) {
     }
     state.cantRecord?.let { Note(it) }
     val failed = result as? PlayResult.Failed
-    AnimatedVisibility(failed != null) {
+    AnimatedVisibility(failed != null, enter = opens(motion), exit = closes(motion)) {
         val f = failed ?: return@AnimatedVisibility
         Surface(Modifier.fillMaxWidth().padding(vertical = 8.dp), shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.errorContainer) {
             Column(Modifier.padding(12.dp)) {
@@ -347,12 +390,18 @@ private fun MacroCard(state: MacrosState, macro: StepsAction, modifier: Modifier
 }
 
 @Composable
-private fun ColumnScope.Playing(state: MacrosState, s: MacrosScreen.Playing, deviceName: String) {
+private fun ColumnScope.Playing(state: MacrosState, s: MacrosScreen.Playing, deviceName: String, motion: Boolean) {
     Title(s.macro.name)
     Sub("Playing on $deviceName. Esc stops.")
     val progress by animateFloatAsState(s.step.toFloat() / s.total.coerceAtLeast(1), tween(800), label = "macroProgress")
     LinearProgressIndicator(progress = { progress }, Modifier.fillMaxWidth().padding(bottom = 8.dp))
-    LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+    // The step playing now stays in view.
+    val list = rememberLazyListState()
+    LaunchedEffect(s.step) {
+        val at = (s.step - 1).coerceIn(0, (s.total - 1).coerceAtLeast(0))
+        if (motion) list.animateScrollToItem(at) else list.scrollToItem(at)
+    }
+    LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), state = list) {
         itemsIndexed(s.macro.steps, key = { i, _ -> i }) { i, step ->
             val current = i + 1 == s.step
             val done = i + 1 < s.step

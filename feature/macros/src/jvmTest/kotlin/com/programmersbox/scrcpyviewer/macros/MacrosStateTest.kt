@@ -220,4 +220,52 @@ class MacrosStateTest {
         advanceTimeBy(2_500)
         assertEquals(2_000, s.elapsedMs.value)
     }
+
+    @Test
+    fun recordStepAgainWaitsForATapNotTyping() = runTest {
+        store.upsert(macro(Key(4), Tap(com.programmersbox.scrcpyviewer.actions.macros.Point(0.9f, 0.9f)), Key(3)))
+        val s = state(); runCurrent()
+        s.edit("m1"); runCurrent()
+        s.recordStepAgain(1); runCurrent()
+        advanceTimeBy(1_100)
+        // "h" typed first: it isn't the step being replaced, so the recording goes on.
+        sent.emit(ControlMessage.InjectKeycode(0, 36, 0, 0))
+        sent.emit(ControlMessage.InjectKeycode(1, 36, 0, 0))
+        runCurrent()
+        assertIs<MacrosScreen.Recording>(s.screen.value)
+        tap(); runCurrent()
+        val d = assertIs<MacrosScreen.Review>(s.screen.value).draft
+        assertEquals(3, d.steps.size)
+        assertIs<Tap>(d.steps[1])
+        assertEquals(Key(3), d.steps[2])
+    }
+
+    @Test
+    fun waitForTextTimesOutNoSoonerThanASecond() = runTest {
+        store.upsert(macro(Key(4)))
+        val s = state(); runCurrent()
+        s.edit("m1"); runCurrent()
+        s.addWaitAfter(0)
+        s.setWaitTime(1, 0); runCurrent()
+        assertEquals(1_000, assertIs<com.programmersbox.scrcpyviewer.actions.macros.WaitForText>(assertIs<MacrosScreen.Review>(s.screen.value).draft.steps[1]).timeoutMs)
+    }
+
+    @Test
+    fun stepKeysStayWithTheirSteps() = runTest {
+        store.upsert(macro(Key(4), Key(3)))
+        val s = state(); runCurrent()
+        s.edit("m1"); runCurrent()
+        val before = assertIs<MacrosScreen.Review>(s.screen.value).draft.stepKeys
+        assertEquals(2, before.toSet().size)
+        s.addWaitAfter(0); runCurrent()
+        val added = assertIs<MacrosScreen.Review>(s.screen.value).draft.stepKeys
+        assertEquals(listOf(before[0], added[1], before[1]), added)
+        assertTrue(added[1] !in before, "a new step gets a new key")
+        s.deleteStep(0); runCurrent()
+        assertEquals(listOf(added[1], before[1]), assertIs<MacrosScreen.Review>(s.screen.value).draft.stepKeys)
+        s.rename("Renamed"); runCurrent()
+        val d = assertIs<MacrosScreen.Review>(s.screen.value).draft
+        assertEquals("Renamed", d.name)
+        assertEquals(2, d.steps.size, "a rename keeps the delete")
+    }
 }

@@ -39,8 +39,17 @@ sealed interface MacrosScreen {
     data class Playing(val macro: StepsAction, val step: Int, val total: Int) : MacrosScreen
 }
 
-/** A macro being reviewed: [id] is null until it's saved. */
-data class Draft(val id: String?, val name: String, val steps: List<MacroStep>, val timing: PlayTiming)
+/**
+ * A macro being reviewed: [id] is null until it's saved. [stepKeys] names each step for the list, one per step: a
+ * key stays with its step when others are added or deleted, so a row keeps what's typed in it.
+ */
+data class Draft(
+    val id: String?,
+    val name: String,
+    val steps: List<MacroStep>,
+    val timing: PlayTiming,
+    val stepKeys: List<Long> = List(steps.size) { it.toLong() },
+)
 
 /**
  * One mirror window's Macros tab: the saved macros (every [StepsAction] in [store]), a recording of this window,
@@ -64,6 +73,12 @@ class MacrosState(
 
     private val mode = MutableStateFlow<Mode>(Mode.Idle)
     private var playJob: Job? = null
+    private var nextKey = 0L
+
+    private fun freshKey() = nextKey++
+
+    private fun draft(id: String?, name: String, steps: List<MacroStep>, timing: PlayTiming) =
+        Draft(id, name, steps, timing, List(steps.size) { freshKey() })
 
     val macros: StateFlow<List<StepsAction>> = store.actions
         .map { all -> all.filterIsInstance<StepsAction>() }
@@ -122,7 +137,8 @@ class MacrosState(
                 }
             }
             if (again != null) {
-                rec.steps.first { it.isNotEmpty() }
+                // Typing isn't the step: letters go on merging, and only a tap or swipe replaces a position-only tap.
+                rec.steps.first { steps -> steps.any(::isTouch) }
                 finishAgain()
             }
         }
@@ -132,10 +148,17 @@ class MacrosState(
     private fun finishAgain() {
         val r = mode.value as? Mode.Recording ?: return
         val (draft, index) = r.again ?: return
-        val step = r.recording.stop().firstOrNull()
+        val step = r.recording.stop().firstOrNull(::isTouch)
         r.watch.cancel()
         mode.value = Mode.Review(
-            if (step == null) draft else draft.copy(steps = draft.steps.mapIndexed { i, s -> if (i == index) step else s }),
+            if (step == null) {
+                draft
+            } else {
+                draft.copy(
+                    steps = draft.steps.mapIndexed { i, s -> if (i == index) step else s },
+                    stepKeys = draft.stepKeys.mapIndexed { i, k -> if (i == index) freshKey() else k },
+                )
+            },
         )
     }
 
@@ -156,21 +179,30 @@ class MacrosState(
         mode.value = if (steps.isEmpty()) {
             Mode.Idle
         } else {
-            Mode.Review(Draft(null, store.uniqueName("Macro ${macros.value.size + 1}"), steps, PlayTiming.WaitForScreen))
+            Mode.Review(draft(null, store.uniqueName("Macro ${macros.value.size + 1}"), steps, PlayTiming.WaitForScreen))
         }
     }
 
     fun edit(id: String) {
         if (mode.value != Mode.Idle) return
         val macro = macros.value.firstOrNull { it.id == id } ?: return
-        mode.value = Mode.Review(Draft(macro.id, macro.name, macro.steps, macro.timing))
+        mode.value = Mode.Review(draft(macro.id, macro.name, macro.steps, macro.timing))
     }
 
     fun updateDraft(d: Draft) = updateReview { d }
 
+    /** The draft's name: changes only the name of the draft as it is now. */
+    fun rename(name: String) = updateReview { it.copy(name = name) }
+
+    fun setTiming(timing: PlayTiming) = updateReview { it.copy(timing = timing) }
+
     /** Inserts a wait-until-text (blank, 10 s) after step [index]. */
     fun addWaitAfter(index: Int) = updateReview { d ->
-        d.copy(steps = d.steps.toMutableList().apply { add((index + 1).coerceIn(0, size), WaitForText("", WAIT_TIMEOUT_MS)) })
+        val at = (index + 1).coerceIn(0, d.steps.size)
+        d.copy(
+            steps = d.steps.toMutableList().apply { add(at, WaitForText("", WAIT_TIMEOUT_MS)) },
+            stepKeys = d.stepKeys.toMutableList().apply { add(at.coerceAtMost(size), freshKey()) },
+        )
     }
 
     /** Switches wait [index] between "until text shows" and "for N s", keeping its time. */
@@ -187,14 +219,14 @@ class MacrosState(
         )
     }
 
-    /** Wait [index]'s time: a wait-until-text's timeout (at most 30 s), or a pause. */
+    /** Wait [index]'s time: a wait-until-text's timeout (1 to 30 s), or a pause. */
     fun setWaitTime(index: Int, ms: Long) = updateReview { d ->
         d.copy(
             steps = d.steps.mapIndexed { j, s ->
                 when {
                     j != index -> s
                     s is WaitFor -> s.copy(ms = ms.coerceAtLeast(0))
-                    s is WaitForText -> s.copy(timeoutMs = ms.coerceIn(1, MAX_WAIT_MS))
+                    s is WaitForText -> s.copy(timeoutMs = ms.coerceIn(MIN_TEXT_WAIT_MS, MAX_WAIT_MS))
                     else -> s
                 }
             },
@@ -209,10 +241,17 @@ class MacrosState(
         _lastResult.value = null
     }
 
-    fun deleteStep(i: Int) = updateReview { d -> d.copy(steps = d.steps.filterIndexed { j, _ -> j != i }) }
+    fun deleteStep(i: Int) = updateReview { d ->
+        d.copy(steps = d.steps.filterIndexed { j, _ -> j != i }, stepKeys = d.stepKeys.filterIndexed { j, _ -> j != i })
+    }
 
     fun setStepText(i: Int, text: String) = updateReview { d ->
         d.copy(steps = d.steps.mapIndexed { j, s -> if (j == i && s is Type) s.copy(text = text) else s })
+    }
+
+    /** Wait [i]'s text, keeping its timeout. */
+    fun setWaitText(i: Int, text: String) = updateReview { d ->
+        d.copy(steps = d.steps.mapIndexed { j, s -> if (j == i && s is WaitForText) s.copy(text = text) else s })
     }
 
     fun setWait(i: Int, text: String, timeoutMs: Long) = updateReview { d ->
@@ -300,8 +339,14 @@ class MacrosState(
         is Mode.Playing -> MacrosScreen.Playing(m.macro, m.step, m.macro.steps.size)
     }
 
+    private fun isTouch(step: MacroStep) =
+        step is com.programmersbox.scrcpyviewer.actions.macros.Tap ||
+            step is com.programmersbox.scrcpyviewer.actions.macros.LongPress ||
+            step is com.programmersbox.scrcpyviewer.actions.macros.Swipe
+
     private companion object {
         const val WAIT_TIMEOUT_MS = 10_000L
+        const val MIN_TEXT_WAIT_MS = 1_000L
         const val NO_SESSION = "Recording needs this window's mirror session."
     }
 }
