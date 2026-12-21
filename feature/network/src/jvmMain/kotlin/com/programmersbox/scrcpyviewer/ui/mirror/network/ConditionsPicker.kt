@@ -1,6 +1,13 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.network
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
@@ -40,7 +47,16 @@ import androidx.compose.material.icons.filled.SignalCellularAlt2Bar
 import androidx.compose.material.icons.filled.SignalCellularOff
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.ui.draw.clip
+import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
+import com.programmersbox.scrcpyviewer.ui.theme.styleRaised
+import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -158,6 +174,9 @@ private fun conditionColors(c: NetworkCondition): Pair<Color, Color> {
     }
 }
 
+/** What the Conditions button shows; a change rolls the face over. */
+private data class ButtonFace(val preset: ConditionPreset, val label: String, val compact: Boolean)
+
 /**
  * The capture bar's Conditions button: a signal icon and the condition's name ("Conditions" at Normal), amber while a
  * condition is on and red for Offline. Only the icon when [compact].
@@ -169,19 +188,44 @@ internal fun ConditionsButton(state: ConditionState, open: Boolean, compact: Boo
     val bgAnimated by animateColorAsState(bg, tween(200))
     val fgAnimated by animateColorAsState(fg, tween(200))
     val label = if (c.isNormal) "Conditions" else c.preset.title
-    Row(
-        Modifier
+    val edge by animateColorAsState(if (open) fgAnimated else Color.Transparent, tween(200))
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = Modifier
             .height(36.dp)
-            .background(bgAnimated, RoundedCornerShape(18.dp))
-            .border(if (open) 1.5.dp else 0.dp, if (open) fgAnimated else Color.Transparent, RoundedCornerShape(18.dp))
-            .clickable(onClickLabel = "Network conditions", role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = "Network conditions: ${c.preset.title}" }
-            .padding(horizontal = if (compact) 9.dp else 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .semantics(mergeDescendants = true) { contentDescription = "Network conditions: ${c.preset.title}" },
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = bgAnimated, contentColor = fgAnimated),
+        border = BorderStroke(1.5.dp, edge),
+        contentPadding = PaddingValues(horizontal = if (compact) 9.dp else 12.dp),
     ) {
-        Icon(c.preset.icon(), contentDescription = null, Modifier.size(18.dp), tint = fgAnimated)
-        if (!compact) Text(label, style = MaterialTheme.typography.labelLarge, color = fgAnimated, maxLines = 1, softWrap = false)
+        // A new condition rolls in: up from below when it's further down the list (worse), down from above when
+        // it's back toward Normal; the button's width springs to the new name. Reduce motion only cross-fades.
+        val motion = !LocalReduceMotion.current
+        AnimatedContent(
+            targetState = ButtonFace(c.preset, label, compact),
+            transitionSpec = {
+                if (!motion) {
+                    (fadeIn(tween(120)) togetherWith fadeOut(tween(120))).using(SizeTransform(clip = false) { _, _ -> snap() })
+                } else {
+                    val down = targetState.preset.ordinal >= initialState.preset.ordinal
+                    val sign = if (down) 1 else -1
+                    (
+                        slideInVertically(layoutSpring()) { sign * it } + fadeIn(tween(180)) togetherWith
+                            slideOutVertically(layoutSpring()) { -sign * it } + fadeOut(tween(120))
+                        ).using(SizeTransform(clip = true) { _, _ -> layoutSpring() })
+                }
+            },
+            contentAlignment = Alignment.Center,
+            label = "conditionsButton",
+        ) { face ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(face.preset.icon(), contentDescription = null, Modifier.size(18.dp))
+                if (!face.compact) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(face.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                }
+            }
+        }
     }
 }
 
@@ -285,27 +329,32 @@ private fun ConditionTile(c: NetworkCondition, selected: Boolean, motion: Boolea
         if (selected) 1f else 0f,
         if (motion) spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium) else tween(0),
     )
-    Box(
-        Modifier
+    val shape = styledCorner(10.dp)
+    OutlinedCard(
+        modifier = Modifier
             .width(134.dp)
-            .background(bg, RoundedCornerShape(10.dp))
-            .border(1.dp, border, RoundedCornerShape(10.dp))
-            .selectable(selected, role = Role.RadioButton, onClick = onClick)
-            .padding(10.dp),
+            .styleRaised(shape, pressed = selected)
+            .clip(shape)
+            .selectable(selected, role = Role.RadioButton, onClick = onClick),
+        shape = shape,
+        colors = CardDefaults.outlinedCardColors(containerColor = bg, contentColor = fg),
+        border = BorderStroke(1.dp, border),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(c.preset.icon(), contentDescription = null, Modifier.size(20.dp), tint = fg)
-            Text(c.preset.title, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1, softWrap = false)
-            Text(
-                c.tileNumbers(), style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.8f),
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (check > 0.01f) {
-            Icon(
-                Icons.Filled.CheckCircle, contentDescription = null,
-                Modifier.align(Alignment.TopEnd).size(16.dp).scale(check.coerceAtLeast(0f)), tint = fg,
-            )
+        Box(Modifier.padding(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(c.preset.icon(), contentDescription = null, Modifier.size(20.dp), tint = fg)
+                Text(c.preset.title, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1, softWrap = false)
+                Text(
+                    c.tileNumbers(), style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.8f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (check > 0.01f) {
+                Icon(
+                    Icons.Filled.CheckCircle, contentDescription = null,
+                    Modifier.align(Alignment.TopEnd).size(16.dp).scale(check.coerceAtLeast(0f)), tint = fg,
+                )
+            }
         }
     }
 }

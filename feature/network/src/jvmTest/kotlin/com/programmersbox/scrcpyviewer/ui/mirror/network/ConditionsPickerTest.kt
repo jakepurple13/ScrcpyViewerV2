@@ -133,4 +133,53 @@ class ConditionsPickerTest {
         assertEquals(600, predicted.normalMs)
         assertTrue(predicted.shapedMs > predicted.normalMs, "$predicted")
     }
+
+    /** The Conditions button's width in px. */
+    private fun SceneDriver.buttonWidth(): Float = assertNotNull(
+        nodes().firstOrNull { n ->
+            n.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("Network conditions:") } == true
+        },
+        "no Conditions button",
+    ).boundsInRoot.width
+
+    @Test
+    fun buttonRollsToTheNewConditionAndItsWidthGlides() = onEdt {
+        withRig(NetRig()) { r ->
+            val state = androidx.compose.runtime.mutableStateOf(com.programmersbox.scrcpyviewer.capture.ConditionState(NetworkCondition.Normal))
+            val d = netScene(r, 700, motion = true) {
+                ConditionsButton(state.value, open = false, compact = false, onClick = {})
+            }
+            d.frames(60)
+            val before = d.buttonWidth()
+            state.value = com.programmersbox.scrcpyviewer.capture.ConditionState(NetworkCondition.of(ConditionPreset.Offline))
+            d.frames(4)
+            val mid = d.buttonWidth()
+            assertNotNull(d.node("Conditions"), "the old face is still leaving")
+            assertNotNull(d.node("Offline"), "the new face is arriving")
+            d.frames(90)
+            val after = d.buttonWidth()
+            // Offline is far narrower than Conditions in every font (Lossy Wi-Fi came within 2 px on Linux's DejaVu).
+            assertTrue(after < before - 10, "Offline is narrower than Conditions: $before -> $after")
+            assertTrue(mid < before && mid > after, "mid-change width $mid is between $before and $after")
+            assertNull(d.node("Conditions"), "the old face is gone once settled")
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun underReduceMotionTheButtonSnapsToTheNewWidth() = onEdt {
+        withRig(NetRig()) { r ->
+            val state = androidx.compose.runtime.mutableStateOf(com.programmersbox.scrcpyviewer.capture.ConditionState(NetworkCondition.Normal))
+            val d = netScene(r, 700, motion = false) {
+                ConditionsButton(state.value, open = false, compact = false, onClick = {})
+            }
+            d.frames(60)
+            state.value = com.programmersbox.scrcpyviewer.capture.ConditionState(NetworkCondition.of(ConditionPreset.LossyWifi))
+            d.frames(2)
+            val early = d.buttonWidth()
+            d.frames(60)
+            assertEquals(d.buttonWidth(), early, "the width snaps under reduce motion")
+            d.scene.close()
+        }
+    }
 }
