@@ -102,6 +102,7 @@ kotlin {
             // NarrowWidthsTest builds Network tab states.
             implementation(project(":capture-protocol"))
             // Fakes and builders from the features' own tests (scrcpy.jvm's testOutput).
+            implementation(project(":core:common", "testOutput"))
             implementation(project(":feature:database", "testOutput"))
             implementation(project(":feature:traces", "testOutput"))
             implementation(project(":feature:bugreport", "testOutput"))

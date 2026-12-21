@@ -93,6 +93,8 @@ fun SettingsScreen(
         onConfirmDeleteSkin = viewModel::confirmDeleteSkin,
         onResolveSkinClash = viewModel::resolveClash,
         onDismissSkinDialog = viewModel::dismissSkinDialog,
+        onUseImportedSkin = viewModel::useImportedSkin,
+        onOpenImportedSkin = viewModel::openImportedSkin,
         onEditSkin = { viewModel.editSkin(SkinId(it)) },
         onRevealSkin = { revealInFolder(viewModel.skinsDir.resolve(it)) },
         onOpenSkinsFolder = { openExternally(viewModel.skinsDir.toString()) },
