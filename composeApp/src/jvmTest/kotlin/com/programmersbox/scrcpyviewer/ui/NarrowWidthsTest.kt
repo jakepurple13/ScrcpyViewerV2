@@ -687,6 +687,33 @@ class NarrowWidthsTest {
         }
     }
 
+    // The repro save sheet (over a mirror window): its Save button at every width.
+
+    @Test
+    fun `Repro save sheet - Save at every window width`() {
+        val snap = com.programmersbox.scrcpyviewer.repro.ReproSnapshot("S", null, null, null, null, emptyList(), 0)
+        for (window in windows) onEdt {
+            val state = com.programmersbox.scrcpyviewer.repro.ui.ReproSaveState(snap, com.programmersbox.scrcpyviewer.state.ReproSettings(), networkCapturing = true)
+            val d = SceneDriver(ImageComposeScene(window, 900, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(900.dp)) {
+                                com.programmersbox.scrcpyviewer.repro.ui.ReproSaveCard(state, "Pixel 8", onSave = {}, onClose = {}, onTurnOn = {})
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(60)
+                check(d, "Save", window, "Repro save sheet at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Settings › Repro: the Keep the last choice beside the sidebar at every width.
 
     @Test
