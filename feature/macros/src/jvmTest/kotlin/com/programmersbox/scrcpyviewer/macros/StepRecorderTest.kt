@@ -46,7 +46,7 @@ class StepRecorderTest {
     }
 
     @Test
-    fun tapOnTextInsideButtonTargetsTheButton() {
+    fun tapOnTextInsideButtonTargetsTheText() {
         val tree = screen(
             """<node index="0" text="" resource-id="com.x:id/buy" class="android.widget.LinearLayout" package="com.x" content-desc="" """ +
                 """checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" """ +
@@ -56,7 +56,30 @@ class StepRecorderTest {
                 """long-clickable="false" password="false" selected="false" bounds="[100,1050][980,1150]"></node></node>""",
         )
         tap(540, 1100, 0, 1, Snapshot(tree, 1, display))
-        assertEquals("com.x:id/buy", assertIs<Tap>(rec.steps.value.single()).target?.resourceId)
+        // The words under the finger find it again; the button's bare id would match any row sharing it.
+        assertEquals("Buy now", assertIs<Tap>(rec.steps.value.single()).target?.text)
+    }
+
+    @Test
+    fun settingsRowTargetsItsTitle() {
+        // A Settings row: a clickable container with no id or words, its title a child TextView.
+        val tree = screen(
+            xmlNode(
+                "[0,600][1080,800]", cls = "android.widget.LinearLayout",
+                children = xmlNode("[200,640][900,700]", id = "android:id/title", text = "Network &amp; internet"),
+            ).replace("clickable=\"true\" enabled=\"true\" focusable=\"true\" focused=\"false\" scrollable=\"false\" long-clickable=\"false\" password=\"false\" selected=\"false\" bounds=\"[200,640]", "clickable=\"false\" enabled=\"true\" focusable=\"false\" focused=\"false\" scrollable=\"false\" long-clickable=\"false\" password=\"false\" selected=\"false\" bounds=\"[200,640]"),
+        )
+        tap(540, 670, 0, 1, Snapshot(tree, 1, display))
+        val t = assertIs<Tap>(rec.steps.value.single()).target
+        assertEquals("Network & internet", t?.text)
+        assertEquals("android:id/title", t?.resourceId)
+    }
+
+    @Test
+    fun wordlessButtonKeepsTheClickable() {
+        val tree = screen(xmlNode("[0,1000][1080,1200]", id = "com.x:id/fab", cls = "android.widget.ImageButton"))
+        tap(540, 1100, 0, 1, Snapshot(tree, 1, display))
+        assertEquals("com.x:id/fab", assertIs<Tap>(rec.steps.value.single()).target?.resourceId)
     }
 
     @Test

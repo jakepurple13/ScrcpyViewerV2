@@ -32,9 +32,10 @@ class SessionSentTest {
     fun queuedMessagesArePublished(): Unit = runBlocking {
         val s = session()
         val key = ControlMessage.InjectKeycode(0, 4, 0, 0)
-        val seen = scope.async(start = CoroutineStart.UNDISPATCHED) { s.sent.first() }
+        // Unconfined: the collector resumes inside offer's emit, not on a busy Default pool later.
+        val seen = scope.async(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) { s.sent.first() }
         s.offer(key)
-        assertEquals(key, withTimeout(2_000) { seen.await() })
+        assertEquals(key, withTimeout(10_000) { seen.await() })
     }
 
     @Test

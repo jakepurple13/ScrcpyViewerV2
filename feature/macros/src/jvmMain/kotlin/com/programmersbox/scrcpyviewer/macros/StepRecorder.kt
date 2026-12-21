@@ -126,12 +126,18 @@ class StepRecorder {
         lastEnd = end
     }
 
-    /** The clickable element under [point] in [snap]: the deepest node there, or its nearest clickable ancestor. */
+    /**
+     * What to find the tap by: under [point], from the deepest node up to the clickable one it belongs to, the first
+     * with words (text or description), since a row's container often has no id or words of its own and a bare id
+     * may be shared by every row. With no words anywhere, the clickable node itself (its id, or only its class).
+     */
     private fun targetAt(snap: Snapshot, point: Point): StepTarget? {
         val x = (point.x * snap.display.width).toInt()
         val y = (point.y * snap.display.height).toInt()
         val path = pathAt(snap.tree.roots, x, y).ifEmpty { return null }
-        val node = path.lastOrNull { it.clickable || it.longClickable } ?: path.last()
+        val clickable = path.indexOfLast { it.clickable || it.longClickable }.takeIf { it >= 0 } ?: path.lastIndex
+        val span = path.subList(clickable, path.size).asReversed()
+        val node = span.firstOrNull { !it.text.isNullOrEmpty() || !it.desc.isNullOrEmpty() } ?: path[clickable]
         return StepTarget(
             resourceId = node.resourceId?.takeIf { it.isNotEmpty() },
             desc = node.desc?.takeIf { it.isNotEmpty() },
