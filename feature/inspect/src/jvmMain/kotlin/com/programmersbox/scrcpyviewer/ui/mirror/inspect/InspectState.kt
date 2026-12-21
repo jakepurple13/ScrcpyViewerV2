@@ -85,6 +85,11 @@ class InspectState(
     /** The title-bar chip's words ("Layout · Perf HUD on"), or null with every tool off. */
     val chip: StateFlow<String?> = _chip.asStateFlow()
 
+    private val anyOnState = mutableStateOf(false)
+
+    /** Some tool is on, read as Compose state (the tab's live dot). */
+    val anyOn: Boolean get() = anyOnState.value
+
     private var loop: Job? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var lastEnd = Long.MIN_VALUE / 2
@@ -94,6 +99,7 @@ class InspectState(
         _on.value = if (on) _on.value + tool else _on.value - tool
         val names = InspectTool.entries.filter { it in _on.value }.map { it.chipName }
         _chip.value = names.takeIf { it.isNotEmpty() }?.joinToString(" · ", postfix = " on")
+        anyOnState.value = _on.value.isNotEmpty()
         if (tool == InspectTool.Layout) if (on) startLayout() else stopLayout()
     }
 

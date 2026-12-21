@@ -29,6 +29,7 @@ data class SheetWidths(
     val logcat: Dp = QUICK_ACTIONS_LOGCAT_WIDTH,
     val database: Dp = QUICK_ACTIONS_DATABASE_WIDTH,
     val network: Dp = QUICK_ACTIONS_NETWORK_WIDTH,
+    val inspect: Dp = QUICK_ACTIONS_INSPECT_WIDTH,
 ) {
     operator fun get(tab: SheetTab): Dp = when (tab) {
         SheetTab.Actions -> actions
@@ -39,6 +40,7 @@ data class SheetWidths(
         SheetTab.Network -> network
         SheetTab.Links -> links
         SheetTab.Logcat -> logcat
+        SheetTab.Inspect -> inspect
     }
 
     fun with(tab: SheetTab, width: Dp): SheetWidths = when (tab) {
@@ -50,6 +52,7 @@ data class SheetWidths(
         SheetTab.Network -> copy(network = width)
         SheetTab.Links -> copy(links = width)
         SheetTab.Logcat -> copy(logcat = width)
+        SheetTab.Inspect -> copy(inspect = width)
     }
 
     companion object {
@@ -66,7 +69,9 @@ data class SheetWidths(
             links: Int = QUICK_ACTIONS_LINKS_WIDTH.value.toInt(),
             database: Int = QUICK_ACTIONS_DATABASE_WIDTH.value.toInt(),
             network: Int = QUICK_ACTIONS_NETWORK_WIDTH.value.toInt(),
+            inspect: Int = QUICK_ACTIONS_INSPECT_WIDTH.value.toInt(),
         ): SheetWidths = SheetWidths(
+            inspect = inspect.dp.coerceIn(default(SheetTab.Inspect), SHEET_MAX_WIDTH),
             network = network.dp.coerceIn(default(SheetTab.Network), SHEET_MAX_WIDTH),
             database = database.dp.coerceIn(default(SheetTab.Database), SHEET_MAX_WIDTH),
             actions = actions.dp.coerceIn(default(SheetTab.Actions), SHEET_MAX_WIDTH),
@@ -148,8 +153,11 @@ fun fitSheetWidth(
     }
 }
 
-/** The sheet's tab control turns compact (icons, the selected tab also named) on a sheet narrower than this. */
-private val COMPACT_TABS_UNDER = 340.dp
+/**
+ * The sheet's tab control turns compact (icons, the selected tab also named) on a sheet narrower than this. 380 dp keeps
+ * nine icon-only segments at least as wide as eight were at 340 dp (the Files badge needs about 38 dp).
+ */
+private val COMPACT_TABS_UNDER = 380.dp
 
 /** Whether the sheet's tab control is compact on a sheet [width] wide. */
 fun sheetTabsCompact(width: Dp): Boolean = width < COMPACT_TABS_UNDER

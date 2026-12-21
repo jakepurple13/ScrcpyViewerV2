@@ -118,6 +118,8 @@ data class QuickActionsUiState(
     val trace: TraceTileState = TraceTileState(),
     /** Network capture is running (the Network segment shows a blinking green dot). */
     val networkLive: Boolean = false,
+    /** An Inspect tool is on. */
+    val inspectLive: Boolean = false,
     /** A Network view is in its own window (the Network segment shows a window icon). */
     val networkPopped: Boolean = false,
 )
@@ -230,6 +232,8 @@ class QuickActions internal constructor(
     val database: DatabaseController? = null,
     /** The Network tab; null without adb. Capture outlives the tab: it runs until stopped or the window closes. */
     val network: NetworkController? = null,
+    /** The Inspect tab; null without adb. Every tool starts off and turns off when the window is minimized. */
+    val inspect: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState? = null,
     /** Gets `sheet_tab_opened` and `quick_action_run` (a built-in's name, or `custom`: never a custom action's own). */
     private val telemetry: Telemetry = Telemetry.Noop,
     /** The Bug report tile was tapped. */
@@ -299,6 +303,7 @@ class QuickActions internal constructor(
                 trace = traceTile(),
                 networkLive = network?.session is SessionState.Watching,
                 networkPopped = network?.windows?.isNotEmpty() == true,
+                inspectLive = inspect?.anyOn == true,
             )
         }
 
@@ -858,7 +863,7 @@ fun rememberQuickActions(
             widths = settings.settings.value.let {
                 SheetWidths.fromSettings(
                     it.quickActionsWidth, it.shellWidth, it.appsWidth, it.filesWidth, it.logcatWidth, it.linksWidth, it.databaseWidth,
-                    it.networkWidth,
+                    it.networkWidth, it.inspectWidth,
                 )
             },
             // Only the tab that changed: another mirror window may have saved the others since this one opened.
@@ -874,6 +879,7 @@ fun rememberQuickActions(
                         SheetTab.Links -> it.copy(linksWidth = dp)
                         SheetTab.Logcat -> it.copy(logcatWidth = dp)
                         SheetTab.Network -> it.copy(networkWidth = dp)
+                        SheetTab.Inspect -> it.copy(inspectWidth = dp)
                     }
                 }
             },
@@ -882,6 +888,11 @@ fun rememberQuickActions(
             followers = { currentFollowers() },
             logcat = adb?.let { LogcatController(LogcatSource(it, serial), scope, { msg -> currentNotify(msg) }) },
             links = runner?.let { LinksState(serial, it, linkStore, { apps.listed }, scope) },
+            inspect = adb?.let { client ->
+                com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState(
+                    serial, com.programmersbox.scrcpyviewer.inspect.UiAutomatorSource(client::shell), scope, { cmd -> client.shell(serial, cmd) },
+                )
+            },
             database = if (adb != null && runner != null) {
                 DatabaseController(
                     devices = DeviceDatabases(adb, runner, serial),
@@ -948,6 +959,7 @@ fun rememberQuickActions(
             actions.database?.let { databaseRoots.unregister(serial, it) }
             actions.database?.close()
             actions.network?.close()
+            actions.inspect?.setMinimized(true)
         }
     }
     LaunchedEffect(actions) { actions.watchActions() }
