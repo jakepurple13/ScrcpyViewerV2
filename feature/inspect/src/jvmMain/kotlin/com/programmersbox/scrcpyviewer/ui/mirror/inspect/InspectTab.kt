@@ -48,6 +48,24 @@ private val LAYOUT_PHONE_COSTS = listOf(
 )
 private val LAYOUT_APP_COSTS = listOf("Parses the tree, a few hundred KB per read.", "No effect on the mirror video.")
 
+/** A tool's header and off-card words. */
+private class ToolCopy(val title: String, val description: String, val statusOn: String, val phone: List<String>, val app: List<String>)
+
+private val COPY = mapOf(
+    InspectTool.Layout to ToolCopy(LAYOUT_TITLE, LAYOUT_DESCRIPTION, LAYOUT_STATUS_ON, LAYOUT_PHONE_COSTS, LAYOUT_APP_COSTS),
+    InspectTool.Accessibility to ToolCopy(
+        "Accessibility check",
+        "Finds missing labels, small touch targets and low-contrast text on the current screen.",
+        "On. Checks when you press Check screen.",
+        listOf(
+            "Nothing between checks.",
+            "Each check is one layout read: about 0.5 to 2 s on one core.",
+            "Contrast uses the frame the mirror already has, so it costs the phone nothing.",
+        ),
+        listOf("Under 100 ms of work per check."),
+    ),
+)
+
 /** Below this sheet width the segments drop their labels; below [MENU_BELOW] they become one menu. */
 private val ICONS_BELOW = 360.dp
 private val MENU_BELOW = 260.dp
@@ -70,6 +88,8 @@ fun InspectTab(
     onTap: (ScreenNode) -> Unit,
     modifier: Modifier = Modifier,
     onCopy: ((String) -> Unit)? = null,
+    /** Asks where to save the accessibility export, from a suggested file name (no extension); null cancels. */
+    onSave: suspend (suggestedName: String) -> java.nio.file.Path? = { null },
 ) {
     val clipboard = LocalClipboardManager.current
     val copy = onCopy ?: { text: String -> clipboard.setText(AnnotatedString(text)) }
@@ -87,16 +107,17 @@ fun InspectTab(
             },
             fillWidth = true,
         )
-        if (segment != InspectTool.Layout) {
+        val words = COPY[segment]
+        if (words == null) {
             ComingNext()
             return@Column
         }
-        val layoutOn = InspectTool.Layout in on
-        ToolHeader(LAYOUT_TITLE, if (layoutOn) LAYOUT_STATUS_ON else STATUS_OFF, layoutOn) { state.setOn(InspectTool.Layout, it) }
-        if (layoutOn) {
-            LayoutSegment(state, sheetWidth, motion, onTap, copy)
-        } else {
-            OffCard(LAYOUT_DESCRIPTION, LAYOUT_PHONE_COSTS, LAYOUT_APP_COSTS) { state.setOn(InspectTool.Layout, true) }
+        val toolOn = segment in on
+        ToolHeader(words.title, if (toolOn) words.statusOn else STATUS_OFF, toolOn) { state.setOn(segment, it) }
+        when {
+            !toolOn -> OffCard(segment, words) { state.setOn(segment, true) }
+            segment == InspectTool.Layout -> LayoutSegment(state, sheetWidth, motion, onTap, copy)
+            else -> AccessibilitySegment(state, sheetWidth, motion, copy, onSave)
         }
     }
 }
@@ -116,18 +137,18 @@ private fun ToolHeader(title: String, status: String, on: Boolean, onChange: (Bo
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OffCard(description: String, phone: List<String>, app: List<String>, onTurnOn: () -> Unit) {
+private fun OffCard(tool: InspectTool, words: ToolCopy, onTurnOn: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(Icons.Outlined.Layers, contentDescription = null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("$LAYOUT_TITLE is off", style = MaterialTheme.typography.titleMedium)
-        Text(description, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        Icon(TOOL_ICONS.getValue(tool), contentDescription = null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("${words.title} is off", style = MaterialTheme.typography.titleMedium)
+        Text(words.description, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            CostCard("On the phone, while on", phone, Modifier.weight(1f).widthIn(min = 200.dp))
-            CostCard("In Scrcpy Vwr, while on", app, Modifier.weight(1f).widthIn(min = 200.dp))
+            CostCard("On the phone, while on", words.phone, Modifier.weight(1f).widthIn(min = 200.dp))
+            CostCard("In Scrcpy Vwr, while on", words.app, Modifier.weight(1f).widthIn(min = 200.dp))
         }
         Button(onClick = onTurnOn) { Text("Turn on") }
         Text(
