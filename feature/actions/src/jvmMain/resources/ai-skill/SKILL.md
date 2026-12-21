@@ -226,7 +226,9 @@ Rules:
 The `scrcpy-vwr` server also reads the phone itself: `logcat_query` and `logcat_wait_for` (the log),
 `bugreport_start`, `bugreport_status` and `bugreport_summary` (bug reports), `ui_tree` (what is on screen),
 `list_apps` and `app_info` (installed apps and their permissions), `device_state` (battery, network, language,
-display), `list_actions` (the user's quick actions), `screenshot` (a picture of the screen), `recording_start` and
+display), `list_actions` (the user's quick actions), `screenshot` (a picture of the screen),
+`check_accessibility` and `performance_stats` (accessibility issues on screen, and how smoothly the app in front
+runs), `recording_start` and
 `recording_stop` (a screen recording), `list_databases` and `db_query` (read-only SELECT on an app's SQLite
 database), and `list_dir` and `pull_file` (browse folders and copy a file to Downloads/Scrcpy Vwr/agent). Use these instead of `adb` while Scrcpy Vwr is connected:
 they need no mirror window, and each follows its switch in **Settings › AI › Phone**. A refused call names the
@@ -281,6 +283,16 @@ Example, open an app and press a button:
 3. `tap` with `text: "Sign in"`. If several elements match, nothing is tapped and they are listed with their
    bounds: tap by `x` and `y` instead.
 4. `ui_tree` again (or `screenshot`) to check the result.
+
+### Check accessibility and performance
+
+- `check_accessibility` lists the screen's elements with no label, touch targets under 48 × 48 dp and text with
+  too little contrast, each with its bounds and a fix. Pass `package` to keep one app's issues. A check it couldn't
+  run is named in `skipped`. The user sees the same issues in the mirror window's **Inspect** tab, under
+  "Checked by" your name.
+- `performance_stats` measures the app in front for `seconds` (1 to 30, default 5): fps, janky frames %, the worst
+  frame, CPU % of the whole phone and memory (PSS). Start the interaction (a scroll, an animation) first, or run it
+  while you drive the screen. It fails when no app is in front or the app changes while it measures.
 
 ### Record a test
 
