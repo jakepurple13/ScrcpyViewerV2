@@ -291,6 +291,27 @@ class AdbModule {
     fun deviceTracker(client: AdbClient, scope: AppScope, telemetry: Telemetry): DeviceTracker =
         DeviceTracker(client, scope, telemetry = telemetry)
 
+    /**
+     * Radios a Whole phone Offline turned off and the app never turned back on (it died): each phone with an entry
+     * gets them back the first time it shows up online.
+     */
+    @Singleton(createdAtStart = true)
+    fun radioRepair(@Provided dataDir: DataDir, tracker: DeviceTracker, client: AdbClient, scope: AppScope): com.programmersbox.scrcpyviewer.capture.RadioRepair {
+        val repair = com.programmersbox.scrcpyviewer.capture.RadioRepair(dataDir.path.resolve("network-radios.json"))
+        scope.launch {
+            val seen = mutableSetOf<String>()
+            tracker.devices.collect { devices ->
+                for (d in devices) {
+                    if (d.state != com.programmersbox.scrcpyviewer.adb.DeviceState.Device || !seen.add(d.serial)) continue
+                    if (repair.pending(d.serial) == null) continue
+                    val shell = com.programmersbox.scrcpyviewer.adb.ShellRunner(client, d.serial)
+                    launch { runCatching { repair.repair(d.serial, com.programmersbox.scrcpyviewer.capture.AdbPhoneRadios { shell.run(it).output }) } }
+                }
+            }
+        }
+        return repair
+    }
+
     /** The device selected on the Devices screen; Presets applies to it. Never an emulator still booting. */
     @Singleton(binds = [SelectedDevice::class])
     fun deviceSelection(tracker: DeviceTracker, launcher: EmulatorLauncher, scope: AppScope): DeviceSelection =

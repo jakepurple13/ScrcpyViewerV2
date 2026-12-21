@@ -12,6 +12,18 @@ import com.programmersbox.scrcpyviewer.agent.SessionActivity
 import com.programmersbox.scrcpyviewer.agent.DeviceWindow
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
+import com.programmersbox.scrcpyviewer.capture.ConditionPreset
+import com.programmersbox.scrcpyviewer.capture.ConditionState
+import com.programmersbox.scrcpyviewer.capture.NetworkCondition
+import com.programmersbox.scrcpyviewer.capture.OfflineScope
+import com.programmersbox.scrcpyviewer.capture.PhoneRadios
+import com.programmersbox.scrcpyviewer.capture.RadioRepair
+import com.programmersbox.scrcpyviewer.capture.Radios
+import com.programmersbox.scrcpyviewer.capture.RadiosAtExit
+import com.programmersbox.scrcpyviewer.capture.SetBy
+import com.programmersbox.scrcpyviewer.capture.Shaper
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.programmersbox.scrcpyviewer.capture.CaptureControl
 import com.programmersbox.scrcpyviewer.capture.CompanionInstaller
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
@@ -113,6 +125,14 @@ class NetworkController(
      * ([com.programmersbox.scrcpyviewer.agent.PermissionGate.takeBack]) before [takeBackAgent] drops its watch list.
      */
     private val agentTakeBack: (tool: String) -> Unit = {},
+    /** The phone's network condition; the window's capture session shapes through the same one. */
+    val shaper: Shaper = Shaper(),
+    /** The phone's Wi-Fi and mobile data, for Offline on the whole phone; null offers no Whole phone. */
+    private val radios: PhoneRadios? = null,
+    /** True while the phone is on USB (Whole phone would cut a Wi-Fi debugging connection). */
+    private val onUsb: () -> Boolean = { true },
+    /** Where radios turned off are remembered in case the app dies. */
+    private val radioRepair: RadioRepair? = null,
 ) : DeviceWindow {
     private val scope = CoroutineScope(
         parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]) +
@@ -1142,9 +1162,62 @@ class NetworkController(
         }
     }
 
+    private val _conditionState = MutableStateFlow(ConditionState(NetworkCondition.Normal))
+
+    /** The phone's network condition, who set it and when; Normal when the window opens. */
+    val conditionState: StateFlow<ConditionState> = _conditionState.asStateFlow()
+
+    /** The last Custom numbers, offered again when Custom is picked; kept for the app's run only. */
+    var lastCustom: NetworkCondition = NetworkCondition.of(ConditionPreset.Custom)
+        private set
+
+    /** Whole phone Offline is possible: radios to switch, and the phone on USB. */
+    val canWholePhone: Boolean get() = radios != null && onUsb()
+
+    private val radioLock = Mutex()
+
+    /** The radios this window turned off, until it turns them back on. */
+    private var radiosOff: Radios? = null
+
+    /**
+     * Sets the phone's condition (refused for Whole phone when [canWholePhone] is false). Open flows follow it from
+     * their next chunk; Whole phone turns off the radios that are on, and anything else turns them back on.
+     */
+    fun setCondition(c: NetworkCondition, by: SetBy = SetBy.User) {
+        if (closed) return
+        if (c.isOffline && c.scope == OfflineScope.WholePhone && !canWholePhone) return
+        if (c.preset == ConditionPreset.Custom) lastCustom = c
+        shaper.condition = c
+        _conditionState.value = ConditionState(c, by, clock())
+        scope.launch(io) { applyRadios(c) }
+    }
+
+    private suspend fun applyRadios(c: NetworkCondition) = radioLock.withLock {
+        val radios = radios ?: return@withLock
+        val wantOff = c.isOffline && c.scope == OfflineScope.WholePhone
+        val off = radiosOff
+        if (wantOff && off == null) {
+            val now = radios.snapshot()
+            if (!now.wifi && !now.data) return@withLock
+            radioRepair?.remember(serial, now)
+            RadiosAtExit.add(serial, radios, now)
+            radiosOff = now
+            radios.off(now)
+        } else if (!wantOff && off != null) {
+            radios.on(off)
+            radiosOff = null
+            RadiosAtExit.remove(serial)
+            radioRepair?.forget(serial)
+        }
+    }
+
     /** The mirror window is closing: capture stops (on the registry's scope, which outlives this one). */
     fun close() {
         if (closed) return
+        // The condition ends with the window; the radios come back even with capture already stopped.
+        shaper.condition = NetworkCondition.Normal
+        _conditionState.value = ConditionState(NetworkCondition.Normal, at = clock())
+        registry.scope.launch(io) { applyRadios(NetworkCondition.Normal) }
         closed = true
         // Before the chip's state clears: a session going back to the background takes what agents did here along.
         registry.unregister(this)
