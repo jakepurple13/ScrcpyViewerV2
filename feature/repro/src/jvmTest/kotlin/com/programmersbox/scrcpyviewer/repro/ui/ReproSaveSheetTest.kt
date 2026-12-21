@@ -115,7 +115,7 @@ class ReproSaveSheetTest {
         val state = ReproSaveState(snap, ReproSettings(), networkCapturing = true)
         state.phase = SavePhase.Saved(Path.of("/tmp/repro-Pixel_8-1221-1230.vwrrepro"))
         scene(520, state) {
-            for (label in listOf("Copy file", "Show in folder", "Share")) assertNotNull(text(label), label)
+            for (label in listOf("Copy path", "Show in folder", "Share")) assertNotNull(text(label), label)
             assertNotNull(text("repro-Pixel_8-1221-1230.vwrrepro"))
         }
     }

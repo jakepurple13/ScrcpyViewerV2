@@ -37,12 +37,8 @@ import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedTextField
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
-import java.awt.Toolkit
-import java.awt.datatransfer.DataFlavor
-import java.awt.datatransfer.Transferable
-import java.awt.datatransfer.UnsupportedFlavorException
-import java.io.File
 import java.nio.file.Path
+import kotlinx.coroutines.launch
 import kotlin.math.roundToLong
 
 /** The save sheet over the mirror window: [ReproSaveCard] in a dialog. */
@@ -55,7 +51,7 @@ fun ReproSaveSheet(state: ReproSaveState, model: String, onSave: () -> Unit, onC
 
 /**
  * The sheet's card: every source with a tick box and its size in this file, a What happened note, the total, and
- * Save; then the saved file with Copy file, Show in folder and Share.
+ * Save; then the saved file with Copy path, Show in folder and Share.
  */
 @Composable
 fun ReproSaveCard(state: ReproSaveState, model: String, onSave: () -> Unit, onClose: () -> Unit, onTurnOn: () -> Unit) {
@@ -138,17 +134,23 @@ private fun SourceLine(row: SourceRow, enabled: Boolean, onToggle: () -> Unit, o
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun SavedView(state: ReproSaveState, onClose: () -> Unit) {
     val file = (state.phase as? SavePhase.Saved)?.file ?: return
     val share = rememberShareLauncher()
+    val clipboard = androidx.compose.ui.platform.LocalClipboard.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Repro saved", style = MaterialTheme.typography.titleLarge)
         Text(file.fileName.toString(), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text("Saved to Downloads › Scrcpy Vwr", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         state.bugReportLine?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { copyFile(file) }) { Text("Copy file") }
+            // The app's clipboard carries text: the path pastes into a chat, a terminal or a ticket.
+            OutlinedButton(onClick = {
+                scope.launch { runCatching { clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(java.awt.datatransfer.StringSelection(file.toString()))) } }
+            }) { Text("Copy path") }
             OutlinedButton(onClick = { revealInFolder(file) }) { Text("Show in folder") }
             OutlinedButton(onClick = { share.share { file(file.toString(), "application/zip") } }) { Text("Share") }
         }
@@ -156,17 +158,6 @@ private fun SavedView(state: ReproSaveState, onClose: () -> Unit) {
             Button(onClick = onClose) { Text("Done") }
         }
     }
-}
-
-/** Puts [file] on the clipboard as a file, so it pastes into a chat or a folder. */
-private fun copyFile(file: Path) {
-    val files = listOf<File>(file.toFile())
-    val transferable = object : Transferable {
-        override fun getTransferDataFlavors() = arrayOf(DataFlavor.javaFileListFlavor)
-        override fun isDataFlavorSupported(flavor: DataFlavor) = flavor == DataFlavor.javaFileListFlavor
-        override fun getTransferData(flavor: DataFlavor): Any = if (flavor == DataFlavor.javaFileListFlavor) files else throw UnsupportedFlavorException(flavor)
-    }
-    runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(transferable, null) }
 }
 
 private fun megabytes(bytes: Long): String = when {
