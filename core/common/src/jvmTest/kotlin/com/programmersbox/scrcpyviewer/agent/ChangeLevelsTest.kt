@@ -75,4 +75,12 @@ class ChangeLevelsTest {
         assertTrue(a.isOn(AgentSwitch.Input))
         assertEquals(false, a.withLevel(AgentSwitch.Input, ChangeLevel.Off).isOn(AgentSwitch.Input))
     }
+
+    @Test
+    fun `switching a group on never raises a tool past its default`() {
+        val a = AgentSettings().withGroup(AgentGroup.Apps, false).withGroup(AgentGroup.Apps, true).withGroup(AgentGroup.Capture, true)
+        assertEquals(ChangeLevel.Ask, a.level(AgentSwitch.AppControl))
+        assertEquals(ChangeLevel.Ask, a.level(AgentSwitch.AllApps), "a default-Off tool comes on at Ask")
+        assertEquals(ChangeLevel.Allow, a.level(AgentSwitch.CaptureControl))
+    }
 }

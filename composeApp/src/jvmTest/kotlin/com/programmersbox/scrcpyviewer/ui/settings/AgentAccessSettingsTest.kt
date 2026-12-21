@@ -515,7 +515,7 @@ class AgentAccessSettingsTest {
         val allOn = on.copy(agent = on.agent.withGroup(AgentGroup.Capture, true))
         scene({ SettingsUiState(settings = allOn, agent = listening) }) {
             tab("Network")
-            assertTrue(shown("2 allowed · 3 on"))
+            assertTrue(shown("1 allowed · 1 asks · 3 on"), "Watch every app comes on at Ask, never past it")
             assertEquals(ToggleableState.On, groupSwitch().config[SemanticsProperties.ToggleableState])
         }
         val allOff = on.copy(agent = on.agent.withGroup(AgentGroup.Capture, false))

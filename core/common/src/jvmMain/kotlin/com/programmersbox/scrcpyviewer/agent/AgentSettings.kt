@@ -64,13 +64,14 @@ data class AgentSettings(
     }
 
     /**
-     * Once, for a file from before levels: an install that used agents (enabled, a key, a switch or a saved mode)
-     * keeps its settings, so each change tool that was on takes the old mode and one that was off is Off, and tools
-     * added later start at the old mode. Any other file starts at the new defaults. Drops [changeMode] either way.
+     * Once, for a file from before levels, which always holds [changeMode] (older builds wrote every default): the
+     * install keeps its settings, so each change tool that was on takes the old mode and one that was off is Off, and
+     * tools added later start at the old mode. A file without it (a new install, or one saved by this build, whose
+     * [changeLevels] may be empty) keeps the new defaults.
      */
     private fun migrateLevels(): AgentSettings {
-        val touched = enabled || key != null || switches.isNotEmpty() || changeMode != null
-        if (changeLevels.isNotEmpty() || !touched) return copy(changeMode = null)
+        if (changeMode == null) return this
+        if (changeLevels.isNotEmpty()) return copy(changeMode = null)
         val mode = if (changeMode == ChangeMode.Allow) ChangeLevel.Allow else ChangeLevel.Ask
         val changes = AgentSwitch.entries.filter { it.kind == SwitchKind.Changes }
         val levels = changes.associate { s -> s.id to if (switches[s.id] ?: s.default) mode else ChangeLevel.Off }

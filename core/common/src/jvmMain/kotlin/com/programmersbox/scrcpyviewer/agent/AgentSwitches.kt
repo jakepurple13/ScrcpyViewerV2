@@ -112,12 +112,21 @@ enum class SessionMode(val wire: String) { Ask("ask"), Window("window"), Backgro
 /** A read switch is on, or a change tool isn't Off. */
 fun AgentSettings.isOn(s: AgentSwitch): Boolean = if (s.isChange) level(s) != ChangeLevel.Off else switches[s.id] ?: s.default
 
-/** On for a change tool that is Off gives it [AgentSettings.newToolLevel] (Ask or Allow stay as they are); off is Off. */
+/**
+ * On for a change tool that is Off gives it its default ([AgentSettings.newToolLevel] for an Allow default, Ask for an
+ * Off one), never more; Ask or Allow stay as they are. Off is Off.
+ */
 fun AgentSettings.withSwitch(s: AgentSwitch, on: Boolean): AgentSettings = when {
     !s.isChange -> copy(switches = switches + (s.id to on))
     !on -> withLevel(s, ChangeLevel.Off)
-    level(s) == ChangeLevel.Off -> withLevel(s, newToolLevel)
-    else -> this
+    level(s) != ChangeLevel.Off -> this
+    else -> withLevel(
+        s,
+        when (s.defaultLevel) {
+            ChangeLevel.Allow -> newToolLevel
+            else -> ChangeLevel.Ask
+        },
+    )
 }
 
 fun AgentSettings.withGroup(g: AgentGroup, on: Boolean): AgentSettings =

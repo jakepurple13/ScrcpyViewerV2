@@ -152,4 +152,14 @@ class AgentSettingsPersistenceTest {
         assertFalse("\"changeMode\"" in saved, saved)
         assertEquals(ChangeLevel.Allow, AppSettings(file).settings.value.agent.newToolLevel)
     }
+
+    @Test
+    fun `a new install keeps Allow across a restart`() {
+        AppSettings(file).update { it.copy(agent = it.agent.copy(enabled = true, key = "sv_k").withSwitch(AgentSwitch.Export, false)) }
+        val a = AppSettings(file).settings.value.agent
+        assertEquals(ChangeLevel.Allow, a.level(AgentSwitch.Input))
+        assertEquals(ChangeLevel.Ask, a.level(AgentSwitch.AppControl))
+        assertEquals(ChangeLevel.Off, a.level(AgentSwitch.AllApps))
+        assertEquals(ChangeLevel.Allow, a.newToolLevel)
+    }
 }

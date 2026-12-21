@@ -652,4 +652,25 @@ class PermissionGateTest {
         assertEquals(Gate.Allowed, gate.askEveryTime("codex", "serial", "run Wi-Fi", "run quick actions on"))
         assertEquals(listOf(AgentSwitch.Input), always)
     }
+
+    @Test
+    fun anAskToolInItsDontAllowMinuteLeavesAnAllowToolsControlAlone() = runTest {
+        val events = mutableListOf<String>()
+        val window = object : DeviceWindow by FakeDeviceWindow("serial") {
+            override suspend fun askAgentChange(tool: String, action: String, app: String?, phrase: String, everyTime: Boolean) = AgentAnswer.Denied
+        }
+        val gate = PermissionGate(
+            { AgentSettings(enabled = true) }, FakeDeviceWindows(window), clock = { testScheduler.currentTime },
+            events = object : ControlEvents {
+                override fun started(serial: String, tool: String, askedUser: Boolean) { events += "started" }
+                override fun ended(serial: String, tool: String, end: ControlEnd) { events += "ended" }
+            },
+        )
+        // Defaults: Tap at Allow, apps at Ask.
+        assertEquals(Gate.Allowed, gate.allowChange("claude-code", "serial", "tap", null, switch = AgentSwitch.Input))
+        assertIs<Gate.Refused>(gate.allowChange("claude-code", "serial", "launch", null, switch = AgentSwitch.AppControl))
+        assertIs<Gate.Refused>(gate.allowChange("claude-code", "serial", "launch", null, switch = AgentSwitch.AppControl))
+        assertEquals(Gate.Allowed, gate.allowChange("claude-code", "serial", "tap", null, switch = AgentSwitch.Input))
+        assertEquals(listOf("started"), events, "control by the Allow tool is never ended and started again")
+    }
 }

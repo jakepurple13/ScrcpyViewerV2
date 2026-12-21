@@ -319,8 +319,8 @@ class AgentToolsTest {
         assertEquals(AgentToolsImpl.switchOff(AgentSwitch.AllApps), off)
         assertEquals(CaptureMode.Picked, onUi { controller.mode })
 
-        // Allow + switch on: no click.
-        settings = settings.withSwitch(AgentSwitch.AllApps, true)
+        // Allow: no click.
+        settings = settings.withLevel(AgentSwitch.AllApps, ChangeLevel.Allow)
         val all = client.call("set_mode", "serial" to "serial", "mode" to "all").ok().obj
         assertEquals("Watching every app on serial.", all["message"]!!.jsonPrimitive.content)
         assertEquals(CaptureMode.All, onUi { controller.mode })

@@ -114,9 +114,12 @@ class PermissionGate(
             val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
             if (allow) return@withLock Gate.Allowed.also { start(key, askedUser = false) }
             if (holds(key, c)) return@withLock Gate.Allowed
-            // Control taken by a tool at Allow holds no grant: a change at Ask ends it and asks.
-            end(key, ControlEnd.ModeChanged)
             denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial, phrase)) }
+            // Control taken at Allow holds no grant. Once no change tool is at Allow it is over; while one is, that
+            // tool still drives the phone, so its control stays.
+            if (AgentSwitch.entries.none { it.kind == SwitchKind.Changes && settings().level(it) == ChangeLevel.Allow }) {
+                end(key, ControlEnd.ModeChanged)
+            }
             askControl(key, c, tool, serial, action, app, phrase, switch = switch)
         }
     }
