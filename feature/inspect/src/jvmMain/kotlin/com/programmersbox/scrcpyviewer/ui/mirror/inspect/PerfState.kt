@@ -72,7 +72,8 @@ class PerfState internal constructor(
         corner.value = HudCorner.TopRight
     }
 
-    internal fun setReadingForTest(r: PerfReading?) {
+    /** Sets the reading by hand, for scene tests in this and other modules. */
+    fun setReadingForTest(r: PerfReading?) {
         _reading.value = r
     }
 

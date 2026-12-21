@@ -2360,6 +2360,42 @@ class NarrowWidthsTest {
     }
 
     @Test
+    fun `Inspect - Performance at every sheet width`() {
+        val source = object : com.programmersbox.scrcpyviewer.inspect.TreeSource {
+            override suspend fun read(serial: String) = com.programmersbox.scrcpyviewer.inspect.ScreenTree(emptyList())
+        }
+        val frames = List(48) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.Frame(it.toLong(), if (it % 7 == 0) 24.0 else 9.0, it % 7 == 0) }
+        for (width in listOf(280, 340, 420, 600)) onEdt {
+            val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+            try {
+                // The phone never answers: the reading is set by hand.
+                val state = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState("s", source, scope, shell = { kotlinx.coroutines.awaitCancellation() })
+                state.segment.value = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Performance
+                val off = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    off.frames(5)
+                    check(off, "Turn on", width, "Performance off at $width")
+                } finally {
+                    off.scene.close()
+                }
+                state.setOn(com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Performance, true)
+                state.perf.setReadingForTest(
+                    com.programmersbox.scrcpyviewer.ui.mirror.inspect.PerfReading("com.android.settings", 58, 7.5, 18.4, 182, frames, 16.67, noFrameData = false),
+                )
+                val on = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    on.frames(5)
+                    check(on, "Record trace (10 s)", width, "Performance on at $width")
+                } finally {
+                    on.scene.close()
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
     fun `Inspect - Accessibility check at every sheet width`() {
         fun node(cls: String, id: String?, text: String?, b: com.programmersbox.scrcpyviewer.inspect.Bounds, kids: List<com.programmersbox.scrcpyviewer.inspect.ScreenNode> = emptyList()) =
             com.programmersbox.scrcpyviewer.inspect.ScreenNode(cls, id, text, null, b, "com.trailhead", id != null, false, false, false, false, true, false, kids)

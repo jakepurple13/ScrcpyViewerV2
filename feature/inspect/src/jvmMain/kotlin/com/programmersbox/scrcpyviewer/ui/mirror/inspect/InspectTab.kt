@@ -64,6 +64,17 @@ private val COPY = mapOf(
         ),
         listOf("Under 100 ms of work per check."),
     ),
+    InspectTool.Performance to ToolCopy(
+        "Performance overlay",
+        "Frame rate, janky frames, CPU and memory of the app in front, shown over the mirror.",
+        "On. Reading every 500 ms.",
+        listOf(
+            "Reads frame stats and CPU every 500 ms: about 1 to 3% of one core.",
+            "Reads memory every 5 s, since dumpsys meminfo is slow.",
+            "That small cost shows in the numbers. Record trace gives exact ones.",
+        ),
+        listOf("A few KB a second.", "The HUD is drawn over the mirror, so it never lands in screenshots or recordings."),
+    ),
 )
 
 /** Below this sheet width the segments drop their labels; below [MENU_BELOW] they become one menu. */
@@ -107,11 +118,7 @@ fun InspectTab(
             },
             fillWidth = true,
         )
-        val words = COPY[segment]
-        if (words == null) {
-            ComingNext()
-            return@Column
-        }
+        val words = COPY.getValue(segment)
         val toolOn = segment in on
         val autoCheck by state.a11y.autoCheck.collectAsState()
         val statusOn = if (segment == InspectTool.Accessibility && autoCheck) "On. Checks again when the screen changes." else words.statusOn
@@ -119,6 +126,7 @@ fun InspectTab(
         when {
             !toolOn -> OffCard(segment, words) { state.setOn(segment, true) }
             segment == InspectTool.Layout -> LayoutSegment(state, sheetWidth, motion, onTap, copy)
+            segment == InspectTool.Performance -> PerformanceSegment(state, sheetWidth, motion)
             else -> AccessibilitySegment(state, sheetWidth, motion, copy, onSave)
         }
     }
@@ -175,14 +183,4 @@ private fun CostCard(title: String, lines: List<String>, modifier: Modifier) {
             }
         }
     }
-}
-
-@Composable
-private fun ComingNext() {
-    Text(
-        "Coming next",
-        Modifier.fillMaxWidth().padding(vertical = 24.dp),
-        textAlign = TextAlign.Center,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
 }
