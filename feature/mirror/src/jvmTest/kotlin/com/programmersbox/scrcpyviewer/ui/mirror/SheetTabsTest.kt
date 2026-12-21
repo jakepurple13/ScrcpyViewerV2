@@ -115,7 +115,7 @@ class SheetTabsTest {
     @Test
     fun `the tabs run Actions, Apps, Files, Data, Network, Logcat, Links, Shell`() {
         assertEquals(
-            listOf("Actions", "Apps", "Files", "Data", "Network", "Logcat", "Links", "Shell"),
+            listOf("Actions", "Apps", "Files", "Data", "Network", "Logcat", "Send", "Shell"),
             SheetTab.entries.map { it.label() },
         )
     }
@@ -129,7 +129,7 @@ class SheetTabsTest {
         val tabs = driver.nodes(merged = true).filter { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab }
         // At the Actions tab's 280 dp the segments show icons, each named by its icon.
         assertEquals(
-            listOf("Actions", "Apps", "Files", "Data", "Network", "Logcat", "Links", "Shell"),
+            listOf("Actions", "Apps", "Files", "Data", "Network", "Logcat", "Send", "Shell"),
             tabs.map {
                 it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text
                     ?: it.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
@@ -217,7 +217,7 @@ class SheetTabsTest {
 
     @Test
     fun `at the Shell and Links width the eight segments show icons`() = onEdt {
-        assertSegmentsFit(QUICK_ACTIONS_LINKS_WIDTH.value.toInt(), busy(SheetTab.Links, logcatPopped = false), icons = true)
+        assertSegmentsFit(QUICK_ACTIONS_LINKS_WIDTH.value.toInt(), busy(SheetTab.Send, logcatPopped = false), icons = true)
     }
 
     @Test

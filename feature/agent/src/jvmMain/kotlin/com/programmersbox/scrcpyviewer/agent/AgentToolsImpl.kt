@@ -8,6 +8,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.tools.actionRunTools
 import com.programmersbox.scrcpyviewer.agent.tools.actionTools
 import com.programmersbox.scrcpyviewer.agent.tools.appControlTools
+import com.programmersbox.scrcpyviewer.agent.tools.sendTools
 import com.programmersbox.scrcpyviewer.agent.tools.appTools
 import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
 import com.programmersbox.scrcpyviewer.agent.tools.databaseTools
@@ -176,6 +177,7 @@ class AgentToolsImpl(
         sessionTools(reg)
         appTools(reg)
         appControlTools(reg)
+        sendTools(reg)
         databaseTools(reg)
         fileTools(reg)
         pushTools(reg)
@@ -248,6 +250,16 @@ class AgentToolsImpl(
                 .filter { it.isNotEmpty() }
             is JsonPrimitive -> v.contentOrNull?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
             else -> throw BadArgs("$name must list strings.")
+        }
+
+        /** [name] as a list of objects (each field read as text), or null when left out. */
+        fun objects(name: String): List<Map<String, String?>>? = when (val v = args[name]) {
+            null, JsonNull -> null
+            is JsonArray -> v.map { e ->
+                (e as? JsonObject)?.mapValues { (_, f) -> (f as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull }
+                    ?: throw BadArgs("$name must list objects.")
+            }
+            else -> throw BadArgs("$name must list objects.")
         }
 
         /** The device: [SERIAL], or the only one with a mirror window open when it is left out. */
@@ -840,6 +852,9 @@ class AgentToolsImpl(
             "clear_app_data" to "cleared app data",
             "set_permission" to "changed a permission",
             "open_link" to "opened a link",
+            "post_notification" to "posted a notification",
+            "send_broadcast" to "sent a broadcast",
+            "start_activity" to "started an activity",
             "push_file" to "copied a file to the phone",
             "set_device_setting" to "changed a setting",
             "run_action" to "ran a quick action",
@@ -870,6 +885,7 @@ class AgentToolsImpl(
             "list_dir", "pull_file", "device_state", "list_actions",
             "tap", "swipe", "type_text", "press_key",
             "launch_app", "stop_app", "clear_app_data", "set_permission", "open_link",
+            "post_notification", "send_broadcast", "start_activity",
             "push_file", "set_device_setting", "run_action", "logcat_clear",
             "start_session", "stop_session",
         )

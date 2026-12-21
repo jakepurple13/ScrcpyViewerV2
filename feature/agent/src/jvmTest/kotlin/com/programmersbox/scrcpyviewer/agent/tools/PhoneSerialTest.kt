@@ -92,6 +92,8 @@ class PhoneSerialTest {
             "launch_app" to AgentSwitch.AppControl, "stop_app" to AgentSwitch.AppControl,
             "clear_app_data" to AgentSwitch.AppControl, "set_permission" to AgentSwitch.AppControl,
             "open_link" to AgentSwitch.AppControl, "push_file" to AgentSwitch.FilesPush,
+            "post_notification" to AgentSwitch.PostNotifications, "send_broadcast" to AgentSwitch.SendBroadcasts,
+            "start_activity" to AgentSwitch.StartActivities,
             "set_device_setting" to AgentSwitch.DeviceSettings, "run_action" to AgentSwitch.RunActions,
             "logcat_clear" to AgentSwitch.LogcatClear,
             "start_session" to AgentSwitch.Sessions, "stop_session" to AgentSwitch.Sessions,

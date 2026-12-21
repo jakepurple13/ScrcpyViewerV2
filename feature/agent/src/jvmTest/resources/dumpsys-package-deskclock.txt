@@ -1,0 +1,157 @@
+Activity Resolver Table:
+  Schemes:
+      clock-app:
+        4621957 com.google.android.deskclock/com.android.deskclock.HandleUris filter 1c77c44
+          Action: "android.intent.action.VIEW"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "clock-app"
+          Authority: "com.google.android.deskclock": -1
+      :
+        a64d12d com.google.android.deskclock/com.spotify.sdk.android.authentication.AuthCallbackActivity filter a76f662
+          Action: "android.intent.action.VIEW"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.BROWSABLE"
+          Scheme: ""
+          Authority: "": -1
+
+  Non-Data Actions:
+      android.intent.action.MAIN:
+        4070875 com.google.android.deskclock/com.android.deskclock.DeskClock filter b10700a
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.LAUNCHER"
+      android.intent.action.SNOOZE_ALARM:
+        9def07b com.google.android.deskclock/com.android.deskclock.HandleApiCalls filter b540e98
+          Action: "android.intent.action.DISMISS_ALARM"
+          Action: "android.intent.action.DISMISS_TIMER"
+          Action: "android.intent.action.SHOW_ALARMS"
+          Action: "android.intent.action.SHOW_TIMERS"
+          Action: "android.intent.action.SNOOZE_ALARM"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE"
+      android.intent.action.DISMISS_ALARM:
+        9def07b com.google.android.deskclock/com.android.deskclock.HandleApiCalls filter b540e98
+          Action: "android.intent.action.DISMISS_ALARM"
+          Action: "android.intent.action.DISMISS_TIMER"
+          Action: "android.intent.action.SHOW_ALARMS"
+          Action: "android.intent.action.SHOW_TIMERS"
+          Action: "android.intent.action.SNOOZE_ALARM"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE"
+      android.intent.action.DISMISS_TIMER:
+        9def07b com.google.android.deskclock/com.android.deskclock.HandleApiCalls filter b540e98
+          Action: "android.intent.action.DISMISS_ALARM"
+          Action: "android.intent.action.DISMISS_TIMER"
+          Action: "android.intent.action.SHOW_ALARMS"
+          Action: "android.intent.action.SHOW_TIMERS"
+          Action: "android.intent.action.SNOOZE_ALARM"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE"
+      android.intent.action.SET_ALARM:
+        ccb6f1 com.google.android.deskclock/com.android.deskclock.HandleSetAlarmApiCalls filter 64d82d6
+          Action: "android.intent.action.SET_ALARM"
+          Action: "android.intent.action.SET_TIMER"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE"
+      android.intent.action.SET_TIMER:
+        ccb6f1 com.google.android.deskclock/com.android.deskclock.HandleSetAlarmApiCalls filter 64d82d6
+          Action: "android.intent.action.SET_ALARM"
+          Action: "android.intent.action.SET_TIMER"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE"
+      android.intent.action.SHOW_ALARMS:
+        9def07b com.google.android.deskclock/com.android.deskclock.HandleApiCalls filter b540e98
+          Action: "android.intent.action.DISMISS_ALARM"
+          Action: "android.intent.action.DISMISS_TIMER"
+          Action: "android.intent.action.SHOW_ALARMS"
+          Action: "android.intent.action.SHOW_TIMERS"
+          Action: "android.intent.action.SNOOZE_ALARM"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE"
+      android.intent.action.SHOW_TIMERS:
+        9def07b com.google.android.deskclock/com.android.deskclock.HandleApiCalls filter b540e98
+          Action: "android.intent.action.DISMISS_ALARM"
+          Action: "android.intent.action.DISMISS_TIMER"
+          Action: "android.intent.action.SHOW_ALARMS"
+          Action: "android.intent.action.SHOW_TIMERS"
+          Action: "android.intent.action.SNOOZE_ALARM"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE"
+
+Receiver Resolver Table:
+  Non-Data Actions:
+      com.google.firebase.appindexing.UPDATE_INDEX:
+        d2bf8e5 com.google.android.deskclock/com.android.deskclock.indexing.ReindexingReceiver filter 7acefba
+          Action: "com.google.firebase.appindexing.UPDATE_INDEX"
+      android.intent.action.LOCKED_BOOT_COMPLETED:
+        584f3f3 com.google.android.deskclock/com.android.deskclock.AlarmInitReceiver filter ce218b0
+          Action: "android.intent.action.BOOT_COMPLETED"
+          Action: "android.intent.action.LOCALE_CHANGED"
+          Action: "android.intent.action.LOCKED_BOOT_COMPLETED"
+          Action: "android.intent.action.MY_PACKAGE_REPLACED"
+          Action: "android.intent.action.TIME_SET"
+          Action: "android.intent.action.TIMEZONE_CHANGED"
+      android.intent.action.LOCALE_CHANGED:
+        584f3f3 com.google.android.deskclock/com.android.deskclock.AlarmInitReceiver filter ce218b0
+          Action: "android.intent.action.BOOT_COMPLETED"
+          Action: "android.intent.action.LOCALE_CHANGED"
+          Action: "android.intent.action.LOCKED_BOOT_COMPLETED"
+          Action: "android.intent.action.MY_PACKAGE_REPLACED"
+          Action: "android.intent.action.TIME_SET"
+          Action: "android.intent.action.TIMEZONE_CHANGED"
+        af0dc4f com.google.android.deskclock/com.android.alarmclock.DigitalAppWidgetProvider filter fc80fdc
+          Action: "android.appwidget.action.APPWIDGET_UPDATE"
+          Action: "android.intent.action.LOCALE_CHANGED"
+          Action: "android.intent.action.TIME_SET"
+          Action: "android.intent.action.TIMEZONE_CHANGED"
+      android.intent.action.TIMEZONE_CHANGED:
+        584f3f3 com.google.android.deskclock/com.android.deskclock.AlarmInitReceiver filter ce218b0
+          Action: "android.intent.action.BOOT_COMPLETED"
+          Action: "android.intent.action.LOCALE_CHANGED"
+          Action: "android.intent.action.LOCKED_BOOT_COMPLETED"
+          Action: "android.intent.action.MY_PACKAGE_REPLACED"
+          Action: "android.intent.action.TIME_SET"
+          Action: "android.intent.action.TIMEZONE_CHANGED"
+        af0dc4f com.google.android.deskclock/com.android.alarmclock.DigitalAppWidgetProvider filter fc80fdc
+          Action: "android.appwidget.action.APPWIDGET_UPDATE"
+          Action: "android.intent.action.LOCALE_CHANGED"
+          Action: "android.intent.action.TIME_SET"
+          Action: "android.intent.action.TIMEZONE_CHANGED"
+      android.intent.action.TIME_SET:
+        584f3f3 com.google.android.deskclock/com.android.deskclock.AlarmInitReceiver filter ce218b0
+          Action: "android.intent.action.BOOT_COMPLETED"
+          Action: "android.intent.action.LOCALE_CHANGED"
+          Action: "android.intent.action.LOCKED_BOOT_COMPLETED"
+          Action: "android.intent.action.MY_PACKAGE_REPLACED"
+          Action: "android.intent.action.TIME_SET"
+          Action: "android.intent.action.TIMEZONE_CHANGED"
+        af0dc4f com.google.android.deskclock/com.android.alarmclock.DigitalAppWidgetProvider filter fc80fdc
+          Action: "android.appwidget.action.APPWIDGET_UPDATE"
+          Action: "android.intent.action.LOCALE_CHANGED"
+          Action: "android.intent.action.TIME_SET"
+          Action: "android.intent.action.TIMEZONE_CHANGED"
+      android.intent.action.BOOT_COMPLETED:
+        584f3f3 com.google.android.deskclock/com.android.deskclock.AlarmInitReceiver filter ce218b0
+          Action: "android.intent.action.BOOT_COMPLETED"
+          Action: "android.intent.action.LOCALE_CHANGED"
+          Action: "android.intent.action.LOCKED_BOOT_COMPLETED"
+          Action: "android.intent.action.MY_PACKAGE_REPLACED"
+          Action: "android.intent.action.TIME_SET"
+          Action: "android.intent.action.TIMEZONE_CHANGED"
+      android.appwidget.action.APPWIDGET_UPDATE:
+        7ea5329 com.google.android.deskclock/com.android.alarmclock.AnalogAppWidgetProvider filter ed216ae
+          Action: "android.appwidget.action.APPWIDGET_UPDATE"
+        af0dc4f com.google.android.deskclock/com.android.alarmclock.DigitalAppWidgetProvider filter fc80fdc
+          Action: "android.appwidget.action.APPWIDGET_UPDATE"
+          Action: "android.intent.action.LOCALE_CHANGED"
+          Action: "android.intent.action.TIME_SET"
+          Action: "android.intent.action.TIMEZONE_CHANGED"
+      android.intent.action.MY_PACKAGE_REPLACED:
+        584f3f3 com.google.android.deskclock/com.android.deskclock.AlarmInitReceiver filter ce218b0
+          Action: "android.intent.action.BOOT_COMPLETED"
+          Action: "android.intent.action.LOCALE_CHANGED"
+          Action: "android.intent.action.LOCKED_BOOT_COMPLETED"
+          Action: "android.intent.action.MY_PACKAGE_REPLACED"
+          Action: "android.intent.action.TIME_SET"
+          Action: "android.intent.action.TIMEZONE_CHANGED"
+
