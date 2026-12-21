@@ -165,4 +165,39 @@ class MacroRecordingTest {
     fun scrollNoteSaysWheelIsNotRecorded() {
         assertEquals("Wheel scrolling isn't recorded. Drag to scroll instead.", SCROLL_NOTE)
     }
+
+    @Test
+    fun viewOnlyAndCameraCantRecord() {
+        fun src(control: Boolean, camera: Boolean) = RecordSource(
+            sent, { 1L }, { frame }, { IntSize(1080, 2340) }, tree, "s", false, false, controlEnabled = control, camera = camera,
+        )
+        assertEquals("This window is view only, so there's nothing to record.", cantRecord(src(false, false)))
+        assertEquals("This window shows a camera, not the phone's screen, so taps can't be recorded.", cantRecord(src(true, true)))
+    }
+
+    @Test
+    fun rotationReadsDisplayBeforeNewGeneration() = runTest {
+        // A strip along the top of the turned (landscape) screen.
+        val wide = FakeTree(
+            com.programmersbox.scrcpyviewer.inspect.parseScreenTree(
+                "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"1\">" +
+                    xmlNode("[0,0][2340,1080]", cls = "android.widget.FrameLayout", children = xmlNode("[0,0][2340,200]", id = "com.x:id/wide", text = "Wide")) +
+                    "</hierarchy>",
+            ),
+        )
+        val src = RecordSource(
+            sent, { signature }, { frame },
+            { delay(300); if (frame!!.width > frame!!.height) IntSize(2340, 1080) else IntSize(1080, 2340) },
+            wide, "s", false, false,
+        )
+        val r = MacroRecording(src, backgroundScope) { testScheduler.currentTime }
+        advanceTimeBy(1_500)
+        frame = IntSize(1170, 540); signature = 7L
+        advanceTimeBy(3_000)
+        sent.emit(ControlMessage.InjectTouch(0, -1, Position(585, 50, 1170, 540), 1f, 0, 0))
+        sent.emit(ControlMessage.InjectTouch(1, -1, Position(585, 50, 1170, 540), 0f, 0, 0))
+        runCurrent()
+        assertEquals("Wide", assertIs<Tap>(r.steps.value.single()).target?.text)
+        r.stop()
+    }
 }

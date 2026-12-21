@@ -7,9 +7,14 @@ import com.programmersbox.scrcpyviewer.actions.macros.MacroStep
 import com.programmersbox.scrcpyviewer.actions.macros.PlayResult
 import com.programmersbox.scrcpyviewer.actions.macros.PlayTiming
 import com.programmersbox.scrcpyviewer.actions.macros.Type
+import com.programmersbox.scrcpyviewer.actions.macros.MAX_WAIT_MS
+import com.programmersbox.scrcpyviewer.actions.macros.WaitFor
 import com.programmersbox.scrcpyviewer.actions.macros.WaitForText
 import com.programmersbox.scrcpyviewer.actions.macros.overAdbProblems
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,7 +30,8 @@ import java.util.UUID
 sealed interface MacrosScreen {
     /** No macro saved yet: the guided first screen. */
     data object FirstTime : MacrosScreen
-    data class Recording(val recording: MacroRecording) : MacrosScreen
+    /** [replacing]: the 0-based step a "Record this step again" recording replaces, or null. */
+    data class Recording(val recording: MacroRecording, val replacing: Int? = null) : MacrosScreen
     data class Review(val draft: Draft) : MacrosScreen
     data object Library : MacrosScreen
 
@@ -50,7 +56,8 @@ class MacrosState(
 ) {
     private sealed interface Mode {
         data object Idle : Mode
-        data class Recording(val recording: MacroRecording) : Mode
+        /** [again]: the draft and the step this recording replaces ("Record this step again"), or null. */
+        data class Recording(val recording: MacroRecording, val watch: Job, val again: Pair<Draft, Int>? = null) : Mode
         data class Review(val draft: Draft) : Mode
         data class Playing(val macro: StepsAction, val step: Int) : Mode
     }
@@ -70,6 +77,17 @@ class MacrosState(
     /** How the last play ended; null before one, and after a play the user stopped. */
     val lastResult: StateFlow<PlayResult?> = _lastResult.asStateFlow()
 
+    private val _elapsedMs = MutableStateFlow(0L)
+
+    /** How long the recording has run, in whole seconds (as ms); ticks once a second. */
+    val elapsedMs: StateFlow<Long> = _elapsedMs.asStateFlow()
+
+    /** The draft can be saved: it has steps and every wait-until-text has its text. */
+    val canSave: Boolean
+        get() = (mode.value as? Mode.Review)?.draft?.let { d ->
+            d.steps.isNotEmpty() && d.steps.none { it is WaitForText && it.text.isBlank() }
+        } ?: false
+
     /** Why Record can't start in this window, or null. */
     val cantRecord: String?
         get() = recordSource()?.let(::cantRecord) ?: if (recordSource() == null) NO_SESSION else null
@@ -79,9 +97,46 @@ class MacrosState(
 
     fun record() {
         if (mode.value != Mode.Idle) return
+        startRecording(null)
+    }
+
+    /** Records one step to replace step [index] of the draft; Review comes back as soon as it's recorded. */
+    fun recordStepAgain(index: Int) {
+        val d = (mode.value as? Mode.Review)?.draft ?: return
+        if (index !in d.steps.indices) return
+        startRecording(d to index)
+    }
+
+    private fun startRecording(again: Pair<Draft, Int>?) {
         val source = recordSource() ?: return
         if (cantRecord(source) != null) return
-        mode.value = Mode.Recording(MacroRecording(source, scope, clock))
+        val rec = MacroRecording(source, scope, clock)
+        _elapsedMs.value = 0
+        val watch = scope.launch {
+            // A macro played on this phone from elsewhere (Run on many, an agent) isn't the user's input.
+            launch { runner.playing.collect { rec.playing.value = serial in it } }
+            launch {
+                while (true) {
+                    delay(1_000)
+                    _elapsedMs.value += 1_000
+                }
+            }
+            if (again != null) {
+                rec.steps.first { it.isNotEmpty() }
+                finishAgain()
+            }
+        }
+        mode.value = Mode.Recording(rec, watch, again)
+    }
+
+    private fun finishAgain() {
+        val r = mode.value as? Mode.Recording ?: return
+        val (draft, index) = r.again ?: return
+        val step = r.recording.stop().firstOrNull()
+        r.watch.cancel()
+        mode.value = Mode.Review(
+            if (step == null) draft else draft.copy(steps = draft.steps.mapIndexed { i, s -> if (i == index) step else s }),
+        )
     }
 
     fun addWait(text: String) {
@@ -94,8 +149,10 @@ class MacrosState(
 
     /** Ends the recording: its steps go to Review, or with none back to where the tab was. */
     fun stopRecording() {
-        val rec = (mode.value as? Mode.Recording)?.recording ?: return
-        val steps = rec.stop()
+        val r = mode.value as? Mode.Recording ?: return
+        if (r.again != null) return finishAgain()
+        r.watch.cancel()
+        val steps = r.recording.stop()
         mode.value = if (steps.isEmpty()) {
             Mode.Idle
         } else {
@@ -111,6 +168,43 @@ class MacrosState(
 
     fun updateDraft(d: Draft) = updateReview { d }
 
+    /** Inserts a wait-until-text (blank, 10 s) after step [index]. */
+    fun addWaitAfter(index: Int) = updateReview { d ->
+        d.copy(steps = d.steps.toMutableList().apply { add((index + 1).coerceIn(0, size), WaitForText("", WAIT_TIMEOUT_MS)) })
+    }
+
+    /** Switches wait [index] between "until text shows" and "for N s", keeping its time. */
+    fun setWaitUntilText(index: Int, untilText: Boolean) = updateReview { d ->
+        d.copy(
+            steps = d.steps.mapIndexed { j, s ->
+                when {
+                    j != index -> s
+                    untilText && s is WaitFor -> WaitForText("", s.ms, s.delayMs)
+                    !untilText && s is WaitForText -> WaitFor(s.timeoutMs, s.delayMs)
+                    else -> s
+                }
+            },
+        )
+    }
+
+    /** Wait [index]'s time: a wait-until-text's timeout (at most 30 s), or a pause. */
+    fun setWaitTime(index: Int, ms: Long) = updateReview { d ->
+        d.copy(
+            steps = d.steps.mapIndexed { j, s ->
+                when {
+                    j != index -> s
+                    s is WaitFor -> s.copy(ms = ms.coerceAtLeast(0))
+                    s is WaitForText -> s.copy(timeoutMs = ms.coerceIn(1, MAX_WAIT_MS))
+                    else -> s
+                }
+            },
+        )
+    }
+
+    fun dismissResult() {
+        _lastResult.value = null
+    }
+
     fun deleteStep(i: Int) = updateReview { d -> d.copy(steps = d.steps.filterIndexed { j, _ -> j != i }) }
 
     fun setStepText(i: Int, text: String) = updateReview { d ->
@@ -124,7 +218,7 @@ class MacrosState(
     /** Saves the draft as a quick action: a new one gets an id, and a taken name becomes "Name (2)". */
     fun save() {
         val d = (mode.value as? Mode.Review)?.draft ?: return
-        if (d.steps.isEmpty()) return
+        if (!canSave) return
         val base = d.name.trim().ifEmpty { "Macro ${macros.value.size + 1}" }
         val name = if (d.id != null && !store.isNameTaken(base, exceptId = d.id)) base else store.uniqueName(base)
         val existing = d.id?.let { id -> macros.value.firstOrNull { it.id == id } }
@@ -144,11 +238,20 @@ class MacrosState(
         _lastResult.value = null
         mode.value = Mode.Playing(macro, 1)
         playJob = scope.launch {
-            val result = runner.play(serial, macro.steps, macro.timing, texts) { step ->
-                if (mode.value is Mode.Playing) mode.value = Mode.Playing(macro, step)
+            try {
+                _lastResult.value = runner.play(serial, macro.steps, macro.timing, texts) { step ->
+                    if (mode.value is Mode.Playing) mode.value = Mode.Playing(macro, step)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _lastResult.value = PlayResult.Failed(
+                    (mode.value as? Mode.Playing)?.step ?: 1,
+                    "couldn't reach the phone (${e.message ?: e})",
+                )
+            } finally {
+                if (mode.value is Mode.Playing) mode.value = Mode.Idle
             }
-            _lastResult.value = result
-            mode.value = Mode.Idle
         }
     }
 
@@ -189,12 +292,13 @@ class MacrosState(
 
     private fun screenOf(m: Mode, saved: List<StepsAction>): MacrosScreen = when (m) {
         Mode.Idle -> if (saved.isEmpty()) MacrosScreen.FirstTime else MacrosScreen.Library
-        is Mode.Recording -> MacrosScreen.Recording(m.recording)
+        is Mode.Recording -> MacrosScreen.Recording(m.recording, m.again?.second)
         is Mode.Review -> MacrosScreen.Review(m.draft)
         is Mode.Playing -> MacrosScreen.Playing(m.macro, m.step, m.macro.steps.size)
     }
 
     private companion object {
+        const val WAIT_TIMEOUT_MS = 10_000L
         const val NO_SESSION = "Recording needs this window's mirror session."
     }
 }

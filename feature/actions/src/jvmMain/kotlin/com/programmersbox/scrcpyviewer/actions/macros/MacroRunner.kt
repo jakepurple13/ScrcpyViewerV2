@@ -5,6 +5,10 @@ import com.programmersbox.scrcpyviewer.inspect.UiAutomatorSource
 import com.programmersbox.scrcpyviewer.inspect.parseWmSize
 import com.programmersbox.scrcpyviewer.scrcpy.ScrcpySession
 import com.programmersbox.scrcpyviewer.ui.mirror.inspect.frameSignature
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 private val CURRENT_SIZE = Regex("""\bcur=(\d+)x(\d+)""")
 
@@ -26,9 +30,14 @@ class MacroRunner(
 ) {
     private val source = UiAutomatorSource(shell)
 
+    private val _playing = MutableStateFlow<Set<String>>(emptySet())
+
+    /** The phones a macro plays on right now, whoever started it: a recording there ignores the input. */
+    val playing: StateFlow<Set<String>> = _playing.asStateFlow()
+
     /** The session path when [serial] has a mirror session that takes input, else adb. */
     fun inputFor(serial: String): StepInput =
-        sessionInput(serial) ?: AdbStepInput({ shell(serial, it) }) { display(serial) }
+        sessionInput(serial) ?: AdbStepInput({ shell(serial, it) }) { displaySize(serial) }
 
     suspend fun play(
         serial: String,
@@ -36,13 +45,20 @@ class MacroRunner(
         timing: PlayTiming,
         texts: Map<Int, String> = emptyMap(),
         onStep: (Int) -> Unit = {},
-    ): PlayResult = MacroPlayer(source, ::display, clock).play(serial, steps, timing, inputFor(serial), texts, onStep)
+    ): PlayResult {
+        _playing.update { it + serial }
+        try {
+            return MacroPlayer(source, ::displaySize, clock).play(serial, steps, timing, inputFor(serial), texts, onStep)
+        } finally {
+            _playing.update { it - serial }
+        }
+    }
 
     /**
      * [serial]'s display in its current rotation: `dumpsys window displays`' `cur=`, else `wm size` (which doesn't
      * turn with the phone). Read each time, so a rotation mid-macro is followed.
      */
-    private suspend fun display(serial: String): IntSize {
+    suspend fun displaySize(serial: String): IntSize {
         CURRENT_SIZE.find(shell(serial, "dumpsys window displays"))?.let { m ->
             return IntSize(m.groupValues[1].toInt(), m.groupValues[2].toInt())
         }
