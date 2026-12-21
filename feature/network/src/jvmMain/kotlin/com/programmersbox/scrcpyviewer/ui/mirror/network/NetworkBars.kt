@@ -171,6 +171,8 @@ internal fun CaptureBar(
     width: Dp,
     motion: Boolean,
     onSaveHar: () -> Unit,
+    conditionsOpen: Boolean = false,
+    onConditions: () -> Unit = {},
     trailing: @Composable () -> Unit = {},
 ) {
     val compact = width < COMPACT_BAR_UNDER
@@ -202,6 +204,8 @@ internal fun CaptureBar(
                     WholePhoneChip(controller.agentsHoldingAll)
                 }
                 if (!compact) HttpsChip(controller.httpsMode(view))
+                val condition by controller.conditionState.collectAsState()
+                ConditionsButton(condition, conditionsOpen, compact, onConditions)
             }
             IconButton(onClick = { controller.clear(view) }, Modifier.size(36.dp)) {
                 Icon(Icons.Filled.Delete, contentDescription = "Clear list", Modifier.size(18.dp))

@@ -1174,6 +1174,17 @@ class NetworkController(
     /** Whole phone Offline is possible: radios to switch, and the phone on USB. */
     val canWholePhone: Boolean get() = radios != null && onUsb()
 
+    /** Why Whole phone is off ([canWholePhone] false), for the picker; null while it is possible. */
+    val wholePhoneNote: String?
+        get() = when {
+            radios == null -> "Not available for this phone."
+            !onUsb() -> "Needs USB: turning off Wi-Fi would disconnect this phone."
+            else -> null
+        }
+
+    /** Capture is starting or running, so the condition is shaping traffic now. */
+    val shaping: Boolean get() = session is SessionState.Starting || session is SessionState.Watching
+
     private val radioLock = Mutex()
 
     /** The radios this window turned off, until it turns them back on. */
