@@ -18,6 +18,7 @@ class StepLinesTest {
 
     @Test
     fun failure() {
-        assertEquals("Step 4: couldn't find “Add”", failureLine(PlayResult.Failed(4, "couldn't find “Add”")))
+        assertEquals("Step 4: couldn't find “Add”", failureLine(PlayResult.Failed(4, "Step 4: couldn't find “Add”")))
+        assertEquals("Step 2: oops", failureLine(PlayResult.Failed(2, "oops")))
     }
 }

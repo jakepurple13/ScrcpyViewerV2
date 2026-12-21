@@ -15,5 +15,5 @@ fun matchLine(target: StepTarget?): String? {
     return listOfNotNull(words, id).joinToString(" · ").ifEmpty { null }
 }
 
-/** A failed play, as the tab says it. */
-fun failureLine(r: PlayResult.Failed): String = "Step ${r.step}: ${r.reason}"
+/** A failed play, as the tab says it: the player's reason already starts "Step N: "; others get it here. */
+fun failureLine(r: PlayResult.Failed): String = if (r.reason.startsWith("Step ")) r.reason else "Step ${r.step}: ${r.reason}"

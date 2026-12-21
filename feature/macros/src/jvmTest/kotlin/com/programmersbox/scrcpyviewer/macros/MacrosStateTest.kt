@@ -177,7 +177,7 @@ class MacrosStateTest {
         val s = state(); runCurrent()
         s.play("m1"); runCurrent()
         assertEquals(MacrosScreen.Library, s.screen.value)
-        assertEquals(PlayResult.Failed(1, "couldn't reach the phone (boom)"), s.lastResult.value)
+        assertEquals(PlayResult.Failed(1, "Step 1: couldn't reach the phone (boom)"), s.lastResult.value)
         s.dismissResult()
         assertNull(s.lastResult.value)
     }

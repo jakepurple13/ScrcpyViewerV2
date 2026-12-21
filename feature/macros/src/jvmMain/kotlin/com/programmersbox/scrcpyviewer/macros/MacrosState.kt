@@ -201,6 +201,10 @@ class MacrosState(
         )
     }
 
+    /** The macro the last play was of, for the failure's Edit macro. */
+    var lastPlayedId: String? = null
+        private set
+
     fun dismissResult() {
         _lastResult.value = null
     }
@@ -236,6 +240,7 @@ class MacrosState(
         if (mode.value != Mode.Idle) return
         val macro = macros.value.firstOrNull { it.id == id } ?: return
         _lastResult.value = null
+        lastPlayedId = id
         mode.value = Mode.Playing(macro, 1)
         playJob = scope.launch {
             try {
@@ -245,10 +250,8 @@ class MacrosState(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _lastResult.value = PlayResult.Failed(
-                    (mode.value as? Mode.Playing)?.step ?: 1,
-                    "couldn't reach the phone (${e.message ?: e})",
-                )
+                val step = (mode.value as? Mode.Playing)?.step ?: 1
+                _lastResult.value = PlayResult.Failed(step, "Step $step: couldn't reach the phone (${e.message ?: e})")
             } finally {
                 if (mode.value is Mode.Playing) mode.value = Mode.Idle
             }
