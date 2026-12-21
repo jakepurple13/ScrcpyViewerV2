@@ -51,16 +51,31 @@ class Shaper(
      * bucket wait and half the latency.
      */
     fun datagram(dir: Direction, bytes: Int): Boolean {
-        val c = current
-        if (c.isNormal) return true
-        if (c.isOffline || lost(c)) return false
         val gen = generation.get()
-        wait(bucket(dir).reserve(bytes, rate(c, dir)), gen)
-        wait(c.latencyMs / 2L, gen)
+        val delay = datagramDelay(dir, bytes)
+        if (delay < 0) return false
+        wait(delay, gen)
         return true
     }
 
-    private fun lost(c: NetworkCondition) = c.lossPercent > 0 && random() < c.lossPercent / 100.0
+    /**
+     * How long one datagram of [bytes] the [dir] way must wait (its bucket time and half the latency), without
+     * waiting: -1 to drop it (Offline, or lost). Relays schedule the send rather than sleep, so datagrams read one
+     * after another wait at the same time.
+     */
+    fun datagramDelay(dir: Direction, bytes: Int): Long {
+        val c = current
+        if (c.isNormal) return 0
+        if (c.isOffline || lost(c)) return -1
+        return bucket(dir).reserve(bytes, rate(c, dir)) + c.latencyMs / 2L
+    }
+
+    /**
+     * Lost: [NetworkCondition.lossPercent] of every [CHUNK] bytes, so many small reads or writes lose no more than
+     * one big one. A datagram counts as a whole chunk.
+     */
+    private fun lost(c: NetworkCondition, bytes: Int = CHUNK) =
+        c.lossPercent > 0 && random() < c.lossPercent / 100.0 * minOf(1.0, bytes.toDouble() / CHUNK)
 
     private fun bucket(dir: Direction) = if (dir == Direction.Down) down else up
 
@@ -99,18 +114,27 @@ class Shaper(
     /** One flow: its connect delay, its chunks' waits and loss stalls, and the time all of that added. */
     inner class FlowShape internal constructor() : AutoCloseable {
         private val added = AtomicLong()
+        private val claimed = java.util.concurrent.atomic.AtomicBoolean()
         private val lastAt = LongArray(Direction.entries.size) { Long.MIN_VALUE }
-        private var stalls = 0
+        @Volatile private var stalls = 0
         private val tracked = mutableListOf<AutoCloseable>()
 
         /** Time this flow was held, in ms. */
         val addedMs: Long get() = added.get()
 
+        /**
+         * Where an exchange starts counting this flow's [addedMs]: 0 for the flow's first exchange, so its connect
+         * delay counts; the time so far for an exchange that reuses the flow (a kept-alive connection).
+         */
+        fun claimBase(): Long = if (claimed.compareAndSet(false, true)) 0 else added.get()
+
         /** Before the upstream connect counts as done: the condition's latency. */
         fun connect() {
+            val gen = generation.get()
             val c = current
             if (c.isNormal || c.isOffline) return
-            added.addAndGet(wait(c.latencyMs.toLong(), generation.get()))
+            val held = wait(c.latencyMs.toLong(), gen)
+            added.addAndGet(held)
         }
 
         /** Before passing [bytes] to the app; false when the flow must reset (loss stalled it three times running). */
@@ -130,15 +154,18 @@ class Shaper(
         }
 
         private fun piece(dir: Direction, bytes: Int): Boolean {
+            // The generation before the condition: a change between the two reads cuts this piece's waits short.
+            val gen = generation.get()
             val c = current
             if (c.isNormal) return true
-            val gen = generation.get()
+            // Offline passes nothing, even on a flow that connected just before (closing it may still be on its way).
+            if (c.isOffline) return false
             var held = 0L
             // Half the latency for the first data after a pause in this direction (a new request or answer).
             val now = clock()
             val last = lastAt[dir.ordinal]
             if (last == Long.MIN_VALUE || now - last > c.latencyMs) held += wait(c.latencyMs / 2L, gen)
-            if (lost(c)) {
+            if (lost(c, bytes)) {
                 held += wait(RETRANSMIT_MS + c.latencyMs, gen)
                 stalls++
                 if (c.lossPercent >= RESET_LOSS && stalls >= RESET_STALLS) {

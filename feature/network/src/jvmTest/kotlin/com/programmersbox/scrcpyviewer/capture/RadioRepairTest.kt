@@ -38,6 +38,12 @@ class RadioRepairTest {
         radios.on(Radios(wifi = true, data = false))
         assertEquals(listOf("settings get global wifi_on", "settings get global mobile_data", "svc wifi disable", "svc wifi enable"), ran)
     }
+
+    @Test
+    fun airplaneModeWifiReadsAsOff() = runBlocking {
+        val radios = AdbPhoneRadios { cmd -> if (cmd.endsWith("wifi_on")) "3" else "1" }
+        assertEquals(Radios(wifi = false, data = true), radios.snapshot())
+    }
 }
 
 /** Records what was switched: "off wifi", "on data". */

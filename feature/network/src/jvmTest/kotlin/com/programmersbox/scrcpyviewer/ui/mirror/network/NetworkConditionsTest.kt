@@ -97,4 +97,26 @@ class NetworkConditionsTest {
             r.close()
         }
     }
+
+    @Test
+    fun aFailedRestoreLeavesTheRepairToTheNextConnect() {
+        val radios = object : com.programmersbox.scrcpyviewer.capture.PhoneRadios {
+            override suspend fun snapshot() = Radios(wifi = true, data = true)
+            override suspend fun off(r: Radios) = Unit
+            override suspend fun on(r: Radios) = throw java.io.IOException("device 'serial' not found")
+        }
+        val file = Files.createTempDirectory("radios").resolve("network-radios.json")
+        val r = NetRig(radios = radios, repair = RadioRepair(file))
+        try {
+            r.controller.setCondition(wholePhone)
+            r.advance()
+            assertTrue(com.programmersbox.scrcpyviewer.capture.RadiosAtExit.holds("serial"))
+            r.controller.close()
+            r.advance()
+            assertNotNull(RadioRepair(file).pending("serial"), "kept for the next time the phone shows up")
+            assertFalse(com.programmersbox.scrcpyviewer.capture.RadiosAtExit.holds("serial"), "no window holds them off now")
+        } finally {
+            r.close()
+        }
+    }
 }

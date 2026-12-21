@@ -136,4 +136,47 @@ class ShaperTest {
         assertEquals("40 ms · 20 Mbps down · 10 Mbps up · 8% loss", NetworkCondition.of(ConditionPreset.LossyWifi).summary())
         assertEquals("No connection", NetworkCondition.of(ConditionPreset.Offline).summary())
     }
+
+    @Test
+    fun aFlowsFirstExchangeCountsItsConnect() {
+        val t = Time()
+        val s = t.shaper().apply { condition = NetworkCondition.of(ConditionPreset.Slow3G) }
+        val f = s.flow()
+        f.connect()
+        assertEquals(400L, f.addedMs)
+        assertEquals(0L, f.claimBase(), "the first exchange counts the connect")
+        assertEquals(400L, f.claimBase(), "a reused flow counts from now")
+    }
+
+    @Test
+    fun smallPiecesLoseNoMoreThanBigOnes() {
+        val t = Time()
+        val s = t.shaper(random = { 0.05 }).apply { condition = NetworkCondition.custom(0, 20000, 20000, 8) }
+        val f = s.flow()
+        assertTrue(f.down(1024), "a 1 KB piece rolls 1/16 of the loss")
+        val stalled = t.sleeps.any { it >= Shaper.RETRANSMIT_MS }
+        assertFalse(stalled, "no loss stall for a small piece: ${t.sleeps}")
+        f.down(Shaper.CHUNK)
+        assertTrue(t.sleeps.sum() >= Shaper.RETRANSMIT_MS, "a whole chunk can be lost: ${t.sleeps}")
+    }
+
+    @Test
+    fun offlinePassesNothingOnAnOpenFlow() {
+        val t = Time()
+        val s = t.shaper()
+        val f = s.flow()
+        s.condition = NetworkCondition.of(ConditionPreset.Offline)
+        assertFalse(f.down(10))
+        assertFalse(f.up(10))
+    }
+
+    @Test
+    fun datagramDelayAnswersWithoutSleeping() {
+        val t = Time()
+        val s = t.shaper().apply { condition = NetworkCondition.custom(400, 20000, 20000, 0) }
+        assertEquals(200L, s.datagramDelay(Direction.Up, 100))
+        assertEquals(emptyList(), t.sleeps)
+        s.condition = NetworkCondition.of(ConditionPreset.Offline)
+        assertEquals(-1L, s.datagramDelay(Direction.Up, 100))
+    }
 }

@@ -28,7 +28,8 @@ interface PhoneRadios {
 /** [PhoneRadios] through adb shell: `settings get global` to read, `svc` to switch. */
 class AdbPhoneRadios(private val shell: suspend (String) -> String) : PhoneRadios {
     override suspend fun snapshot(): Radios = Radios(
-        wifi = shell("settings get global wifi_on").trim() != "0",
+        // 1 on, 2 on with airplane mode; 0 off, 3 off by airplane mode (turning it on would undo airplane mode).
+        wifi = shell("settings get global wifi_on").trim() in setOf("1", "2"),
         data = shell("settings get global mobile_data").trim() == "1",
     )
 
@@ -95,6 +96,9 @@ object RadiosAtExit {
     fun remove(serial: String) {
         off.remove(serial)
     }
+
+    /** A window in this run holds [serial]'s radios off on purpose (Whole phone Offline is on). */
+    fun holds(serial: String): Boolean = off.containsKey(serial)
 
     private const val EXIT_MS = 3_000L
 }

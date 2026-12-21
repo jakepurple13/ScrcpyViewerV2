@@ -137,6 +137,19 @@ private val udpReportTimer: ScheduledExecutorService by lazy {
     Executors.newSingleThreadScheduledExecutor { Thread(it, "udp-report").apply { isDaemon = true } }
 }
 
+/** Sends datagrams a network condition holds, when their wait is over; one daemon thread for every flow. */
+private val udpShapeTimer: ScheduledExecutorService by lazy {
+    Executors.newSingleThreadScheduledExecutor { Thread(it, "udp-shape").apply { isDaemon = true } }
+}
+
+/**
+ * Runs [block] now when [ms] is 0, else after [ms] on its own virtual thread: the reader goes on reading, so the
+ * datagrams behind this one wait at the same time instead of one after another.
+ */
+private fun afterShaping(ms: Long, block: () -> Unit) {
+    if (ms <= 0) block() else udpShapeTimer.schedule({ Thread.ofVirtual().start(block) }, ms, TimeUnit.MILLISECONDS)
+}
+
 private const val NO_DNS_ANSWER = "No answer"
 
 /**
@@ -350,12 +363,15 @@ internal class UdpRelay(
                 lastActive = System.nanoTime()
                 channels.touch(this)
                 // The network condition: a lost datagram (or every one, Offline) never leaves; the rest wait.
-                val held = System.nanoTime()
-                if (!proxy.shaper.datagram(Direction.Up, data.size)) {
+                val heldMs = proxy.shaper.datagramDelay(Direction.Up, data.size)
+                if (heldMs < 0) {
                     synchronized(this) { dropped++ }
                     return report(force = false)
                 }
-                val heldMs = (System.nanoTime() - held) / 1_000_000
+                afterShaping(heldMs) { if (!closed.get()) sendFromApp(data, heldMs) }
+            }
+
+            private fun sendFromApp(data: ByteArray, heldMs: Long) {
                 if (answerHere) return answerDns(data)
                 val ch = channel
                 if (ch == null) {
@@ -388,12 +404,15 @@ internal class UdpRelay(
             private fun fromUpstream(data: ByteArray) {
                 lastActive = System.nanoTime()
                 channels.touch(this)
-                val held = System.nanoTime()
-                if (!proxy.shaper.datagram(Direction.Down, data.size)) {
+                val heldMs = proxy.shaper.datagramDelay(Direction.Down, data.size)
+                if (heldMs < 0) {
                     synchronized(this) { dropped++ }
                     return report(force = false)
                 }
-                val heldMs = (System.nanoTime() - held) / 1_000_000
+                afterShaping(heldMs) { if (!closed.get()) deliverFromUpstream(data, heldMs) }
+            }
+
+            private fun deliverFromUpstream(data: ByteArray, heldMs: Long) {
                 val answer = if (dns) decodeDns(data)?.takeIf { it.response } else null
                 // Recorded before it is forwarded, like a relayed TCP chunk: an app that hangs up on the reply it just
                 // got ends the flow at once, and the recording must already count that reply.

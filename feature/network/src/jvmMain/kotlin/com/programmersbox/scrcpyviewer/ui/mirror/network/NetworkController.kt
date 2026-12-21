@@ -295,7 +295,7 @@ class NetworkController(
     private var tabVisible = false
     @Volatile
     private var startJob: Job? = null
-    private var closed = false
+    @Volatile private var closed = false
     private var su: SuStyle? = null
     private var rootAsked = false
     private var watchedNow: Set<String> = emptySet()
@@ -1200,16 +1200,31 @@ class NetworkController(
         if (c.preset == ConditionPreset.Custom) lastCustom = c
         shaper.condition = c
         _conditionState.value = ConditionState(c, by, clock())
-        scope.launch(io) { applyRadios(c) }
+        // On the registry's scope, like close's restore: the two run in order under radioLock whatever closes first.
+        registry.scope.launch(io) { applyRadios(c) }
     }
 
     private suspend fun applyRadios(c: NetworkCondition) = radioLock.withLock {
-        val radios = radios ?: return@withLock
+        try {
+            applyRadiosLocked(c)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The phone went away mid-switch: the repair file keeps what was turned off, and the next time the phone
+            // shows up the app turns it back on (radioRepair in the app's module).
+            log.log(System.Logger.Level.WARNING, "Switching the phone's radios failed", e)
+            // A closed window no longer holds them off on purpose: the repair may turn them on when the phone is back.
+            if (closed) RadiosAtExit.remove(serial)
+        }
+    }
+
+    private suspend fun applyRadiosLocked(c: NetworkCondition) {
+        val radios = radios ?: return
         val wantOff = c.isOffline && c.scope == OfflineScope.WholePhone
         val off = radiosOff
         if (wantOff && off == null) {
             val now = radios.snapshot()
-            if (!now.wifi && !now.data) return@withLock
+            if (!now.wifi && !now.data) return
             radioRepair?.remember(serial, now)
             RadiosAtExit.add(serial, radios, now)
             radiosOff = now

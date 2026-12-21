@@ -769,7 +769,8 @@ class FlowRouterTest {
         assertTrue((System.nanoTime() - start) / 1_000_000 >= 300, "the connect waited the latency")
         app.close()
         val e = waitForExchange("shaped raw flow") { it.kind == Kind.Tcp && done(it) }
-        assertTrue((e.timing.addedMs ?: 0) >= 300, "addedMs ${e.timing.addedMs}")
+        // The connect's 300 ms counts too, beside the two half-latency waits for the first data each way.
+        assertTrue((e.timing.addedMs ?: 0) >= 550, "addedMs ${e.timing.addedMs}")
     }
 
     @Test

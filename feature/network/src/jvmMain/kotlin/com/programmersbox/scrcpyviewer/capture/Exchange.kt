@@ -228,8 +228,11 @@ internal class ExchangeRecorder(
     @Volatile private var shapeBase = 0L
 
     /** The flow whose shaping this exchange counts from now on ([Timing.addedMs]). */
-    fun attach(flow: Shaper.FlowShape) {
-        shapeBase = if (shape === flow) shapeBase else flow.addedMs
+    @Synchronized fun attach(flow: Shaper.FlowShape) {
+        if (shape === flow) return
+        // A reconnect mid-exchange keeps what the old flow already added.
+        shape?.let { old -> extraHeld.addAndGet((old.addedMs - shapeBase).coerceAtLeast(0)) }
+        shapeBase = flow.claimBase()
         shape = flow
     }
 

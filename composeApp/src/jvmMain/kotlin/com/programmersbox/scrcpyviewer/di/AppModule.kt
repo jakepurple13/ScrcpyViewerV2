@@ -292,18 +292,23 @@ class AdbModule {
         DeviceTracker(client, scope, telemetry = telemetry)
 
     /**
-     * Radios a Whole phone Offline turned off and the app never turned back on (it died): each phone with an entry
-     * gets them back the first time it shows up online.
+     * Radios a Whole phone Offline turned off and the app never turned back on (it died, or the phone left before
+     * the restore): each phone with an entry gets them back each time it comes online, unless a window in this run
+     * still holds them off on purpose. A failed try is tried again the next time the phone comes back.
      */
     @Singleton(createdAtStart = true)
     fun radioRepair(@Provided dataDir: DataDir, tracker: DeviceTracker, client: AdbClient, scope: AppScope): com.programmersbox.scrcpyviewer.capture.RadioRepair {
         val repair = com.programmersbox.scrcpyviewer.capture.RadioRepair(dataDir.path.resolve("network-radios.json"))
         scope.launch {
-            val seen = mutableSetOf<String>()
+            // The serials online at the last update: a phone that comes back online is tried again.
+            var online = emptySet<String>()
             tracker.devices.collect { devices ->
-                for (d in devices) {
-                    if (d.state != com.programmersbox.scrcpyviewer.adb.DeviceState.Device || !seen.add(d.serial)) continue
+                val now = devices.filter { it.state == com.programmersbox.scrcpyviewer.adb.DeviceState.Device }.map { it.serial }.toSet()
+                val arrived = now - online
+                online = now
+                for (d in devices.filter { it.serial in arrived }) {
                     if (repair.pending(d.serial) == null) continue
+                    if (com.programmersbox.scrcpyviewer.capture.RadiosAtExit.holds(d.serial)) continue
                     val shell = com.programmersbox.scrcpyviewer.adb.ShellRunner(client, d.serial)
                     launch { runCatching { repair.repair(d.serial, com.programmersbox.scrcpyviewer.capture.AdbPhoneRadios { shell.run(it).output }) } }
                 }

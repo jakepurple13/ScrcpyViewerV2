@@ -401,4 +401,18 @@ class UdpRelayTest {
         app.send(dst(port), "back".toByteArray())
         assertContentEquals("back".toByteArray(), app.receive()!!.data)
     }
+
+    @Test
+    fun aBurstOfDatagramsWaitsTogether() {
+        val (port, got) = udpServer()
+        val shaper = Shaper().apply { condition = NetworkCondition.custom(400, 20000, 20000, 0) }
+        val app = open(router(shaper = shaper))
+        val start = System.nanoTime()
+        repeat(10) { app.send(dst(port), "b$it".toByteArray()) }
+        repeat(10) { assertNotNull(app.receive()) }
+        val ms = (System.nanoTime() - start) / 1_000_000
+        // 200 ms up and 200 ms down each; one after another would be 4 s.
+        assertTrue(ms < 2_000, "10 datagrams took $ms ms")
+        assertEquals(10, got.get())
+    }
 }
