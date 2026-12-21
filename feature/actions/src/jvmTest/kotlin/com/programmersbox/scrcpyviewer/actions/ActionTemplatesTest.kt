@@ -45,6 +45,7 @@ class ActionTemplatesTest {
                 is RunOnceAction -> assertEquals(
                     CommandTemplate.variables(a.command), a.variables.keys.toList(), "${t.name}: variables",
                 )
+                is StepsAction -> kotlin.test.fail("${t.name}: no template is a macro")
                 is ToggleAction -> {
                     assertEquals(emptyList(), CommandTemplate.variables(a.on), "${t.name}: on")
                     assertEquals(emptyList(), CommandTemplate.variables(a.off), "${t.name}: off")

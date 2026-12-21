@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.actions.ActionSource
 import com.programmersbox.scrcpyviewer.actions.CommandTemplate
 import com.programmersbox.scrcpyviewer.actions.CustomAction
 import com.programmersbox.scrcpyviewer.actions.RunOnceAction
+import com.programmersbox.scrcpyviewer.actions.StepsAction
 import com.programmersbox.scrcpyviewer.actions.ToggleAction
 import com.programmersbox.scrcpyviewer.ui.devices.LinkedDevice
 import com.programmersbox.scrcpyviewer.ui.mirror.QuickToggle
@@ -43,7 +44,8 @@ enum class TileFilter(val label: String) {
 
 /** The user's [actions] in store order, then every built-in toggle. */
 fun actionTiles(actions: List<CustomAction>): List<ActionTile> =
-    actions.map { ActionTile.Custom(it) } + QuickToggle.entries.map { ActionTile.BuiltIn(it) }
+    // Macros play through a mirror window or adb, not as a command: Run on many gets them in a later change.
+    actions.filterNot { it is StepsAction }.map { ActionTile.Custom(it) } + QuickToggle.entries.map { ActionTile.BuiltIn(it) }
 
 /**
  * The tiles [filter] keeps whose name or command text holds [query] (case-insensitive). Recent lists tiles in
@@ -78,6 +80,7 @@ private fun ActionTile.commands(): List<String> = when (this) {
     is ActionTile.Custom -> when (val a = action) {
         is ToggleAction -> listOf(a.on, a.off)
         is RunOnceAction -> listOf(a.command)
+        is StepsAction -> error("macros aren't listed")
     }
 }
 
@@ -91,6 +94,7 @@ fun ActionTile.task(on: Boolean, values: Map<String, String>): RunTask.Action? {
         is ActionTile.Custom -> when (val a = action) {
             is ToggleAction -> if (on) a.on else a.off
             is RunOnceAction -> a.command
+            is StepsAction -> error("macros aren't listed")
         }
     }
     return CommandTemplate.substituteForShell(command, values)?.let { RunTask.Action(name, it) }

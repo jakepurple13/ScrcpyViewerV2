@@ -101,6 +101,7 @@ class ActionStore(file: Path) {
     private fun runsTheSame(a: CustomAction, b: CustomAction): Boolean = when {
         a is ToggleAction && b is ToggleAction -> a.on == b.on && a.off == b.off
         a is RunOnceAction && b is RunOnceAction -> a.command == b.command && a.confirm == b.confirm && a.variables == b.variables
+        a is StepsAction && b is StepsAction -> a.steps == b.steps && a.timing == b.timing
         else -> false
     }
 

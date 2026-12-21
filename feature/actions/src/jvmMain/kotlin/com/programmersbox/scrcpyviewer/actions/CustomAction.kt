@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.actions
 
+import com.programmersbox.scrcpyviewer.actions.macros.MacroStep
+import com.programmersbox.scrcpyviewer.actions.macros.PlayTiming
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -41,6 +43,18 @@ data class RunOnceAction(
     val output: OutputTarget = OutputTarget.Toast,
     val confirm: Boolean = false,
     val variables: Map<String, Variable> = emptyMap(),
+    override val source: ActionSource = ActionSource.User,
+) : CustomAction
+
+/** A macro: steps recorded in a mirror window, played through its session or over adb. */
+@Serializable
+@SerialName("steps")
+data class StepsAction(
+    override val id: String,
+    override val name: String,
+    override val icon: String = "touch_app",
+    val steps: List<MacroStep>,
+    val timing: PlayTiming = PlayTiming.WaitForScreen,
     override val source: ActionSource = ActionSource.User,
 ) : CustomAction
 
