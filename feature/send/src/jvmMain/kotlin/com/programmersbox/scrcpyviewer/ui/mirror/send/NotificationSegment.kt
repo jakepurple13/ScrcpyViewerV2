@@ -51,10 +51,6 @@ private val STYLE_ROW_MIN = 300.dp
 fun NotificationSegment(state: SendState, motion: Boolean, now: () -> Long = System::currentTimeMillis) {
     val form by state.notification.collectAsState()
     val sdk by state.sdk.collectAsState()
-    val sending by state.sending.collectAsState()
-    val outcome by state.outcome.collectAsState()
-    val recent by state.recent.collectAsState()
-    val sends by state.sends.collectAsState()
     // Read through sdk so a late answer recomposes.
     val supported = sdk.let { state.notificationsSupported }
     val editable = supported
@@ -79,34 +75,9 @@ fun NotificationSegment(state: SendState, motion: Boolean, now: () -> Long = Sys
             "Shows as “Shell” on the phone.", style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
         )
-        val preview = state.preview(form.request())
-        CommandPreview(preview, motion)
-        FlowRow(
-            Modifier.padding(top = 12.dp).fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            Button(onClick = { state.send() }, enabled = state.canSend(form) && !sending) {
-                AnimatedContent(
-                    sending,
-                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
-                    label = "sendButton",
-                ) { busy ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (busy) "Sending…" else "Send")
-                    }
-                }
-            }
-            CopyButton(text = { preview }, label = "Copy command")
-        }
-        ResultStrip(outcome, sends, motion)
-        RecentList(
-            recent.filter { it.kind == SendKind.Notification },
+        SegmentTail(
+            state, SendKind.Notification, form.request(), canSend = state.canSend(form), onSend = state::send, motion = motion, now = now,
             detail = { e -> (e.request.toRequest(e.kind) as? NotificationRequest)?.style?.title.orEmpty() },
-            now = now, onFill = state::fill, onSendAgain = state::sendAgain, onClear = state::clearRecent, motion = motion,
         )
     }
 }
