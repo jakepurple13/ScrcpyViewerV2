@@ -37,7 +37,7 @@ class QuickActionsDatabaseTest {
 
     @Test
     fun `tabs run Actions, Apps, Files, Data, Network, Logcat, Links, Shell`() {
-        assertEquals(listOf("Actions", "Apps", "Files", "Data", "Network", "Logcat", "Links", "Shell"), SheetTab.entries.map { it.label() })
+        assertEquals(listOf("Actions", "Apps", "Files", "Data", "Network", "Logcat", "Send", "Shell"), SheetTab.entries.map { it.label() })
     }
 
     @Test

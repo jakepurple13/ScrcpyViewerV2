@@ -1045,6 +1045,7 @@ fun MirrorWindow(
                         filesTab = filesTab,
                         logcat = quickActions.logcat,
                         links = quickActions.links,
+                        send = quickActions.send,
                         database = quickActions.database,
                         network = quickActions.network,
                         onStageBounds = { stageBounds = it },

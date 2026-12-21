@@ -2549,6 +2549,37 @@ class NarrowWidthsTest {
     }
 
     @Test
+    fun `Send - Notification's Send at every sheet width`() {
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        for (width in listOf(280, 340, 420, 600)) onEdt {
+            val send = com.programmersbox.scrcpyviewer.ui.mirror.send.SendState(
+                "d1", com.programmersbox.scrcpyviewer.send.SendRunner(MatrixRunner()),
+                com.programmersbox.scrcpyviewer.send.SendStore(Files.createTempDirectory("send-matrix").resolve("send.json")), scope, clock = { 1L },
+            ).also {
+                it.pick(com.programmersbox.scrcpyviewer.ui.mirror.send.SendSegment.Notification)
+                it.edit(com.programmersbox.scrcpyviewer.ui.mirror.send.NotificationForm("Order shipped", "Your tent is on its way."))
+            }
+            val d = SceneDriver(ImageComposeScene(700, 1200, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    Surface(Modifier.fillMaxHeight()) {
+                        CompositionLocalProvider(LocalReduceMotion provides true) {
+                            Box(Modifier.width(width.dp).fillMaxHeight()) {
+                                com.programmersbox.scrcpyviewer.ui.mirror.send.SendTab(send, motion = false) {}
+                            }
+                        }
+                    }
+                }
+            }).also { it.frames(30) }
+            try {
+                check(d, "Send", width, "Send at $width")
+            } finally {
+                d.scene.close()
+            }
+        }
+        scope.cancel()
+    }
+
+    @Test
     fun `GIF export - Export is inside a 600 by 500 window with a landscape clip`() = onEdt {
         val tmp = Files.createTempDirectory("gif-matrix")
         val state = GifExportState(tmp.resolve("clip.mp4"), RecordingInfo(18_000, 2340, 1080))

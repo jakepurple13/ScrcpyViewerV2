@@ -159,7 +159,11 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
 - **Logcat.** Live `adb logcat` with Android Studio's filter language (`tag:`, `package:`, `level:`, `is:crash`,
   regex and more), level colors, folded stack traces and autocomplete. **Show in Logcat** in the Apps tab filters to
   one app. **Open in new window** moves Logcat to its own window, with an always-on-top pin.
-- **Links.** Open a web link, custom-scheme link or intent URI on the device. Pick the app to open it with, force-stop
+- **Send.** Four segments: Link, Notification, Broadcast and Activity. **Notification** posts a test notification (title,
+  text and a Big text, Default or Inbox style) on Android 10 and newer. It shows as “Shell” on the phone, and a new one
+  replaces the last. Each form shows the adb command it runs, with Copy command, and keeps the phone's last 20 sends
+  under Recent: click one to fill the form, or send it again. Broadcast and Activity are coming next.
+  **Link:** open a web link, custom-scheme link or intent URI on the device. Pick the app to open it with, force-stop
   first for a cold start, and see the launch time. History is kept per device, and starred links are shared by all
   devices. **Save as quick action** turns a link into a custom action.
 - **Shell.** An `adb shell` console with live output, Stop and Ctrl+C, a filter, Pause, Copy and command history.

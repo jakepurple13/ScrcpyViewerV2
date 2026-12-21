@@ -16,10 +16,10 @@ import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
@@ -236,9 +236,10 @@ fun rememberQuickActionsPanel(
     links: LinksState? = null,
     database: DatabaseController? = null,
     network: NetworkController? = null,
+    send: com.programmersbox.scrcpyviewer.ui.mirror.send.SendState? = null,
 ): @Composable (Modifier) -> Unit {
     val currentState by rememberUpdatedState(state)
-    return rememberQuickActionsPanel({ currentState }, onEvent, console, rowWidth, filesTab, logcat, links, database = database, network = network)
+    return rememberQuickActionsPanel({ currentState }, onEvent, console, rowWidth, filesTab, logcat, links, database = database, network = network, send = send)
 }
 
 /**
@@ -258,8 +259,10 @@ fun rememberQuickActionsPanel(
     placement: SheetPlacement? = null,
     database: DatabaseController? = null,
     network: NetworkController? = null,
+    send: com.programmersbox.scrcpyviewer.ui.mirror.send.SendState? = null,
 ): @Composable (Modifier) -> Unit {
     val currentState by rememberUpdatedState(state)
+    val currentSend by rememberUpdatedState(send)
     val currentOnEvent by rememberUpdatedState(onEvent)
     val currentConsole by rememberUpdatedState(console)
     val currentRowWidth by rememberUpdatedState(rowWidth)
@@ -274,6 +277,7 @@ fun rememberQuickActionsPanel(
             QuickActionsPanel(
                 currentState(), currentOnEvent, currentConsole, currentRowWidth, modifier, currentFilesTab, currentLogcat,
                 links = currentLinks, fixedPlacement = currentPlacement, database = currentDatabase, network = currentNetwork,
+                send = currentSend,
             )
         }
     }
@@ -302,6 +306,8 @@ fun QuickActionsPanel(
     links: LinksState? = null,
     /** The current tab's placement while the window keeps it fixed (a drag in progress); null: from its saved width. */
     fixedPlacement: SheetPlacement? = null,
+    /** The Send tab's Notification, Broadcast and Activity segments; null (no adb) shows only Link. */
+    send: com.programmersbox.scrcpyviewer.ui.mirror.send.SendState? = null,
     /** The Data tab's controller; null (no adb) says adb isn't available. */
     database: DatabaseController? = null,
     /** The Network tab's controller; null (no adb) says adb isn't available. */
@@ -379,7 +385,7 @@ fun QuickActionsPanel(
                 onEvent(QuickActionEvent.ResetWidth)
             },
         )
-        SheetContent(state, onEvent, console, columns = tileColumns(fit(state.widths.actions, SheetTab.Actions)), filesTab, logcat, shown, motion, links, database, network)
+        SheetContent(state, onEvent, console, columns = tileColumns(fit(state.widths.actions, SheetTab.Actions)), filesTab, logcat, shown, motion, links, database, network, send)
     }
 }
 
@@ -396,6 +402,7 @@ private fun RowScope.SheetContent(
     links: LinksState?,
     database: DatabaseController?,
     network: NetworkController?,
+    send: com.programmersbox.scrcpyviewer.ui.mirror.send.SendState?,
 ) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -413,7 +420,7 @@ private fun RowScope.SheetContent(
                         SheetTab.Database -> "Browse and edit this app's databases"
                         SheetTab.Network -> "Watch an app's requests on this device"
                         SheetTab.Logcat -> "Live log from this device"
-                        SheetTab.Links -> "Open a link or intent on this device"
+                        SheetTab.Send -> "Open a link, post a notification, or send an intent"
                         else -> "Runs adb shell on this device"
                     },
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
@@ -474,8 +481,10 @@ private fun RowScope.SheetContent(
                 }
                 SheetTab.Network -> if (network != null) NetworkSheetTab(network, sheetWidth, motion) else AdbUnavailableState()
                 // No Links state means no adb, said the same way.
-                SheetTab.Links -> if (links != null) {
-                    LinksTabContent(links, state.apps, state.enabled, { onEvent(QuickActionEvent.Links(it)) }, motion = motion)
+                SheetTab.Send -> if (links != null) {
+                    com.programmersbox.scrcpyviewer.ui.mirror.send.SendTab(send, motion) {
+                        LinksTabContent(links, state.apps, state.enabled, { onEvent(QuickActionEvent.Links(it)) }, motion = motion)
+                    }
                 } else {
                     AdbUnavailableState()
                 }
@@ -524,7 +533,7 @@ internal fun SheetTab.icon(): ImageVector = when (this) {
     SheetTab.Files -> Icons.Filled.Folder
     SheetTab.Database -> Icons.Filled.Storage
     SheetTab.Network -> Icons.Filled.SwapHoriz
-    SheetTab.Links -> Icons.Filled.Link
+    SheetTab.Send -> Icons.AutoMirrored.Filled.Send
     SheetTab.Logcat -> Icons.AutoMirrored.Filled.List
 }
 
