@@ -2409,7 +2409,8 @@ class NarrowWidthsTest {
         for (width in listOf(280, 340, 420, 600)) onEdt {
             val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
             try {
-                val state = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState("s", source, scope, shell = { "Physical density: 480" })
+                val findings = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings()
+                val state = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState("s", source, scope, shell = { "Physical density: 480" }, findings = findings)
                 state.segment.value = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Accessibility
                 val off = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
                 try {
@@ -2431,6 +2432,16 @@ class NarrowWidthsTest {
                     check(on, "Check again", width, "Accessibility check at $width")
                 } finally {
                     on.scene.close()
+                }
+                // An agent's check shows under the user's list, with its Dismiss.
+                findings.put("s", "Claude Code", (state.a11y.run.value as com.programmersbox.scrcpyviewer.ui.mirror.inspect.A11yRun.Done))
+                // Taller than the others: the card sits under the user's whole list, where the real sheet scrolls.
+                val agent = sheet(width, height = 1400) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    agent.frames(5)
+                    check(agent, "Dismiss", width, "Checked by an agent at $width")
+                } finally {
+                    agent.scene.close()
                 }
             } finally {
                 scope.cancel()

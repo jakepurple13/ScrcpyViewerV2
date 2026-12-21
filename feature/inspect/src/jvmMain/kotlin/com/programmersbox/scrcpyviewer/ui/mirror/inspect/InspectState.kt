@@ -59,6 +59,8 @@ class InspectState(
     work: kotlin.coroutines.CoroutineContext = kotlinx.coroutines.Dispatchers.Default,
     /** Shows a short message in the window (Save's result). */
     val notify: (String) -> Unit = {},
+    /** Agents' accessibility checks, app-wide: this window shows its phone's. */
+    findings: InspectFindings = InspectFindings(),
 ) {
     /** The Performance tool. */
     val perf: PerfState = PerfState(scope, shell, clock)
@@ -114,6 +116,7 @@ class InspectState(
         screenSize = { _screenSize.value ?: readOrNull("wm size")?.let(::parseWmSize)?.also { _screenSize.value = it } },
         frame = { frameSource()?.grab() },
         work = work,
+        findings = findings,
     )
 
     private var loop: Job? = null

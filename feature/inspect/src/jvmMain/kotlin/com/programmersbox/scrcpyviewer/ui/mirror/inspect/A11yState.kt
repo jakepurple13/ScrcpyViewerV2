@@ -60,7 +60,14 @@ class A11yState internal constructor(
     private val frame: () -> Pixels?,
     /** Where the frame is grabbed and sampled: off the UI thread. */
     private val work: kotlin.coroutines.CoroutineContext,
+    private val findings: InspectFindings = InspectFindings(),
 ) {
+    /** The newest agent `check_accessibility` of this phone, for the "Checked by <agent>" card. */
+    val agentCheck: StateFlow<AgentCheck?> = findings.of(serial)
+
+    /** Dismisses the agent's check. */
+    fun dismissAgentCheck() = findings.clear(serial)
+
     private val _run = MutableStateFlow<A11yRun>(A11yRun.NotChecked)
     val run: StateFlow<A11yRun> = _run.asStateFlow()
 

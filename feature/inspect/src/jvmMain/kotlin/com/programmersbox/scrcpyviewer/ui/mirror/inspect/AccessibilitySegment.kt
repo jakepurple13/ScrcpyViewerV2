@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,9 @@ import java.time.format.DateTimeFormatter
 
 const val A11Y_LIST_TAG = "a11y-issues"
 const val A11Y_FIX_TAG = "a11y-fix"
+const val A11Y_AGENT_TAG = "a11y-agent"
+
+private val AGENT_TIME = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
 
 /** The warning colour the mockup uses for pins and badges (Material has no warning role). */
 val A11Y_WARNING = Color(0xFFB86E00)
@@ -151,6 +155,7 @@ internal fun AccessibilitySegment(
             if (d.stale) Note("Screen rotated. Check again.")
             d.skipped.forEach { (kind, why) -> Note("${kind.chip} not checked: $why.") }
         }
+        AgentCheckCard(a11y, motion)
         Row(Modifier.clickable { a11y.autoCheck.value = !auto }, verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = auto, onCheckedChange = { a11y.autoCheck.value = it })
             Text("Check again when the screen changes", style = MaterialTheme.typography.bodyMedium)
@@ -260,6 +265,53 @@ private fun IssueRow(number: Int, issue: A11yIssue, open: Boolean, motion: Boole
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodySmall,
                 )
+            }
+        }
+    }
+}
+
+/**
+ * An agent's `check_accessibility` of this phone, under the user's own list: who, when, which app, and its issues as
+ * the same rows (no pins on the mirror). Dismiss clears it. It glides in and out; a newer check cross-fades in.
+ */
+@Composable
+private fun AgentCheckCard(a11y: A11yState, motion: Boolean) {
+    val check by a11y.agentCheck.collectAsState()
+    // The card leaving keeps the last check, not an empty one.
+    val last = remember { arrayOfNulls<AgentCheck>(1) }
+    check?.let { last[0] = it }
+    AnimatedVisibility(
+        visible = check != null,
+        enter = if (motion) fadeIn(tween(150)) + expandVertically(layoutSpring()) else EnterTransition.None,
+        exit = if (motion) fadeOut(tween(150)) + shrinkVertically(layoutSpring()) else ExitTransition.None,
+    ) {
+        val shown = check ?: last[0] ?: return@AnimatedVisibility
+        Surface(
+            Modifier.fillMaxWidth().testTag(A11Y_AGENT_TAG),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            androidx.compose.animation.Crossfade(shown, animationSpec = if (motion) tween(150) else androidx.compose.animation.core.snap(), label = "agent-check") { c ->
+                var open by androidx.compose.runtime.remember(c) { androidx.compose.runtime.mutableStateOf<A11yIssue?>(null) }
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Checked by ${c.agent}", style = MaterialTheme.typography.titleSmall)
+                            val time = AGENT_TIME.format(Instant.ofEpochMilli(c.run.at).atZone(ZoneId.systemDefault()))
+                            Text(
+                                listOf(time, c.run.app).filter { it.isNotBlank() }.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = a11y::dismissAgentCheck) { Text("Dismiss") }
+                    }
+                    val n = c.run.issues.size
+                    Text(if (n == 0) "No issues found" else if (n == 1) "1 issue" else "$n issues", style = MaterialTheme.typography.bodyMedium)
+                    c.run.issues.forEachIndexed { k, issue ->
+                        IssueRow(k + 1, issue, issue == open, motion, enterDelay = k * ROW_STAGGER_MS) { open = if (open == issue) null else issue }
+                    }
+                }
             }
         }
     }

@@ -22,4 +22,9 @@ class InspectFindings {
     }
 
     fun of(serial: String): StateFlow<AgentCheck?> = flow(serial).asStateFlow()
+
+    /** Dismisses [serial]'s agent check. */
+    fun clear(serial: String) {
+        flow(serial).value = null
+    }
 }
