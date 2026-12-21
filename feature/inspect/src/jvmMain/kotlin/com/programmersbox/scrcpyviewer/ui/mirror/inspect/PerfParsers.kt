@@ -18,6 +18,8 @@ private val TOTAL_RENDERED = Regex("""Total frames rendered:\s*(\d+)""")
 fun parseFramestats(text: String, afterVsyncNs: Long): FrameBatch {
     val lines = text.lines()
     val byVsync = sortedMapOf<Long, Pair<Double, Double?>>() // vsync -> ms, interval
+    // From every row, old ones too: a read with no new frames still knows the display's interval.
+    var lastInterval: Double? = null
     var i = 0
     while (i < lines.size) {
         val head = lines[i].trim()
@@ -37,12 +39,13 @@ fun parseFramestats(text: String, afterVsyncNs: Long): FrameBatch {
             val vs = v.getOrNull(vsync) ?: continue
             val s = v.getOrNull(start) ?: continue
             val d = v.getOrNull(done) ?: continue
+            val interval = intervalCols.mapNotNull { v.getOrNull(it) }.firstOrNull { it in 1 until ONE_SECOND_NS }?.let { it / 1e6 }
+            if (interval != null) lastInterval = interval
             if (vs <= afterVsyncNs || d <= s) continue
-            val interval = intervalCols.mapNotNull { v.getOrNull(it) }.firstOrNull { it in 1 until ONE_SECOND_NS }
-            byVsync[vs] = (d - s) / 1e6 to interval?.let { it / 1e6 }
+            byVsync[vs] = (d - s) / 1e6 to interval
         }
     }
-    val intervalMs = byVsync.values.lastOrNull { it.second != null }?.second ?: DEFAULT_INTERVAL_MS
+    val intervalMs = lastInterval ?: DEFAULT_INTERVAL_MS
     val frames = byVsync.map { (vs, f) -> Frame(vs, f.first, f.first > (f.second ?: intervalMs)) }
     val total = TOTAL_RENDERED.find(text)?.groupValues?.get(1)?.toIntOrNull()
     return FrameBatch(frames, intervalMs, total)
