@@ -511,7 +511,9 @@ class CaptureSessionTest {
         assertNull(session.companionMismatch.value)
         val app = Socket(loopback, session.relayPort!!).also { closers += it }
         app.soTimeout = 5_000
-        java.io.DataOutputStream(app.getOutputStream()).apply {
+        // Buffered, so the header leaves in one write: the relay closes right after the version byte, and a later
+        // write of its own would hit a broken pipe.
+        java.io.DataOutputStream(java.io.BufferedOutputStream(app.getOutputStream())).apply {
             write("SVR1".toByteArray(Charsets.US_ASCII))
             writeByte(1) // a companion from before the relay token
             writeInt(10243)
