@@ -1,6 +1,8 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.inspect
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
@@ -40,8 +42,10 @@ class PerformanceSegmentTest {
     private val frames = List(48) { Frame(it.toLong(), if (it % 10 == 0) 30.0 else 9.0, it % 10 == 0) }
     private val reading = PerfReading("com.android.settings", 58, 7.5, 18.4, 182, frames, 16.666666, noFrameData = false)
 
-    private fun scene(s: InspectState, width: Int = 420) =
-        helpScene(width, 1100) { Column { InspectTab(s, width.dp, motion = false, onTap = {}) } }.also { it.frames(3) }
+    private fun scene(s: InspectState, width: Int = 420, motion: Boolean = true) =
+        helpScene(width, 1100) {
+            CompositionLocalProvider(LocalReduceMotion provides !motion) { Column { InspectTab(s, width.dp, motion = motion, onTap = {}) } }
+        }.also { it.frames(3) }
 
     @Test
     fun offCardShowsPerformanceCosts() {
@@ -110,6 +114,28 @@ class PerformanceSegmentTest {
         assertEquals(HudCorner.TopLeft, s.perf.corner.value)
         d.click("Off")
         assertEquals(HudMode.Off, s.perf.hud.value)
+    }
+
+    @Test
+    fun staleSaysNotUpdating() {
+        val s = state()
+        on(s, reading.copy(stale = true))
+        val d = scene(s)
+        assertNotNull(d.node("Not updating. Showing the last reading."))
+    }
+
+    @Test
+    fun nothingInFrontSwitchAnimatesHeight() {
+        val s = state()
+        on(s, reading)
+        val d = scene(s)
+        fun height() = d.nodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == PERF_SEGMENT_TAG }.boundsInRoot.height
+        val before = height()
+        s.perf.setReadingForTest(PerfReading(null, null, null, null, null, emptyList(), 16.67, false))
+        val heights = (1..60).map { d.frames(1); height() }
+        val after = heights.last()
+        assertTrue(after < before)
+        assertTrue(heights.any { it < before - 0.5f && it > after + 0.5f }, "strictly between $before and $after: $heights")
     }
 
     @Test

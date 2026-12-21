@@ -23,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -64,11 +65,13 @@ fun BoxScope.PerfHud(state: PerfState, motion: Boolean) {
     val animatedWidth by animateDpAsState(widthTarget, if (motion) layoutSpring() else snap())
     val bias by animateFloatAsState(if (corner == HudCorner.TopLeft) -1f else 1f, if (motion) layoutSpring() else snap())
     BoxWithConstraints(Modifier.matchParentSize()) {
+        // The spring overshoots: clamped, so the HUD never passes the view's edge.
+        val side = bias.coerceIn(-1f, 1f)
         // Capped by the view after the animation, so a window drag narrows it in the same frame.
         val width = animatedWidth.coerceAtLeast(0.dp).coerceAtMost((maxWidth - INSET * 2).coerceAtLeast(0.dp))
         val text = TextStyle(color = HUD_TEXT, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp)
         Column(
-            Modifier.align(BiasAlignment(bias, -1f))
+            Modifier.align(BiasAlignment(side, -1f))
                 .padding(INSET)
                 .testTag(PERF_HUD_TAG)
                 .width(width)
@@ -79,24 +82,28 @@ fun BoxScope.PerfHud(state: PerfState, motion: Boolean) {
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             val r = reading
+            // Stale: the phone stopped answering, so the numbers are the last good ones.
+            val faded = if (r?.stale == true) Modifier.alpha(0.45f) else Modifier
             if (r != null && r.app == null) {
                 Text("No app", style = text, maxLines = 1)
                 return@Column
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                val fps = r?.fps
-                Text(
-                    fps?.toString() ?: "—",
-                    style = text.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = if (fps == null) HUD_TEXT else if (fps >= GOOD_FPS) HUD_OK else HUD_BAD),
-                    maxLines = 1,
-                )
-                Text("fps", style = text, maxLines = 1)
+            Column(faded, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    val fps = r?.fps
+                    Text(
+                        fps?.toString() ?: "—",
+                        style = text.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = if (fps == null) HUD_TEXT else if (fps >= GOOD_FPS) HUD_OK else HUD_BAD),
+                        maxLines = 1,
+                    )
+                    Text("fps", style = text, maxLines = 1)
+                }
+                if (mode == HudMode.Graph) HudBars(r?.frames.orEmpty(), r?.intervalMs ?: 16.67)
+                val jank = r?.jankPct
+                HudRow("jank", jank?.let(::pctLabel) ?: "—", text, if (jank != null && jank > JANK_WARN_PCT) HUD_BAD else HUD_TEXT)
+                HudRow("cpu", r?.cpuPct?.let { "${it.roundToInt()}%" } ?: "—", text)
+                HudRow("mem", r?.memMb?.let { "${it}M" } ?: "—", text)
             }
-            if (mode == HudMode.Graph) HudBars(r?.frames.orEmpty(), r?.intervalMs ?: 16.67)
-            val jank = r?.jankPct
-            HudRow("jank", jank?.let(::pctLabel) ?: "—", text, if (jank != null && jank > JANK_WARN_PCT) HUD_BAD else HUD_TEXT)
-            HudRow("cpu", r?.cpuPct?.let { "${it.roundToInt()}%" } ?: "—", text)
-            HudRow("mem", r?.memMb?.let { "${it}M" } ?: "—", text)
         }
     }
 }

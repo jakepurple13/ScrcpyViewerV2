@@ -37,6 +37,7 @@ class PerfStateTest {
         val pids = linkedMapOf(5512 to 100L)
         val deadStat = mutableSetOf<Int>()
         var failGfx = false
+        var memoryMs = 0L
         val calls = mutableListOf<String>()
 
         fun shell(cmd: String): String {
@@ -48,6 +49,8 @@ class PerfStateTest {
                         pids.keys.joinToString("\n") { "$it $pkg" } + "\n"
                 cmd.startsWith("dumpsys gfxinfo") -> {
                     if (failGfx) error("device offline")
+                    // adb's shell never closes stdin: a bare cat waits there until the read times out.
+                    if (Regex("""cat\s+2>""").containsMatchIn(cmd)) error("cat with no files blocks on stdin")
                     gfx(pkg) + "\n@@SVWR@@\ncpu  $total 0 0\n" +
                         pids.filterKeys { it !in deadStat }.map { (p, j) -> "$p (x) S 0 0 0 0 0 0 0 0 0 0 $j 0 0 0" }.joinToString("\n")
                 }
@@ -68,7 +71,10 @@ class PerfStateTest {
         val s = InspectState(
             "s", object : TreeSource {
                 override suspend fun read(serial: String) = ScreenTree(emptyList())
-            }, backgroundScope, { phone.shell(it) }, clock = { testScheduler.currentTime },
+            }, backgroundScope, {
+                if (it.startsWith("dumpsys meminfo")) kotlinx.coroutines.delay(phone.memoryMs)
+                phone.shell(it)
+            }, clock = { testScheduler.currentTime },
         )
         s.setOn(InspectTool.Performance, true)
         runCurrent()
@@ -177,6 +183,66 @@ class PerfStateTest {
         phone.failGfx = false
         settle(500)
         assertEquals(false, s.perf.reading.value?.stale)
+    }
+
+    @Test
+    fun noKnownProcessDoesNotHang() = runTest {
+        phone.pids.clear()
+        val s = on()
+        settle(1_000)
+        val r = assertNotNull(s.perf.reading.value)
+        assertEquals(false, r.stale)
+        assertNotNull(r.fps)
+        assertNull(r.cpuPct)
+    }
+
+    @Test
+    fun deadProcessIsUnknownCpuNotZero() = runTest {
+        val s = on()
+        phone.deadStat += 5512
+        phone.total = 1_100
+        settle(500)
+        assertNull(s.perf.reading.value?.cpuPct)
+    }
+
+    @Test
+    fun jankIsOverRecentFramesOnly() = runTest {
+        phone.gfx = { framestats(1L..10L) }
+        val s = on()
+        phone.gfx = { framestats(1L..40L, ms = 30) }
+        settle(500)
+        assertEquals(100.0, s.perf.reading.value?.jankPct!!, 1e-9)
+        settle(2_000) // four ticks with no new frames: the janky ones leave the window
+        val r = assertNotNull(s.perf.reading.value)
+        assertEquals(0, r.fps)
+        assertEquals(0.0, r.jankPct!!, 1e-9)
+        assertEquals(40, r.frames.size) // the chart still shows them
+    }
+
+    @Test
+    fun launchHistoryIsNotJank() = runTest {
+        phone.gfx = { framestats(1L..40L, ms = 30) }
+        val s = on()
+        assertNull(s.perf.reading.value?.jankPct)
+        settle(500)
+        assertEquals(0.0, s.perf.reading.value?.jankPct!!, 1e-9)
+    }
+
+    @Test
+    fun slowMemoryReadDoesNotDelayFrames() = runTest {
+        phone.memoryMs = 3_000
+        on()
+        settle(2_000)
+        assertTrue(phone.calls.count { it.startsWith("dumpsys gfxinfo") } >= 4, phone.calls.toString())
+    }
+
+    @Test
+    fun firstReadFailingIsStaleNotBlank() = runTest {
+        phone.failGfx = true
+        val s = on()
+        val r = assertNotNull(s.perf.reading.value)
+        assertTrue(r.stale)
+        assertEquals("com.android.settings", r.app)
     }
 
     @Test

@@ -90,6 +90,7 @@ class PerfHudTest {
         perf.corner.value = HudCorner.TopLeft
         val lefts = (1..60).map { d.frames(1); d.hud()!!.boundsInRoot.left }
         assertTrue(lefts.any { it > 8.5f && it < 479.5f }, "strictly between: $lefts")
+        assertTrue(lefts.all { it in 7.5f..480.5f }, "the spring stays inside the view: $lefts")
         assertEquals(8f, lefts.last(), 0.5f)
     }
 
