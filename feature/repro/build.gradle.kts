@@ -22,6 +22,7 @@ kotlin {
         }
         jvmTest.dependencies {
             implementation(project(":core:testing"))
+            implementation(project(":feature:network", "testOutput"))
         }
     }
 }
