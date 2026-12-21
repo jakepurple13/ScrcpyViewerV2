@@ -1,0 +1,40 @@
+package com.programmersbox.scrcpyviewer.repro
+
+import com.programmersbox.scrcpyviewer.media.RecordResult
+import com.programmersbox.scrcpyviewer.media.Recorder
+import com.programmersbox.scrcpyviewer.scrcpy.VideoCodecMeta
+import java.nio.file.Path
+
+/** How long a repro's video may take to write. */
+private const val WRITE_TIMEOUT_MS = 30_000L
+
+/**
+ * Writes [video] (and [audio], when kept) to the mp4 [out] by stream copy through [Recorder]: the config packets
+ * first, then the packets in arrival order, audio interleaved by time. True only when the file was saved.
+ */
+fun writeReproVideo(video: KeptStream, meta: VideoCodecMeta?, audio: KeptStream?, audioCodec: Int?, out: Path): Boolean {
+    if (meta == null || video.packets.isEmpty()) return false
+    val withAudio = audio?.takeIf { audioCodec != null && it.packets.isNotEmpty() }
+    val recorder = try {
+        Recorder(out, "mp4", meta, if (withAudio != null) audioCodec else null, orientation = 0)
+    } catch (_: IllegalArgumentException) {
+        return false
+    }
+    try {
+        video.config?.let(recorder::onVideo)
+        withAudio?.config?.let(recorder::onAudio)
+        val v = video.packets
+        val a = withAudio?.packets.orEmpty()
+        var i = 0
+        var j = 0
+        while (i < v.size || j < a.size) {
+            if (j >= a.size || (i < v.size && v[i].atMs <= a[j].atMs)) recorder.onVideo(v[i++].packet)
+            else recorder.onAudio(a[j++].packet)
+        }
+        recorder.stop()
+        if (!recorder.join(WRITE_TIMEOUT_MS)) return false
+        return recorder.result is RecordResult.Saved
+    } finally {
+        recorder.close()
+    }
+}
