@@ -101,7 +101,7 @@ class InspectToolsTest {
         assertTrue("screencap -p" in adb.commands)
         // The user's Inspect tab sees it as the agent's.
         val seen = assertNotNull(findings.of("serial").value)
-        assertEquals("claude-code", seen.agent)
+        assertEquals("Claude Code", seen.agent, "the card names the agent the way the rest of the app does")
         assertEquals(issues.size, seen.run.issues.size)
     }
 
@@ -118,6 +118,21 @@ class InspectToolsTest {
     fun packageFilters(): Unit = runBlocking {
         val r = client(a11yAdb()).call("check_accessibility", "serial" to "serial", "package" to "com.example.none").ok().obj
         assertEquals(0, r["count"]!!.jsonPrimitive.int)
+        // The user's card shows what the agent saw, not issues outside its package.
+        assertEquals(0, findings.of("serial").value!!.run.issues.size)
+    }
+
+    @Test
+    fun secureScreenSkipsContrast(): Unit = runBlocking {
+        val black = Bitmap().run {
+            allocN32Pixels(1080, 2340)
+            erase(0xFF000000.toInt())
+            Image.makeFromBitmap(this).encodeToData(EncodedImageFormat.PNG)!!.bytes
+        }
+        val r = client(a11yAdb(png = black)).call("check_accessibility", "serial" to "serial").ok().obj
+        val why = r["skipped"]!!.jsonObject["contrast"]?.jsonPrimitive?.content
+        assertNotNull(why, "an all-black capture is a secure screen, not a pass")
+        assertTrue("secure" in why, why)
     }
 
     @Test

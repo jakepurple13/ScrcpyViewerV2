@@ -80,6 +80,18 @@ class MeasurePerformanceTest {
     }
 
     @Test
+    fun appChangeInTheLastTickIsAnError() = runTest {
+        phone.gfx = { framestats(1L..10L) }
+        // A 1 s window has only two ticks, so the periodic check never runs inside it.
+        val probe = PerfProbe {
+            if (testScheduler.currentTime >= 900) phone.pkg = "com.example.other"
+            phone.shell(it)
+        }
+        val e = assertFailsWith<PerfException> { measurePerformance(probe, 1, clock = { testScheduler.currentTime }) }
+        assertTrue("com.example.other" in e.message.orEmpty(), e.message)
+    }
+
+    @Test
     fun idleAppIsZeroFps() = runTest {
         phone.gfx = { framestats(1L..30L) }
         val w = measure(2)

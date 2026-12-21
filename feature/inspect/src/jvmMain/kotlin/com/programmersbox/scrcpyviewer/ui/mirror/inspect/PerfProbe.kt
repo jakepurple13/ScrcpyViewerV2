@@ -104,6 +104,9 @@ suspend fun measurePerformance(probe: PerfProbe, seconds: Int, clock: () -> Long
         frames += last.batch.frames
         last.batch.frames.lastOrNull()?.let { mark = it.vsyncNs }
     }
+    // The periodic check can miss the window's last seconds (or a short window entirely): check once more.
+    val end = probe.front()
+    if (end?.pkg != front.pkg) throw PerfException("The app in front changed during the measurement (${front.pkg} → ${end?.pkg ?: "nothing"})")
     val elapsed = (clock() - start).coerceAtLeast(1)
     val noFrameData = last.batch.totalRendered == 0
     return PerfWindow(

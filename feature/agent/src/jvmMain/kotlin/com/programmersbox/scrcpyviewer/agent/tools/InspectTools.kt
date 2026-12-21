@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import com.programmersbox.scrcpyviewer.agent.AgentLabels
 import com.programmersbox.scrcpyviewer.agent.AgentSwitch
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.int
@@ -35,6 +36,8 @@ private const val MIN_SECONDS = 1
 private const val MAX_SECONDS = 30
 
 private const val NO_FRAME = "no frame (no mirror window, and screencap returned nothing)"
+private const val SECURE_SCREEN = "the screen is secure or black (the capture came back solid black)"
+private const val SECURE_BLACK = 0xFF000000.toInt()
 
 /** `performance_stats`'s window: [DEFAULT_SECONDS] when not given, clamped to 1–30. */
 internal fun perfSeconds(arg: Int?): Int = (arg ?: DEFAULT_SECONDS).coerceIn(MIN_SECONDS, MAX_SECONDS)
@@ -68,9 +71,18 @@ internal fun AgentToolsImpl.inspectTools(reg: AgentToolsImpl.Registrar) {
             ?: readOrNull { pixelsFromPng(phone.adb.execOut(serial, "screencap -p")) }
         val checked = checkScreen(tree, density, size, pixels, System.currentTimeMillis())
         // checkScreen names a missing frame for the tab's mirror; here there was no mirror and no screencap either.
-        val done = if (pixels == null) checked.copy(skipped = checked.skipped + (IssueKind.Contrast to NO_FRAME)) else checked
-        phone.inspectFindings.put(serial, tool, done)
+        val noContrast = when {
+            pixels == null -> NO_FRAME
+            // A FLAG_SECURE screen captures as solid black: every contrast check would pass without looking.
+            pixels.argb.all { it == SECURE_BLACK } -> SECURE_SCREEN
+            else -> null
+        }
         val pkg = string("package")
+        val done = checked.copy(
+            issues = checked.issues.filter { pkg == null || it.node.pkg == pkg },
+            skipped = if (noContrast == null) checked.skipped else checked.skipped + (IssueKind.Contrast to noContrast),
+        )
+        phone.inspectFindings.put(serial, AgentLabels.label(tool), done)
         val json = a11yJson(done, pkg)
         ok(json, "$serial · ${json["count"]} issues")
     }
