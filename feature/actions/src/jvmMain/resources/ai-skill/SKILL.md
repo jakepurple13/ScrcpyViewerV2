@@ -194,6 +194,7 @@ Tools:
 | `export_curl`, `export_mosquitto_pub` | A command that repeats an HTTP request or MQTT publish. |
 | `start_capture`, `stop_capture`, `set_apps`, `set_mode` | Control: which apps are watched, `picked` or `all`. |
 | `clear_capture`, `save_har` | Delete your apps' rows; save a HAR file to Downloads. |
+| `set_network_conditions`, `clear_network_conditions` | Slow the phone's captured traffic down (`slow_3g`, `fast_3g`, `lossy_wifi`, `custom`) or cut it off (`offline`, `scope: whole_phone` for Wi-Fi and data too); answers the previous condition. Needs capture running; ends with your session. Rows carry `addedMs`. |
 
 Typical flows:
 

@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.agent
 
 import androidx.compose.ui.unit.IntSize
+import com.programmersbox.scrcpyviewer.agent.tools.conditionTools
 import com.programmersbox.scrcpyviewer.agent.tools.AgentRecordings
 import com.programmersbox.scrcpyviewer.agent.tools.AgentSessions
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
@@ -183,6 +184,7 @@ class AgentToolsImpl(
         actionTools(reg)
         actionRunTools(reg)
         reg.controlTools()
+        conditionTools(reg)
         reg.clearAndSaveTools()
     }
 
@@ -762,7 +764,7 @@ class AgentToolsImpl(
         }
     }
 
-    private fun missing(serial: String): Reply {
+    internal fun missing(serial: String): Reply {
         val e = captures.missing(serial)
         return Reply.Error(e.message, "$serial · ${e.message.substringBefore('.').take(SUMMARY_CHARS)}")
     }
@@ -808,6 +810,8 @@ class AgentToolsImpl(
             "stop_capture" to "stopped watching",
             "set_apps" to "changed apps",
             "set_mode" to "changed mode",
+            "set_network_conditions" to "set network conditions",
+            "clear_network_conditions" to "cleared network conditions",
             "clear_capture" to "cleared requests",
             "save_har" to "saved a HAR",
             "logcat_query" to "read logcat",
@@ -858,7 +862,7 @@ class AgentToolsImpl(
         val TOOL_NAMES = listOf(
             "list_devices", "capture_status", "apps_seen", "list_requests", "get_request", "wait_for_request",
             "export_curl", "export_mosquitto_pub", "start_capture", "stop_capture", "set_apps", "set_mode",
-            "clear_capture", "save_har",
+            "clear_capture", "save_har", "set_network_conditions", "clear_network_conditions",
             "logcat_query", "logcat_wait_for",
             "bugreport_start", "bugreport_status", "bugreport_summary",
             "ui_tree", "screenshot", "recording_start", "recording_stop",

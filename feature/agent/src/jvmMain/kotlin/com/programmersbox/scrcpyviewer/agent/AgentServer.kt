@@ -582,6 +582,11 @@ class AgentServer(
             Allow needs no prompt. Your apps go into your own watch list; the user's
             views never change, and your stop only lets go of your apps. Watching every app (mode "all") needs its own
             switch. Secrets in headers and query strings are masked unless the user turned that off.
+            Network conditions: set_network_conditions slows a phone's captured traffic down (slow_3g, fast_3g,
+            lossy_wifi, custom), or cuts it off (offline; scope whole_phone also turns off Wi-Fi and mobile data, USB
+            only, its own switch), to test an app on a bad network; it needs capture running and answers the previous
+            condition. clear_network_conditions puts it back to normal. Your condition ends with your session.
+            Requests carry addedMs: the time the condition added.
             Phone tools work on any attached phone, mirror window or not; leave serial out when only one phone has a
             mirror window open, or only one is attached:
             - Logs and bug reports: logcat_query searches the log, logcat_wait_for waits for a new line;

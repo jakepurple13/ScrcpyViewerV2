@@ -165,7 +165,11 @@ sealed interface NetConfirm {
              * own word before the device.
              */
             fun phraseOn(phrase: String, device: String): String =
-                if (phrase.endsWith(" on") || phrase.endsWith(" to")) "$phrase $device" else "$phrase on $device"
+                if (phrase.endsWith(" on") || phrase.endsWith(" to") || phrase == com.programmersbox.scrcpyviewer.agent.AGENT_THROTTLE_PHRASE) {
+                    "$phrase $device"
+                } else {
+                    "$phrase on $device"
+                }
         }
     }
 

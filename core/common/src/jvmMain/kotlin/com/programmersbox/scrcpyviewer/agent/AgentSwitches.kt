@@ -3,6 +3,9 @@ package com.programmersbox.scrcpyviewer.agent
 /** The title phrase of capture's changes: "Let <tool> control capture?" ([NetConfirm.AgentControl.CAPTURE_PHRASE]). */
 const val AGENT_CAPTURE_PHRASE = "control capture"
 
+/** The title phrase of network conditions: "Let <tool> throttle <device>?" (the device is its object, no "on"). */
+const val AGENT_THROTTLE_PHRASE = "throttle"
+
 /** What a switch lets an agent do. */
 enum class SwitchKind { Reads, PrivateData, Changes }
 
@@ -42,8 +45,8 @@ enum class AgentSwitch(
     CaptureRead("capture_read", "Read captures", "List, search and open requests; wait for one", SwitchKind.Reads, AgentGroup.Capture, true),
     CaptureControl("capture_control", "Start, stop and pick apps", "Agents watch their own list of apps; yours never changes", SwitchKind.Changes, AgentGroup.Capture, true, AGENT_CAPTURE_PHRASE),
     AllApps("all_apps", "Watch every app", "Capture may switch to the whole phone", SwitchKind.Changes, AgentGroup.Capture, false, AGENT_CAPTURE_PHRASE),
-    NetworkConditions("network_conditions", "Set network conditions", "Slow the captured apps' traffic down, make it lossy or cut it off", SwitchKind.Changes, AgentGroup.Conditions, true, "throttle"),
-    WholePhoneOffline("whole_phone_offline", "Offline for the whole phone", "Turn off the phone's Wi-Fi and mobile data (USB only)", SwitchKind.Changes, AgentGroup.Conditions, false, "throttle"),
+    NetworkConditions("network_conditions", "Set network conditions", "Slow the captured apps' traffic down, make it lossy or cut it off", SwitchKind.Changes, AgentGroup.Conditions, true, AGENT_THROTTLE_PHRASE),
+    WholePhoneOffline("whole_phone_offline", "Offline for the whole phone", "Turn off the phone's Wi-Fi and mobile data (USB only)", SwitchKind.Changes, AgentGroup.Conditions, false, AGENT_THROTTLE_PHRASE),
     ClearSave("clear_save", "Clear and save captures", "Clear a window’s list or save it as a HAR file", SwitchKind.PrivateData, AgentGroup.Capture, true),
     Export("export", "Copy as curl or mosquitto_pub", "Turn a request into a command", SwitchKind.Reads, AgentGroup.Capture, true),
     LogcatRead("logcat_read", "Read logcat", "Search the phone's log and wait for a line. Logs can hold tokens.", SwitchKind.Reads, AgentGroup.Logs, true),
