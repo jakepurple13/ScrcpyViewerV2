@@ -226,6 +226,8 @@ class QuickActions internal constructor(
     val logcat: LogcatController? = null,
     /** The Links tab; null without adb. */
     val links: LinksState? = null,
+    /** The Send tab's Notification, Broadcast and Activity segments; null without adb. */
+    val send: com.programmersbox.scrcpyviewer.ui.mirror.send.SendState? = null,
     /** The Data tab; null without adb. It can also be in its own window. */
     val database: DatabaseController? = null,
     /** The Network tab; null without adb. Capture outlives the tab: it runs until stopped or the window closes. */
@@ -815,6 +817,7 @@ fun rememberQuickActions(
     tools: BundledTools = koinInject(),
     iconCacheDir: AppIconCacheDir = koinInject(),
     linkStore: LinkStore = koinInject(),
+    sendStore: com.programmersbox.scrcpyviewer.send.SendStore = koinInject(),
     telemetry: Telemetry = koinInject(),
     // Not the CA itself: building it (an RSA key, or reading ca.p12) waits until a capture starts, off the UI thread.
     koin: Koin = getKoin(),
@@ -882,6 +885,7 @@ fun rememberQuickActions(
             followers = { currentFollowers() },
             logcat = adb?.let { LogcatController(LogcatSource(it, serial), scope, { msg -> currentNotify(msg) }) },
             links = runner?.let { LinksState(serial, it, linkStore, { apps.listed }, scope) },
+            send = runner?.let { com.programmersbox.scrcpyviewer.ui.mirror.send.SendState(serial, com.programmersbox.scrcpyviewer.send.SendRunner(it), sendStore, scope) },
             database = if (adb != null && runner != null) {
                 DatabaseController(
                     devices = DeviceDatabases(adb, runner, serial),

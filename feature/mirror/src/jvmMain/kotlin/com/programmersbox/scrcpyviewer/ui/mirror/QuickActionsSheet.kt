@@ -236,9 +236,10 @@ fun rememberQuickActionsPanel(
     links: LinksState? = null,
     database: DatabaseController? = null,
     network: NetworkController? = null,
+    send: com.programmersbox.scrcpyviewer.ui.mirror.send.SendState? = null,
 ): @Composable (Modifier) -> Unit {
     val currentState by rememberUpdatedState(state)
-    return rememberQuickActionsPanel({ currentState }, onEvent, console, rowWidth, filesTab, logcat, links, database = database, network = network)
+    return rememberQuickActionsPanel({ currentState }, onEvent, console, rowWidth, filesTab, logcat, links, database = database, network = network, send = send)
 }
 
 /**
@@ -258,8 +259,10 @@ fun rememberQuickActionsPanel(
     placement: SheetPlacement? = null,
     database: DatabaseController? = null,
     network: NetworkController? = null,
+    send: com.programmersbox.scrcpyviewer.ui.mirror.send.SendState? = null,
 ): @Composable (Modifier) -> Unit {
     val currentState by rememberUpdatedState(state)
+    val currentSend by rememberUpdatedState(send)
     val currentOnEvent by rememberUpdatedState(onEvent)
     val currentConsole by rememberUpdatedState(console)
     val currentRowWidth by rememberUpdatedState(rowWidth)
@@ -274,6 +277,7 @@ fun rememberQuickActionsPanel(
             QuickActionsPanel(
                 currentState(), currentOnEvent, currentConsole, currentRowWidth, modifier, currentFilesTab, currentLogcat,
                 links = currentLinks, fixedPlacement = currentPlacement, database = currentDatabase, network = currentNetwork,
+                send = currentSend,
             )
         }
     }
@@ -302,6 +306,8 @@ fun QuickActionsPanel(
     links: LinksState? = null,
     /** The current tab's placement while the window keeps it fixed (a drag in progress); null: from its saved width. */
     fixedPlacement: SheetPlacement? = null,
+    /** The Send tab's Notification, Broadcast and Activity segments; null (no adb) shows only Link. */
+    send: com.programmersbox.scrcpyviewer.ui.mirror.send.SendState? = null,
     /** The Data tab's controller; null (no adb) says adb isn't available. */
     database: DatabaseController? = null,
     /** The Network tab's controller; null (no adb) says adb isn't available. */
@@ -379,7 +385,7 @@ fun QuickActionsPanel(
                 onEvent(QuickActionEvent.ResetWidth)
             },
         )
-        SheetContent(state, onEvent, console, columns = tileColumns(fit(state.widths.actions, SheetTab.Actions)), filesTab, logcat, shown, motion, links, database, network)
+        SheetContent(state, onEvent, console, columns = tileColumns(fit(state.widths.actions, SheetTab.Actions)), filesTab, logcat, shown, motion, links, database, network, send)
     }
 }
 
@@ -396,6 +402,7 @@ private fun RowScope.SheetContent(
     links: LinksState?,
     database: DatabaseController?,
     network: NetworkController?,
+    send: com.programmersbox.scrcpyviewer.ui.mirror.send.SendState?,
 ) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -475,7 +482,9 @@ private fun RowScope.SheetContent(
                 SheetTab.Network -> if (network != null) NetworkSheetTab(network, sheetWidth, motion) else AdbUnavailableState()
                 // No Links state means no adb, said the same way.
                 SheetTab.Send -> if (links != null) {
-                    LinksTabContent(links, state.apps, state.enabled, { onEvent(QuickActionEvent.Links(it)) }, motion = motion)
+                    com.programmersbox.scrcpyviewer.ui.mirror.send.SendTab(send, motion) {
+                        LinksTabContent(links, state.apps, state.enabled, { onEvent(QuickActionEvent.Links(it)) }, motion = motion)
+                    }
                 } else {
                     AdbUnavailableState()
                 }

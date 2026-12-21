@@ -19,6 +19,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+/** The Send tab's segments, in order. */
+enum class SendSegment(val title: String) {
+    Link("Link"),
+    Notification("Notification"),
+    Broadcast("Broadcast"),
+    Activity("Activity"),
+}
+
 /** What the Notification form holds. */
 data class NotificationForm(
     val title: String = "",
@@ -39,6 +47,15 @@ class SendState(
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    private val _segment = MutableStateFlow(SendSegment.Link)
+
+    /** The segment showing; kept while the window is open, across tab switches. */
+    val segment: StateFlow<SendSegment> get() = _segment
+
+    fun pick(s: SendSegment) {
+        _segment.value = s
+    }
+
     private val _notification = MutableStateFlow(NotificationForm())
     val notification: StateFlow<NotificationForm> get() = _notification
 
