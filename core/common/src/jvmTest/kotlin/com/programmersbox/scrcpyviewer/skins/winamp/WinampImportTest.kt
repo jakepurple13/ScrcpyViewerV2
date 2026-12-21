@@ -132,6 +132,16 @@ class WinampImportTest {
     }
 
     @Test
+    fun aUserSkinWithASampleNameIsNotAskedAbout() {
+        // Only a hand-written file can carry a sample's name; the install would number it anyway, so asking misleads.
+        Files.createDirectories(skinsDir)
+        Files.writeString(skinsDir.resolve("mine.json"), """{"format":1,"name":"Equalizer"}""")
+        repo.rescan()
+        val r = assertIs<ImportResult.Imported>(repo.import(wsz("Equalizer.wsz")))
+        assertEquals("Equalizer 2", repo.entries.value.first { it.id == r.id }.name)
+    }
+
+    @Test
     fun contrastWarningsListedNotBlocking() {
         val z = TestWinampSkin.zip(
             linkedMapOf(

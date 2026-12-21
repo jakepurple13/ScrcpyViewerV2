@@ -641,7 +641,9 @@ class SkinRepository(
             if (onClash == null) {
                 val existing = synchronized(scanLock) {
                     rescan()
-                    entries.value.firstOrNull { !it.id.isBuiltin && it.name.equals(skinName, ignoreCase = true) }
+                    // A sample's name is numbered at install, never asked about: same order as installPrepared.
+                    val named = entries.value.filter { it.name.equals(skinName, ignoreCase = true) }
+                    if (named.any { it.id.isBuiltin }) null else named.firstOrNull()
                 }
                 // The answer comes back as another import of the same file: keep its scan for that.
                 if (existing != null) return ImportResult.Clash(existing.name)
