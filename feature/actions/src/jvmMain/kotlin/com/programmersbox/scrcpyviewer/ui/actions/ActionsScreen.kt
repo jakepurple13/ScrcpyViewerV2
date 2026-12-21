@@ -89,6 +89,7 @@ import com.programmersbox.scrcpyviewer.actions.CommandTemplate
 import com.programmersbox.scrcpyviewer.actions.CustomAction
 import com.programmersbox.scrcpyviewer.actions.OutputTarget
 import com.programmersbox.scrcpyviewer.actions.RunOnceAction
+import com.programmersbox.scrcpyviewer.actions.StepsAction
 import com.programmersbox.scrcpyviewer.actions.ToggleAction
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveListDetail
 import com.programmersbox.scrcpyviewer.ui.common.ListDetailPanes
@@ -723,6 +724,7 @@ val CustomAction.defaultIcon: String
     get() = when (this) {
         is ToggleAction -> ActionIcons.TOGGLE_DEFAULT
         is RunOnceAction -> ActionIcons.RUN_ONCE_DEFAULT
+        is StepsAction -> ActionIcons.MACRO_DEFAULT
     }
 
 /** "Toggle", "Run once", "Run once · 1 variable", "Run once · to Shell". */
@@ -733,4 +735,5 @@ fun actionTypeLine(action: CustomAction): String = when (action) {
         CommandTemplate.variables(action.command).size.takeIf { it > 0 }?.let { add(if (it == 1) "1 variable" else "$it variables") }
         if (action.output == OutputTarget.Shell) add("to Shell")
     }.joinToString(" · ")
+    is StepsAction -> "Macro · ${action.steps.size} ${if (action.steps.size == 1) "step" else "steps"}"
 }

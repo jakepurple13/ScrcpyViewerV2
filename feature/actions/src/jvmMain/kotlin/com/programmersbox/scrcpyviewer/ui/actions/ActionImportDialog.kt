@@ -35,6 +35,8 @@ import com.programmersbox.scrcpyviewer.actions.ActionIcons
 import com.programmersbox.scrcpyviewer.actions.ActionImportItem
 import com.programmersbox.scrcpyviewer.actions.CustomAction
 import com.programmersbox.scrcpyviewer.actions.RunOnceAction
+import com.programmersbox.scrcpyviewer.actions.StepsAction
+import com.programmersbox.scrcpyviewer.actions.macros.stepSummary
 import com.programmersbox.scrcpyviewer.actions.ToggleAction
 import com.programmersbox.scrcpyviewer.presets.ConflictChoice
 import com.programmersbox.scrcpyviewer.ui.theme.warnColor
@@ -122,12 +124,16 @@ private fun ImportRow(item: ActionImportItem, onChoice: (ConflictChoice) -> Unit
 /** A toggle's read command runs by itself, each time a mirror window's quick actions sheet opens. */
 private const val READ_LABEL = "read (runs when the sheet opens)"
 
-/** Every command the action would run, labelled for a toggle. */
+private const val MAX_STEPS_SHOWN = 6
+
+/** Every command the action would run, labelled for a toggle; a macro's steps, the first few. */
 @Composable
 private fun Commands(action: CustomAction) {
     val lines = when (action) {
         is ToggleAction -> listOfNotNull("on" to action.on, "off" to action.off, action.read?.let { READ_LABEL to it })
         is RunOnceAction -> listOf(null to action.command)
+        is StepsAction -> action.steps.take(MAX_STEPS_SHOWN).map { null to stepSummary(it) } +
+            listOfNotNull((action.steps.size - MAX_STEPS_SHOWN).takeIf { it > 0 }?.let { null to "+$it more" })
     }
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = styledCorner(8.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

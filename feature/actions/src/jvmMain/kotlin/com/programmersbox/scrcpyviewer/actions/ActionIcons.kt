@@ -59,6 +59,7 @@ data class IconGroup(val title: String, val icons: List<ActionIcon>)
 object ActionIcons {
     const val TOGGLE_DEFAULT = "toggle_on"
     const val RUN_ONCE_DEFAULT = "play_arrow"
+    const val MACRO_DEFAULT = "touch_app"
 
     private fun i(name: String, vector: ImageVector, vararg keywords: String) =
         ActionIcon(name, vector, keywords.toList())

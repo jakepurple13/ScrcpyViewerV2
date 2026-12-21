@@ -188,4 +188,12 @@ class ActionInboxTest {
             v(ToggleAction("t", "T", on = "x", off = "y", onWhen = OnWhen(MatchMode.Regex, "("))),
         )
     }
+
+    @Test
+    fun emptyMacroRejected() {
+        assertEquals(
+            "Action 1: a macro needs at least one step",
+            validateInbox(InboxFile(null, listOf(StepsAction("m", "Empty", steps = emptyList()))), emptyList()),
+        )
+    }
 }

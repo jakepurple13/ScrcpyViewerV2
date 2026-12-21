@@ -1,0 +1,158 @@
+package com.programmersbox.scrcpyviewer.macros
+
+import androidx.compose.ui.unit.IntSize
+import com.programmersbox.scrcpyviewer.actions.ActionStore
+import com.programmersbox.scrcpyviewer.actions.RunOnceAction
+import com.programmersbox.scrcpyviewer.actions.StepsAction
+import com.programmersbox.scrcpyviewer.actions.macros.FakeStepInput
+import com.programmersbox.scrcpyviewer.actions.macros.FakeTree
+import com.programmersbox.scrcpyviewer.actions.macros.Key
+import com.programmersbox.scrcpyviewer.actions.macros.MacroRunner
+import com.programmersbox.scrcpyviewer.actions.macros.PlayResult
+import com.programmersbox.scrcpyviewer.actions.macros.PlayTiming
+import com.programmersbox.scrcpyviewer.actions.macros.Tap
+import com.programmersbox.scrcpyviewer.actions.macros.Type
+import com.programmersbox.scrcpyviewer.actions.macros.WaitFor
+import com.programmersbox.scrcpyviewer.actions.macros.screen
+import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
+import com.programmersbox.scrcpyviewer.scrcpy.Position
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MacrosStateTest {
+    private val store = ActionStore(Files.createTempDirectory("macros").resolve("actions.json"))
+    private val sent = MutableSharedFlow<ControlMessage>(extraBufferCapacity = 64)
+    private val input = FakeStepInput()
+    private var session: (String) -> com.programmersbox.scrcpyviewer.actions.macros.StepInput? = { input }
+    private val runner = MacroRunner({ session(it) }, { _, _ -> "" })
+
+    private fun TestScope.state() = MacrosState(
+        "s", store, runner,
+        recordSource = {
+            RecordSource(sent, { 1L }, { IntSize(540, 1170) }, { IntSize(1080, 2340) }, FakeTree(screen()), "s", false, false)
+        },
+        scope = backgroundScope, clock = { testScheduler.currentTime },
+    )
+
+    private suspend fun tap() {
+        sent.emit(ControlMessage.InjectTouch(0, -1, Position(270, 500, 540, 1170), 1f, 0, 0))
+        sent.emit(ControlMessage.InjectTouch(1, -1, Position(270, 500, 540, 1170), 0f, 0, 0))
+    }
+
+    private fun macro(vararg steps: com.programmersbox.scrcpyviewer.actions.macros.MacroStep, id: String = "m1", name: String = "Mine") =
+        StepsAction(id, name, steps = steps.toList(), timing = PlayTiming.KeepMyTiming)
+
+    @Test
+    fun firstTimeThenLibrary() = runTest {
+        val s = state(); runCurrent()
+        assertEquals(MacrosScreen.FirstTime, s.screen.value)
+        store.upsert(macro(Key(4))); runCurrent()
+        assertEquals(MacrosScreen.Library, s.screen.value)
+    }
+
+    @Test
+    fun recordStopReview() = runTest {
+        val s = state(); runCurrent()
+        s.record(); runCurrent()
+        assertIs<MacrosScreen.Recording>(s.screen.value)
+        advanceTimeBy(1_100)
+        tap(); runCurrent()
+        s.stopRecording(); runCurrent()
+        val review = assertIs<MacrosScreen.Review>(s.screen.value)
+        assertEquals(null, review.draft.id)
+        assertEquals("Macro 1", review.draft.name)
+        assertEquals(PlayTiming.WaitForScreen, review.draft.timing)
+        assertIs<Tap>(review.draft.steps.single())
+    }
+
+    @Test
+    fun emptyRecordingGoesBack() = runTest {
+        val s = state(); runCurrent()
+        s.record(); runCurrent()
+        s.stopRecording(); runCurrent()
+        assertEquals(MacrosScreen.FirstTime, s.screen.value)
+    }
+
+    @Test
+    fun saveRenamesTakenName() = runTest {
+        store.upsert(RunOnceAction("r", "Macro 1", command = "ls"))
+        val s = state(); runCurrent()
+        s.record(); runCurrent(); advanceTimeBy(1_100); tap(); runCurrent()
+        s.stopRecording(); runCurrent()
+        val draft = assertIs<MacrosScreen.Review>(s.screen.value).draft
+        s.updateDraft(draft.copy(name = "Macro 1"))
+        s.save(); runCurrent()
+        assertEquals(listOf("Macro 1 (2)"), store.actions.value.filterIsInstance<StepsAction>().map { it.name })
+        assertEquals(MacrosScreen.Library, s.screen.value)
+    }
+
+    @Test
+    fun editDeleteSave() = runTest {
+        store.upsert(macro(Key(4), Key(3)))
+        val s = state(); runCurrent()
+        s.edit("m1"); runCurrent()
+        s.deleteStep(0)
+        s.save(); runCurrent()
+        val saved = store.actions.value.single() as StepsAction
+        assertEquals("m1", saved.id)
+        assertEquals("Mine", saved.name)
+        assertEquals(listOf(Key(3)), saved.steps)
+    }
+
+    @Test
+    fun playReportsProgressAndResult() = runTest {
+        store.upsert(macro(WaitFor(1000), WaitFor(1000)))
+        val s = state(); runCurrent()
+        s.play("m1"); runCurrent()
+        assertEquals(1, assertIs<MacrosScreen.Playing>(s.screen.value).step)
+        advanceTimeBy(1_100)
+        assertEquals(2, assertIs<MacrosScreen.Playing>(s.screen.value).step)
+        advanceTimeBy(1_000); runCurrent()
+        assertEquals(MacrosScreen.Library, s.screen.value)
+        assertEquals(PlayResult.Done, s.lastResult.value)
+    }
+
+    @Test
+    fun stopCancelsPlay() = runTest {
+        store.upsert(macro(WaitFor(10_000), Key(4)))
+        val s = state(); runCurrent()
+        s.play("m1"); runCurrent()
+        advanceTimeBy(500)
+        s.stop(); runCurrent()
+        advanceTimeBy(20_000)
+        assertEquals(MacrosScreen.Library, s.screen.value)
+        assertNull(s.lastResult.value)
+        assertTrue("key 4" !in input.calls)
+    }
+
+    @Test
+    fun minimizeStopsRecordingIntoReview() = runTest {
+        val s = state(); runCurrent()
+        s.record(); runCurrent(); advanceTimeBy(1_100); tap(); runCurrent()
+        s.onMinimized(); runCurrent()
+        assertIs<MacrosScreen.Review>(s.screen.value)
+    }
+
+    @Test
+    fun adbWarningNamesSteps() = runTest {
+        session = { null }
+        store.upsert(macro(Type("ok"), Type("👋")))
+        store.upsert(macro(Type("é"), Key(4), Type("👋"), id = "m2", name = "Two"))
+        val s = state(); runCurrent()
+        assertEquals("Step 2 has text adb can't type. Open the mirror window to play it.", s.adbWarning("m1"))
+        assertEquals("Steps 1 and 3 have text adb can't type. Open the mirror window to play them.", s.adbWarning("m2"))
+        session = { input }
+        assertNull(s.adbWarning("m1"))
+    }
+}

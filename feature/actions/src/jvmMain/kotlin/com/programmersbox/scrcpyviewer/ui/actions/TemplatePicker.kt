@@ -75,6 +75,7 @@ import com.programmersbox.scrcpyviewer.actions.ActionTemplates
 import com.programmersbox.scrcpyviewer.actions.CommandTemplate
 import com.programmersbox.scrcpyviewer.actions.CustomAction
 import com.programmersbox.scrcpyviewer.actions.RunOnceAction
+import com.programmersbox.scrcpyviewer.actions.StepsAction
 import com.programmersbox.scrcpyviewer.actions.TemplateGroup
 import com.programmersbox.scrcpyviewer.actions.ToggleAction
 import com.programmersbox.scrcpyviewer.actions.VariableKind
@@ -309,6 +310,7 @@ private fun CommandBox(action: CustomAction) {
     val text = buildAnnotatedString {
         when (action) {
             is RunOnceAction -> appendCommand(action.command, highlight = true, colors.primary)
+            is StepsAction -> Unit // no template is a macro
             is ToggleAction -> {
                 appendLabelled("on", action.on, colors.onSurfaceVariant)
                 appendLabelled("off", action.off, colors.onSurfaceVariant)

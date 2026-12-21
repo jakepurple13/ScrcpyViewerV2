@@ -170,4 +170,24 @@ class ActionStoreTest {
         assertEquals("dup", s.actions.value[0].id)
         assertNotEquals("dup", s.actions.value[1].id)
     }
+
+    @Test
+    fun macroSameness() {
+        val s = ActionStore(file)
+        val m = StepsAction(
+            "m1", "Add a tent",
+            steps = listOf(
+                com.programmersbox.scrcpyviewer.actions.macros.Tap(
+                    com.programmersbox.scrcpyviewer.actions.macros.Point(0.5f, 0.2f),
+                    com.programmersbox.scrcpyviewer.actions.macros.StepTarget(resourceId = "com.x:id/add", text = "Add"),
+                ),
+                com.programmersbox.scrcpyviewer.actions.macros.Type(null),
+            ),
+        )
+        s.upsert(m)
+        s.applyInbox(listOf(m.copy(name = "Renamed")))
+        assertEquals(ActionSource.User, s.actions.value.single().source, "same steps keep the user's macro theirs")
+        s.applyInbox(listOf(m.copy(steps = m.steps.take(1))))
+        assertEquals(ActionSource.Ai, s.actions.value.single().source)
+    }
 }

@@ -109,4 +109,21 @@ class ActionCodecTest {
     fun `decodeInbox without author is null`() {
         assertEquals(null, ActionCodec.decodeInbox(example).author)
     }
+
+    @Test
+    fun stepsRoundTrip() {
+        val macro = StepsAction(
+            "m1", "Add a tent",
+            steps = listOf(
+                com.programmersbox.scrcpyviewer.actions.macros.Tap(
+                    com.programmersbox.scrcpyviewer.actions.macros.Point(0.5f, 0.2f),
+                    com.programmersbox.scrcpyviewer.actions.macros.StepTarget(resourceId = "com.x:id/add", text = "Add"),
+                ),
+                com.programmersbox.scrcpyviewer.actions.macros.Type(null),
+            ),
+        )
+        val text = ActionCodec.encode(listOf(macro))
+        kotlin.test.assertTrue("\"type\": \"steps\"" in text, text)
+        kotlin.test.assertEquals(listOf<CustomAction>(macro), ActionCodec.decode(text))
+    }
 }
