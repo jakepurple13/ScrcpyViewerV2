@@ -48,7 +48,12 @@ private val STYLE_ROW_MIN = 300.dp
 /** Post a test notification: title, text and style, the command it runs, Send, and this phone's recent ones. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun NotificationSegment(state: SendState, motion: Boolean, now: () -> Long = System::currentTimeMillis) {
+fun NotificationSegment(
+    state: SendState,
+    motion: Boolean,
+    now: () -> Long = System::currentTimeMillis,
+    onSave: ((name: String, command: String) -> Unit)? = null,
+) {
     val form by state.notification.collectAsState()
     val sdk by state.sdk.collectAsState()
     // Read through sdk so a late answer recomposes.
@@ -78,6 +83,7 @@ fun NotificationSegment(state: SendState, motion: Boolean, now: () -> Long = Sys
         SegmentTail(
             state, SendKind.Notification, form.request(), canSend = state.canSend(form), onSend = state::send, motion = motion, now = now,
             detail = { e -> (e.request.toRequest(e.kind) as? NotificationRequest)?.style?.title.orEmpty() },
+            onSave = onSave,
         )
     }
 }

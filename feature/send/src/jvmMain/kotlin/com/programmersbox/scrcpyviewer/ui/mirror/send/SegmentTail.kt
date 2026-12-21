@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +30,7 @@ import com.programmersbox.scrcpyviewer.send.SendKind
 import com.programmersbox.scrcpyviewer.send.SendRequest
 import com.programmersbox.scrcpyviewer.ui.common.CopyButton
 import com.programmersbox.scrcpyviewer.ui.theme.Button
+import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
 import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
 
 /**
@@ -46,6 +48,8 @@ internal fun SegmentTail(
     motion: Boolean,
     now: () -> Long,
     detail: (SendEntry) -> String,
+    /** Save as quick action: the request's name and device command; null hides the button. */
+    onSave: ((name: String, command: String) -> Unit)? = null,
 ) {
     val sending by state.sending.collectAsState()
     val outcome by state.outcome.collectAsState()
@@ -69,6 +73,13 @@ internal fun SegmentTail(
             }
         }
         CopyButton(text = { preview }, label = "Copy command")
+        if (onSave != null) {
+            OutlinedButton(onClick = { onSave(request.name, request.deviceCommand()) }, enabled = canSend) {
+                Icon(Icons.Filled.BookmarkAdd, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Save as quick action")
+            }
+        }
     }
     ResultStrip(outcome?.takeIf { it.kind == kind }?.outcome, sends, motion)
     RecentList(

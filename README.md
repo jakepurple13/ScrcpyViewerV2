@@ -162,7 +162,10 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
 - **Send.** Four segments: Link, Notification, Broadcast and Activity. **Notification** posts a test notification (title,
   text and a Big text, Default or Inbox style) on Android 10 and newer. It shows as “Shell” on the phone, and a new one
   replaces the last. Each form shows the adb command it runs, with Copy command, and keeps the phone's last 20 sends
-  under Recent: click one to fill the form, or send it again. Broadcast and Activity are coming next.
+  under Recent: click one to fill the form, or send it again. **Broadcast** sends `am broadcast` with an action, an
+  optional receiver (typed, or picked from an app's receivers) and typed extras (string, int, long, float, bool).
+  **Activity** starts an app's activity (picked or typed) with an action, a data URI, flags and extras, and shows the
+  launch time. **Save as quick action** turns any of them into a custom action.
   **Link:** open a web link, custom-scheme link or intent URI on the device. Pick the app to open it with, force-stop
   first for a cold start, and see the launch time. History is kept per device, and starred links are shared by all
   devices. **Save as quick action** turns a link into a custom action.

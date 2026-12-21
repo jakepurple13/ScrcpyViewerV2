@@ -17,6 +17,9 @@ sealed interface SendRequest {
 
     /** One line naming it in the Recent list. */
     val summary: String
+
+    /** A short name for it: a saved quick action's name. */
+    val name: String
 }
 
 /** A notification style and its `-S` value; Default posts without one. */
@@ -43,6 +46,7 @@ data class NotificationRequest(
     }.joinToString(" ")
 
     override val summary: String get() = title
+    override val name: String get() = title
 }
 
 /** "DEBUG_PUSH · 2 extras": [name] then the extras that will be sent, if any. */
@@ -64,7 +68,8 @@ data class BroadcastRequest(
         extrasArgs(extras).takeIf { it.isNotEmpty() }?.let(::add)
     }.joinToString(" ")
 
-    override val summary: String get() = summaryOf(action.trim().substringAfterLast('.'), extras)
+    override val name: String get() = action.trim().substringAfterLast('.')
+    override val summary: String get() = summaryOf(name, extras)
 }
 
 /** The `-f` flags an activity start can take. */
@@ -96,7 +101,8 @@ data class ActivityRequest(
     /** The package part of [component]. */
     val packageName: String get() = component.trim().substringBefore('/')
 
-    override val summary: String get() = summaryOf(component.trim().substringAfterLast('/').substringAfterLast('.'), extras)
+    override val name: String get() = component.trim().substringAfterLast('/').substringAfterLast('.')
+    override val summary: String get() = summaryOf(name, extras)
 }
 
 /** What the preview shows and Copy command copies: safe to paste into a local shell. */

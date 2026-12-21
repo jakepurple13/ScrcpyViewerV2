@@ -131,4 +131,32 @@ class BroadcastActivitySegmentTest {
         assertTrue(d.nodeContaining("Broadcast completed") == null, "a broadcast's result isn't shown under Activity")
         d.scene.close()
     }
+
+    @Test
+    fun saveGivesNameAndCommand() = onEdt {
+        val s = state(shell())
+        s.edit(BroadcastForm("a.DEBUG_PUSH"))
+        var saved: Pair<String, String>? = null
+        val d = helpScene(700, 900) {
+            CompositionLocalProvider(LocalReduceMotion provides true) { BroadcastSegment(s, motion = false, onSave = { n, c -> saved = n to c }) }
+        }.also { it.frames(20) }
+        d.click("Save as quick action")
+        d.frames(5)
+        assertEquals("DEBUG_PUSH" to "am broadcast -a a.DEBUG_PUSH", saved)
+        d.scene.close()
+    }
+
+    @Test
+    fun noSaveButtonWithoutOnSave() = onEdt {
+        val d = broadcastScene(state(shell()))
+        kotlin.test.assertNull(d.node("Save as quick action"))
+        d.scene.close()
+    }
+
+    @Test
+    fun saveNames() {
+        assertEquals("Order shipped", com.programmersbox.scrcpyviewer.send.NotificationRequest("Order shipped", "x").name)
+        assertEquals("DEBUG_PUSH", BroadcastRequest("a.DEBUG_PUSH").name)
+        assertEquals("Main", com.programmersbox.scrcpyviewer.send.ActivityRequest("com.x/.ui.Main").name)
+    }
 }

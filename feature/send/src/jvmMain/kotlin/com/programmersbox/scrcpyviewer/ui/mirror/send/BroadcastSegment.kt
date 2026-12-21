@@ -22,7 +22,12 @@ const val BROADCAST_COMPONENT_HINT = "Since Android 8, most apps only receive a 
 
 /** Send a broadcast: action, an optional receiver component (typed or picked), extras, then the shared foot. */
 @Composable
-fun BroadcastSegment(state: SendState, motion: Boolean, now: () -> Long = System::currentTimeMillis) {
+fun BroadcastSegment(
+    state: SendState,
+    motion: Boolean,
+    now: () -> Long = System::currentTimeMillis,
+    onSave: ((name: String, command: String) -> Unit)? = null,
+) {
     val form by state.broadcast.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
         OutlinedTextField(
@@ -38,6 +43,7 @@ fun BroadcastSegment(state: SendState, motion: Boolean, now: () -> Long = System
         SegmentTail(
             state, SendKind.Broadcast, form.request(), canSend = state.canSend(form), onSend = state::sendBroadcast, motion = motion, now = now,
             detail = { e -> (e.request.toRequest(e.kind) as? BroadcastRequest)?.component?.takeIf { it.isNotBlank() } ?: "Any receiver" },
+            onSave = onSave,
         )
     }
 }

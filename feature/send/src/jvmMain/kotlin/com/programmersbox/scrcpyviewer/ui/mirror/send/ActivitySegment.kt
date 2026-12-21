@@ -29,7 +29,12 @@ private val FLAGS_ROW_MIN = 360.dp
 
 /** Start an activity: component (typed or picked), action, data URI, flags, extras, then the shared foot. */
 @Composable
-fun ActivitySegment(state: SendState, motion: Boolean, now: () -> Long = System::currentTimeMillis) {
+fun ActivitySegment(
+    state: SendState,
+    motion: Boolean,
+    now: () -> Long = System::currentTimeMillis,
+    onSave: ((name: String, command: String) -> Unit)? = null,
+) {
     val form by state.activity.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
         ComponentField(form.component, { state.edit(state.activity.value.copy(component = it)) }, PickKind.Activity, state.apps, state::components, motion)
@@ -53,6 +58,7 @@ fun ActivitySegment(state: SendState, motion: Boolean, now: () -> Long = System:
         SegmentTail(
             state, SendKind.Activity, form.request(), canSend = state.canSend(form), onSend = state::sendActivity, motion = motion, now = now,
             detail = { e -> (e.request.toRequest(e.kind) as? ActivityRequest)?.packageName.orEmpty() },
+            onSave = onSave,
         )
     }
 }

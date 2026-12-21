@@ -45,7 +45,13 @@ private val SendSegment.icon
  * in from the side it is on; reduce motion cross-fades. Without [state] (no adb) only [link] shows.
  */
 @Composable
-fun SendTab(state: SendState?, motion: Boolean, link: @Composable () -> Unit) {
+fun SendTab(
+    state: SendState?,
+    motion: Boolean,
+    /** Save as quick action (a name and the device command); null hides the button. */
+    onSave: ((name: String, command: String) -> Unit)? = null,
+    link: @Composable () -> Unit,
+) {
     if (state == null) {
         link()
         return
@@ -79,9 +85,9 @@ fun SendTab(state: SendState?, motion: Boolean, link: @Composable () -> Unit) {
         ) { s ->
             when (s) {
                 SendSegment.Link -> link()
-                SendSegment.Notification -> NotificationSegment(state, motion)
-                SendSegment.Broadcast -> BroadcastSegment(state, motion)
-                SendSegment.Activity -> ActivitySegment(state, motion)
+                SendSegment.Notification -> NotificationSegment(state, motion, onSave = onSave)
+                SendSegment.Broadcast -> BroadcastSegment(state, motion, onSave = onSave)
+                SendSegment.Activity -> ActivitySegment(state, motion, onSave = onSave)
             }
         }
     }
