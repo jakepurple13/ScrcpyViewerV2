@@ -16,10 +16,10 @@ import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
@@ -413,7 +413,7 @@ private fun RowScope.SheetContent(
                         SheetTab.Database -> "Browse and edit this app's databases"
                         SheetTab.Network -> "Watch an app's requests on this device"
                         SheetTab.Logcat -> "Live log from this device"
-                        SheetTab.Links -> "Open a link or intent on this device"
+                        SheetTab.Send -> "Open a link, post a notification, or send an intent"
                         else -> "Runs adb shell on this device"
                     },
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
@@ -474,7 +474,7 @@ private fun RowScope.SheetContent(
                 }
                 SheetTab.Network -> if (network != null) NetworkSheetTab(network, sheetWidth, motion) else AdbUnavailableState()
                 // No Links state means no adb, said the same way.
-                SheetTab.Links -> if (links != null) {
+                SheetTab.Send -> if (links != null) {
                     LinksTabContent(links, state.apps, state.enabled, { onEvent(QuickActionEvent.Links(it)) }, motion = motion)
                 } else {
                     AdbUnavailableState()
@@ -524,7 +524,7 @@ internal fun SheetTab.icon(): ImageVector = when (this) {
     SheetTab.Files -> Icons.Filled.Folder
     SheetTab.Database -> Icons.Filled.Storage
     SheetTab.Network -> Icons.Filled.SwapHoriz
-    SheetTab.Links -> Icons.Filled.Link
+    SheetTab.Send -> Icons.AutoMirrored.Filled.Send
     SheetTab.Logcat -> Icons.AutoMirrored.Filled.List
 }
 

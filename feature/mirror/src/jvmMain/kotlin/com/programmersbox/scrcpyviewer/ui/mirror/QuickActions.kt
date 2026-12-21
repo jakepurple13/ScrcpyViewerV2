@@ -307,7 +307,7 @@ class QuickActions internal constructor(
             tab = memory.tab
             open = true
             refresh()
-            if (tab == SheetTab.Apps || tab == SheetTab.Links || tab == SheetTab.Database || tab == SheetTab.Network) apps?.ensureLoaded()
+            if (tab == SheetTab.Apps || tab == SheetTab.Send || tab == SheetTab.Database || tab == SheetTab.Network) apps?.ensureLoaded()
             if (tab == SheetTab.Logcat) nudgeIfStopped()
             database?.ensureRoot()
             syncNetworkVisible()
@@ -349,7 +349,7 @@ class QuickActions internal constructor(
         tab = to
         memory.tab = to
         // Links' "Open with" and the Data and Network tabs' app pickers list the same apps.
-        if (to == SheetTab.Apps || to == SheetTab.Links || to == SheetTab.Database || to == SheetTab.Network) apps?.ensureLoaded()
+        if (to == SheetTab.Apps || to == SheetTab.Send || to == SheetTab.Database || to == SheetTab.Network) apps?.ensureLoaded()
         if (to == SheetTab.Logcat && from != to) nudgeIfStopped()
         syncNetworkVisible()
     }
@@ -871,7 +871,7 @@ fun rememberQuickActions(
                         SheetTab.Shell -> it.copy(shellWidth = dp)
                         SheetTab.Files -> it.copy(filesWidth = dp)
                         SheetTab.Database -> it.copy(databaseWidth = dp)
-                        SheetTab.Links -> it.copy(linksWidth = dp)
+                        SheetTab.Send -> it.copy(linksWidth = dp)
                         SheetTab.Logcat -> it.copy(logcatWidth = dp)
                         SheetTab.Network -> it.copy(networkWidth = dp)
                     }
