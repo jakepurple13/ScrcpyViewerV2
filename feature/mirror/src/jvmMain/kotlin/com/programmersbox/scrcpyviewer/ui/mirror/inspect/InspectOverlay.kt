@@ -2,6 +2,14 @@ package com.programmersbox.scrcpyviewer.ui.mirror.inspect
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -34,6 +42,13 @@ import kotlin.math.roundToInt
 const val INSPECT_HOVER_TAG = "inspect-hover-box"
 const val INSPECT_PICKED_TAG = "inspect-picked-box"
 
+/** Each pin's tag is this plus "-" and its number. */
+const val A11Y_PIN_TAG = "a11y-pin"
+
+private val PIN_SIZE = 22.dp
+private const val PIN_STAGGER_MS = 70L
+private val PIN_WARNING = Color(0xFFB86E00)
+
 /** The picked node's box colour (the mockup's pink), apart from the hover box's primary. */
 private val PICKED = Color(0xFFE0679A)
 
@@ -51,6 +66,94 @@ fun BoxScope.InspectOverlay(state: InspectState, rectOf: (Bounds) -> Rect?, moti
         val b = node.bounds
         val size = dpi?.let { "${b.width * 160 / it}×${b.height * 160 / it}dp" } ?: "${b.width}×${b.height}px"
         NodeBox(node, rectOf, motion, MaterialTheme.colorScheme.primary, INSPECT_HOVER_TAG, tag = "${hoverName(node)} · $size")
+    }
+}
+
+/**
+ * The accessibility check's numbered pins over the mirror, one per issue the filter shows, at each node's top-right
+ * corner (kept inside the view). They pop in one after another; the open issue's pin pulses once and its node gets the
+ * picked box. Clicking a pin opens (or closes) its issue.
+ */
+@Composable
+fun BoxScope.A11yPins(state: InspectState, rectOf: (Bounds) -> Rect?, motion: Boolean) {
+    val a11y = state.a11y
+    val run by a11y.run.collectAsState()
+    val filter by a11y.filter.collectAsState()
+    val expanded by a11y.expanded.collectAsState()
+    // The last result stays up while checking again; a rotation leaves it pointing at the wrong things.
+    val done = run.result?.takeIf { !it.stale } ?: return
+    expanded?.let { NodeBox(it.node, rectOf, motion, PICKED, INSPECT_PICKED_TAG, tag = null) }
+    BoxWithConstraints(Modifier.matchParentSize()) {
+        val viewW = constraints.maxWidth.toFloat()
+        val viewH = constraints.maxHeight.toFloat()
+        val pinPx = with(LocalDensity.current) { PIN_SIZE.toPx() }
+        var k = 0
+        done.issues.forEachIndexed { i, issue ->
+            if (filter != null && issue.kind != filter) return@forEachIndexed
+            val r = rectOf(issue.node.bounds) ?: return@forEachIndexed
+            val x = (r.right - pinPx).coerceIn(0f, (viewW - pinPx).coerceAtLeast(0f))
+            val y = r.top.coerceIn(0f, (viewH - pinPx).coerceAtLeast(0f))
+            // Keyed by what the issue is, so a check that finds it again doesn't pop its pin in again.
+            key(issue.kind, issue.node.bounds, issue.node.resourceId, issue.node.text) {
+                Pin(i + 1, issue, x, y, delayMs = k * PIN_STAGGER_MS, open = issue == expanded, motion = motion) {
+                    a11y.expanded.value = if (a11y.expanded.value == issue) null else issue
+                }
+            }
+            k++
+        }
+    }
+}
+
+@Composable
+private fun Pin(number: Int, issue: A11yIssue, x: Float, y: Float, delayMs: Long, open: Boolean, motion: Boolean, onClick: () -> Unit) {
+    val scale = remember { Animatable(if (motion) 0f else 1f) }
+    LaunchedEffect(motion) {
+        if (motion) {
+            frameDelay(delayMs)
+            scale.animateTo(1f, layoutSpring())
+        } else {
+            scale.snapTo(1f)
+        }
+    }
+    // One ring pulse when the pin's issue opens.
+    val ring = remember { Animatable(0f) }
+    LaunchedEffect(open, motion) {
+        if (open && motion) {
+            ring.snapTo(1f)
+            ring.animateTo(0f, tween(1_000))
+        } else {
+            ring.snapTo(0f)
+        }
+    }
+    val color = if (issue.severity == Severity.Error) MaterialTheme.colorScheme.error else PIN_WARNING
+    Box(
+        Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+            .graphicsLayer {
+                val s = scale.value.coerceAtLeast(0f)
+                scaleX = s
+                scaleY = s
+            }
+            .testTag("$A11Y_PIN_TAG-$number")
+            .size(PIN_SIZE),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (ring.value > 0f) {
+            Box(
+                Modifier.matchParentSize().graphicsLayer {
+                    val grow = 1f + (1f - ring.value) * 0.9f
+                    scaleX = grow
+                    scaleY = grow
+                    alpha = ring.value
+                }.border(2.dp, color, CircleShape),
+            )
+        }
+        Box(
+            Modifier.matchParentSize().background(color, CircleShape).border(1.5.dp, Color.White, CircleShape)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(number.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
+        }
     }
 }
 

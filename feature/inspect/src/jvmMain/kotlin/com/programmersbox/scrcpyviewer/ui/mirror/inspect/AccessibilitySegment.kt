@@ -1,0 +1,266 @@
+package com.programmersbox.scrcpyviewer.ui.mirror.inspect
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
+import com.programmersbox.scrcpyviewer.ui.theme.Button
+import com.programmersbox.scrcpyviewer.ui.theme.Checkbox
+import com.programmersbox.scrcpyviewer.ui.theme.FilterChip
+import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
+import com.programmersbox.scrcpyviewer.ui.theme.TextButton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+const val A11Y_LIST_TAG = "a11y-issues"
+const val A11Y_FIX_TAG = "a11y-fix"
+
+/** The warning colour the mockup uses for pins and badges (Material has no warning role). */
+val A11Y_WARNING = Color(0xFFB86E00)
+
+private val ROW_STAGGER_MS = 60
+private val FILE_STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")
+
+/**
+ * The Accessibility tool while on: Check screen, the filter chips, the numbered issues (a click opens the fix and boxes
+ * the node on the mirror), "Check again when the screen changes", and the Markdown export ([onCopy], [onSave]).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AccessibilitySegment(
+    state: InspectState,
+    sheetWidth: Dp,
+    motion: Boolean,
+    onCopy: (String) -> Unit,
+    onSave: suspend (String) -> Path?,
+) {
+    val a11y = state.a11y
+    val run by a11y.run.collectAsState()
+    val filter by a11y.filter.collectAsState()
+    val expanded by a11y.expanded.collectAsState()
+    val auto by a11y.autoCheck.collectAsState()
+    val scope = rememberCoroutineScope()
+    // While checking again, the last result stays.
+    val done = run.result
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        AdaptiveRow(
+            text = {
+                Column {
+                    Text("Accessibility check", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Checks labels and touch targets from the layout tree, and text contrast from a screenshot.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            control = {
+                Button(onClick = a11y::check, enabled = run !is A11yRun.Checking) {
+                    Text(
+                        when (run) {
+                            is A11yRun.Checking -> "Checking…"
+                            A11yRun.NotChecked -> "Check screen"
+                            else -> "Check again"
+                        },
+                    )
+                }
+            },
+            textMin = 180.dp,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val all = done?.issues.orEmpty()
+            (listOf<IssueKind?>(null) + IssueKind.entries).forEach { kind ->
+                val name = kind?.chip ?: "All"
+                val count = if (kind == null) all.size else all.count { it.kind == kind }
+                FilterChip(
+                    selected = filter == kind,
+                    onClick = { a11y.filter.value = kind },
+                    label = { Text(if (done != null) "$name $count" else name) },
+                    motion = motion,
+                )
+            }
+        }
+        val lastFailed = remember { arrayOfNulls<A11yRun.Failed>(1) }
+        (run as? A11yRun.Failed)?.let { lastFailed[0] = it }
+        AnimatedVisibility(
+            visible = run is A11yRun.Failed,
+            enter = if (motion) fadeIn(tween(150)) + expandVertically(layoutSpring()) else EnterTransition.None,
+            exit = if (motion) fadeOut(tween(150)) + shrinkVertically(layoutSpring()) else ExitTransition.None,
+        ) {
+            val failed = (run as? A11yRun.Failed) ?: lastFailed[0] ?: return@AnimatedVisibility
+            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.errorContainer) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Couldn't check this screen", style = MaterialTheme.typography.titleSmall)
+                    Text(failed.reason, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = a11y::check) { Text("Try again") }
+                }
+            }
+        }
+        when {
+            done == null && run !is A11yRun.Failed -> Note("Not checked yet.")
+            done != null && done.issues.isEmpty() -> Note("No issues found")
+            done != null -> IssueList(done, done.issues.filter { filter == null || it.kind == filter }, expanded, motion) { a11y.expanded.value = if (expanded == it) null else it }
+        }
+        done?.let { d ->
+            if (d.stale) Note("Screen rotated. Check again.")
+            d.skipped.forEach { (kind, why) -> Note("${kind.chip} not checked: $why.") }
+        }
+        Row(Modifier.clickable { a11y.autoCheck.value = !auto }, verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = auto, onCheckedChange = { a11y.autoCheck.value = it })
+            Text("Check again when the screen changes", style = MaterialTheme.typography.bodyMedium)
+        }
+        AnimatedVisibility(
+            visible = done != null,
+            enter = if (motion) fadeIn(tween(150)) + expandVertically(layoutSpring()) else EnterTransition.None,
+            exit = if (motion) fadeOut(tween(150)) + shrinkVertically(layoutSpring()) else ExitTransition.None,
+        ) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                fun markdown() = (a11y.run.value as? A11yRun.Done)?.let { a11yMarkdown(it, state.deviceName()) }
+                OutlinedButton(onClick = { markdown()?.let(onCopy) }) { Text("Copy as Markdown") }
+                OutlinedButton(onClick = {
+                    val d = a11y.run.value as? A11yRun.Done ?: return@OutlinedButton
+                    val text = a11yMarkdown(d, state.deviceName())
+                    val name = "a11y-${d.app}-${FILE_STAMP.format(Instant.ofEpochMilli(d.at).atZone(ZoneId.systemDefault()))}"
+                    scope.launch {
+                        val path = onSave(name) ?: return@launch
+                        withContext(Dispatchers.IO) { runCatching { Files.writeString(path, text) } }
+                            .onSuccess { state.notify("Saved ${path.fileName}") }
+                            .onFailure { state.notify("Couldn't save: ${it.message ?: it}") }
+                    }
+                }) { Text("Save…") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Note(text: String) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Text(text, Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun IssueList(done: A11yRun.Done, shown: List<A11yIssue>, expanded: A11yIssue?, motion: Boolean, onClick: (A11yIssue) -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()).testTag(A11Y_LIST_TAG),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        shown.forEachIndexed { k, issue ->
+            // Numbered as in the whole check, so a pin keeps its number whatever the filter.
+            val number = done.issues.indexOf(issue) + 1
+            IssueRow(number, issue, issue == expanded, motion, enterDelay = k * ROW_STAGGER_MS) { onClick(issue) }
+        }
+    }
+}
+
+@Composable
+private fun IssueRow(number: Int, issue: A11yIssue, open: Boolean, motion: Boolean, enterDelay: Int, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val error = issue.severity == Severity.Error
+    // Rows enter one after another: a short fade and rise.
+    val enter = remember(issue) { Animatable(if (motion) 0f else 1f) }
+    LaunchedEffect(issue, motion) {
+        if (motion) {
+            frameDelay(enterDelay.toLong())
+            enter.animateTo(1f, layoutSpring())
+        } else {
+            enter.snapTo(1f)
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth()
+            .graphicsLayer {
+                alpha = enter.value.coerceIn(0f, 1f)
+                translationY = (1f - enter.value) * 10.dp.toPx()
+            }
+            .background(if (open) colors.secondaryContainer else Color.Transparent, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier.size(30.dp).background(
+                if (error) colors.errorContainer else A11Y_WARNING.copy(alpha = 0.22f),
+                RoundedCornerShape(8.dp),
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(number.toString(), fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace,
+                color = if (error) colors.onErrorContainer else A11Y_WARNING, style = MaterialTheme.typography.labelLarge)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(issue.kind.title, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (error) "Error" else "Warning",
+                    Modifier.background(if (error) colors.errorContainer else A11Y_WARNING.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 7.dp, vertical = 1.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (error) colors.onErrorContainer else A11Y_WARNING,
+                )
+            }
+            Text(issue.detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            AnimatedVisibility(
+                visible = open,
+                modifier = Modifier.testTag(A11Y_FIX_TAG),
+                enter = if (motion) fadeIn(tween(150)) + expandVertically(layoutSpring()) else EnterTransition.None,
+                exit = if (motion) fadeOut(tween(120)) + shrinkVertically(layoutSpring()) else ExitTransition.None,
+            ) {
+                Text(
+                    issue.fix,
+                    Modifier.padding(top = 6.dp).fillMaxWidth().background(colors.surfaceContainerHighest, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}

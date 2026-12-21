@@ -491,7 +491,17 @@ private fun RowScope.SheetContent(
                     AdbUnavailableState()
                 }
                 SheetTab.Network -> if (network != null) NetworkSheetTab(network, sheetWidth, motion) else AdbUnavailableState()
-                SheetTab.Inspect -> if (inspect != null) InspectTab(inspect, sheetWidth, motion, onTap = onInspectTap) else AdbUnavailableState()
+                SheetTab.Inspect -> if (inspect != null) {
+                    val dialogs = remember(inspect) { com.programmersbox.scrcpyviewer.ui.common.nativeFileDialogs(inspect.notify) }
+                    InspectTab(
+                        inspect, sheetWidth, motion, onTap = onInspectTap,
+                        onSave = { name ->
+                            com.programmersbox.scrcpyviewer.ui.common.onPickerThread { dialogs.save("Save accessibility check", name, "md") }
+                        },
+                    )
+                } else {
+                    AdbUnavailableState()
+                }
                 // No Links state means no adb, said the same way.
                 SheetTab.Links -> if (links != null) {
                     LinksTabContent(links, state.apps, state.enabled, { onEvent(QuickActionEvent.Links(it)) }, motion = motion)

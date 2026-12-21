@@ -2360,6 +2360,49 @@ class NarrowWidthsTest {
     }
 
     @Test
+    fun `Inspect - Accessibility check at every sheet width`() {
+        fun node(cls: String, id: String?, text: String?, b: com.programmersbox.scrcpyviewer.inspect.Bounds, kids: List<com.programmersbox.scrcpyviewer.inspect.ScreenNode> = emptyList()) =
+            com.programmersbox.scrcpyviewer.inspect.ScreenNode(cls, id, text, null, b, "com.trailhead", id != null, false, false, false, false, true, false, kids)
+        val tree = com.programmersbox.scrcpyviewer.inspect.ScreenTree(listOf(node("android.widget.FrameLayout", null, null, com.programmersbox.scrcpyviewer.inspect.Bounds(0, 0, 1080, 2340), listOf(
+            node("android.widget.Button", "com.trailhead:id/add_to_cart_0", "Add", com.programmersbox.scrcpyviewer.inspect.Bounds(0, 0, 1080, 120)),
+            node("android.widget.ImageButton", "com.trailhead:id/fav_0", null, com.programmersbox.scrcpyviewer.inspect.Bounds(900, 200, 970, 270)),
+        ))))
+        val source = object : com.programmersbox.scrcpyviewer.inspect.TreeSource {
+            override suspend fun read(serial: String) = tree
+        }
+        for (width in listOf(280, 340, 420, 600)) onEdt {
+            val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+            try {
+                val state = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState("s", source, scope, shell = { "Physical density: 480" })
+                state.segment.value = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Accessibility
+                val off = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    off.frames(5)
+                    check(off, "Turn on", width, "Accessibility off at $width")
+                } finally {
+                    off.scene.close()
+                }
+                state.setOn(com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Accessibility, true)
+                state.a11y.check()
+                kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withTimeout(5_000) {
+                        while (state.a11y.run.value !is com.programmersbox.scrcpyviewer.ui.mirror.inspect.A11yRun.Done) kotlinx.coroutines.delay(10)
+                    }
+                }
+                val on = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    on.frames(5)
+                    check(on, "Check again", width, "Accessibility check at $width")
+                } finally {
+                    on.scene.close()
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
     fun `Network - Start watching, then Copy as cURL, at every sheet width`() {
         for (width in listOf(360, 520, QUICK_ACTIONS_NETWORK_WIDTH.value.toInt(), 700)) onEdt {
             val rig = com.programmersbox.scrcpyviewer.ui.mirror.network.NetRig()
