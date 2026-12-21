@@ -40,6 +40,8 @@ class PermissionGate(
     private val clock: () -> Long = System::currentTimeMillis,
     private val answerTimeoutMs: Long = ANSWER_TIMEOUT_MS,
     private val events: ControlEvents = ControlEvents.None,
+    /** "Always allow" on a tool's question: set [AgentSwitch] to Allow in the settings. */
+    private val alwaysAllow: (AgentSwitch) -> Unit = {},
 ) : AgentGrants {
     private data class Key(val serial: String, val tool: String)
 
@@ -115,7 +117,7 @@ class PermissionGate(
             // Control taken by a tool at Allow holds no grant: a change at Ask ends it and asks.
             end(key, ControlEnd.ModeChanged)
             denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial, phrase)) }
-            askControl(key, c, tool, serial, action, app, phrase)
+            askControl(key, c, tool, serial, action, app, phrase, switch = switch)
         }
     }
 
@@ -139,11 +141,11 @@ class PermissionGate(
      */
     private suspend fun askControl(
         key: Key, c: DeviceWindow, tool: String, serial: String, action: String, app: String?,
-        phrase: String = CAPTURE_PHRASE, everyTime: Boolean = false,
+        phrase: String = CAPTURE_PHRASE, everyTime: Boolean = false, switch: AgentSwitch = AgentSwitch.CaptureControl,
     ): Gate {
         val before = releases.get()
         val answer = withTimeoutOrNull(answerTimeoutMs) { c.askAgentChange(AgentLabels.label(tool), action, app, phrase, everyTime) }
-        if (answer == AgentAnswer.Allowed && releases.get() != before) return Gate.Refused(RELEASED)
+        if ((answer == AgentAnswer.Allowed || answer == AgentAnswer.AlwaysAllowed) && releases.get() != before) return Gate.Refused(RELEASED)
         return when (answer) {
             null, AgentAnswer.Closed -> unanswered(c, serial)
             AgentAnswer.Dismissed -> Gate.Refused(DISMISSED)
@@ -151,8 +153,9 @@ class PermissionGate(
                 denied[key] = clock() + DENY_MS
                 Gate.Refused(deniedCopy(tool, serial, phrase))
             }
-            AgentAnswer.Allowed -> {
+            AgentAnswer.Allowed, AgentAnswer.AlwaysAllowed -> {
                 denied.remove(key)
+                if (answer == AgentAnswer.AlwaysAllowed && !everyTime) alwaysAllow(switch)
                 if (!everyTime) {
                     // Show window while the question was open: the grant is the new window's.
                     val w = current(c)
@@ -213,7 +216,7 @@ class PermissionGate(
                 deniedAll[key] = clock() + DENY_MS
                 Gate.Refused(ALL_DENIED)
             }
-            AgentAnswer.Allowed -> Gate.Allowed
+            AgentAnswer.Allowed, AgentAnswer.AlwaysAllowed -> Gate.Allowed
         }
     }
 

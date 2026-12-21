@@ -664,6 +664,11 @@ class NetworkController(
     }
 
     /** The user's Don't allow on the agent question [shown]; ignored unless it is still showing. */
+    /** "Always allow" on [shown]: allows, and the gate sets the tool to Allow. */
+    fun alwaysAllowAgentControl(shown: NetConfirm) {
+        answerAgent(AgentAnswer.AlwaysAllowed, shown)
+    }
+
     fun denyAgentControl(shown: NetConfirm) {
         answerAgent(AgentAnswer.Denied, shown)
     }

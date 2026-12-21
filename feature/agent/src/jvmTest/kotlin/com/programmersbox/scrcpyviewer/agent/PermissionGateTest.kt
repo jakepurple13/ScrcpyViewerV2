@@ -635,4 +635,21 @@ class PermissionGateTest {
         settings = settings.withLevel(AgentSwitch.Input, ChangeLevel.Allow)
         assertNull(gate.deniedChange("claude-code", "serial", AgentSwitch.Input))
     }
+
+    @Test
+    fun alwaysAllowSetsTheToolToAllow() = runTest {
+        val window = object : DeviceWindow by FakeDeviceWindow("serial") {
+            override suspend fun askAgentChange(tool: String, action: String, app: String?, phrase: String, everyTime: Boolean) =
+                AgentAnswer.AlwaysAllowed
+        }
+        val always = mutableListOf<AgentSwitch>()
+        val settings = AgentSettings(enabled = true).mode(ChangeMode.Ask)
+        val gate = PermissionGate({ settings }, FakeDeviceWindows(window), alwaysAllow = { always += it })
+        assertEquals(Gate.Allowed, gate.allowChange("claude-code", "serial", "tap", null, switch = AgentSwitch.Input))
+        assertEquals(listOf(AgentSwitch.Input), always)
+        assertTrue(gate.granted("serial", "claude-code"))
+        // An every-time question allows this change alone, whatever the answer says.
+        assertEquals(Gate.Allowed, gate.askEveryTime("codex", "serial", "run Wi-Fi", "run quick actions on"))
+        assertEquals(listOf(AgentSwitch.Input), always)
+    }
 }

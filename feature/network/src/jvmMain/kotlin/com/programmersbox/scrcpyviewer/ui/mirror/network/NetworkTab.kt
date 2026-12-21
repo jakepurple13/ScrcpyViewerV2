@@ -210,7 +210,14 @@ private fun ConfirmDialog(controller: NetworkController, c: NetConfirm) {
                 colors = if (c == NetConfirm.Uninstall) ButtonDefaults.buttonColors(colors.error, colors.onError) else ButtonDefaults.buttonColors(),
             ) { Text(c.action) }
         },
-        dismissButton = { TextButton(onClick = { controller.dismissConfirm(c) }) { Text(c.dismiss) } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { controller.dismissConfirm(c) }) { Text(c.dismiss) }
+                if (c is NetConfirm.AgentControl && c.alwaysAllow) {
+                    TextButton(onClick = { if (controller.confirm === c) controller.alwaysAllowAgentControl(c) }) { Text("Always allow") }
+                }
+            }
+        },
     )
 }
 
