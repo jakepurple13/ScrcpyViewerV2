@@ -157,6 +157,24 @@ class SliceEditorTest {
     }
 
     @Test
+    fun losingFocusMidHoldEndsTheEdit() {
+        val log = Log()
+        editor(300, 30 to 30, listOf(5, 3, 3, 3), log, bitmap = checker()) {
+            frames(3)
+            tagged("guide-top").config[SemanticsActions.RequestFocus].action?.invoke()
+            frames(3)
+            repeat(3) { scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyDown)) }
+            assertEquals(0, log.done)
+            tagged("guide-left").config[SemanticsActions.RequestFocus].action?.invoke()
+            frames(3)
+            assertEquals(1, log.done, "focus moved away with the key still down")
+            scene.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyUp))
+            assertEquals(2, log.done)
+        }
+    }
+
+    @Test
     fun changingKeyWhileHeldEndsTheEdit() {
         val log = Log()
         editor(300, 30 to 30, listOf(5, 3, 3, 3), log, bitmap = checker()) {

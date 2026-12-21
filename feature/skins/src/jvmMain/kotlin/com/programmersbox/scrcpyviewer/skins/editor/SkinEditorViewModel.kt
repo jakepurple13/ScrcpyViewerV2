@@ -391,15 +391,18 @@ class SkinEditorViewModel(
                 diskText = out
                 val fileName = skins.entries.value.firstOrNull { it.id == saved }?.fileName
                 _state.update { it.copy(saving = false, disk = null, id = saved, fileName = fileName) }
+                onEntries(skins.entries.value)
                 withContext(Dispatchers.IO) {
                     settings.update { if (it.customSkin == id.value) it.copy(customSkin = saved.value) else it }
                 }
             } else {
                 _state.update { it.copy(saving = false, disk = null) }
+                onEntries(skins.entries.value)
             }
             true
         } else {
             _state.update { it.copy(saving = false, savedText = previous, failure = failed("save", result.exceptionOrNull())) }
+            onEntries(skins.entries.value)
             false
         }
     }
@@ -584,6 +587,7 @@ class SkinEditorViewModel(
         val entry = entries.firstOrNull { it.id == id }
         if (entry == null) {
             // A loose skin that becomes a folder skin vanishes under its old id for a moment: our own save, not a deletion.
+            // Whatever is still missing when the save ends is checked again there.
             if (s.saving) return
             if (s.disk != DiskNotice.Deleted) _state.update { it.copy(disk = DiskNotice.Deleted) }
             return

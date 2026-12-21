@@ -25,6 +25,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -156,6 +158,14 @@ private fun SlicePreview(
         val reduce = LocalReduceMotion.current
         // The arrow key held on a guide, as (edge, key): its repeats are one edit, ended by its release.
         var held by remember { mutableStateOf<Pair<Int, Key>?>(null) }
+        // A key still down when the guides go (the editor turns off or leaves) ends its edit; no release will arrive.
+        DisposableEffect(Unit) { onDispose { if (held != null) currentOnDone() } }
+        LaunchedEffect(enabled) {
+            if (!enabled && held != null) {
+                held = null
+                currentOnDone()
+            }
+        }
         // Guide positions inside the image box, in px.
         val pos = listOf(slice[0] * scale, wPx - slice[1] * scale, hPx - slice[2] * scale, slice[3] * scale)
 

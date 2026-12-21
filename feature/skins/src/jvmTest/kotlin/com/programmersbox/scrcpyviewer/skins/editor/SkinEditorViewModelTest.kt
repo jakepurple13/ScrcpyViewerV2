@@ -251,6 +251,26 @@ class SkinEditorViewModelTest {
     }
 
     @Test
+    fun skinDeletedDuringASaveIsReportedWhenItEnds() = runTest {
+        val r = rig()
+        r.vm.edit("""{"format":1,"name":"Mine","corner":4}""")
+        // The file becomes a non-empty folder (the skin is gone and the write fails); the rescan lands mid-save.
+        val release = java.util.concurrent.CountDownLatch(1)
+        r.vm.beforeWrite = {
+            Files.delete(file)
+            Files.createDirectory(file)
+            Files.writeString(file.resolve("keep"), "x")
+            r.skins.rescan()
+            release.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        val first = async { r.vm.save() }
+        runCurrent()
+        release.countDown()
+        assertFalse(first.await())
+        assertEquals(DiskNotice.Deleted, r.state().disk)
+    }
+
+    @Test
     fun failedSaveNamesTheOperationAndStaysDirty() = runTest {
         val r = rig()
         r.vm.edit("""{"format":1,"name":"Mine","corner":4}""")
