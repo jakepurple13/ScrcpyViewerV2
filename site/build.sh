@@ -7,6 +7,7 @@
 #   __WIN_URL__    direct link to the Windows NSIS .exe
 #   __LINUX_URL__  direct link to the Linux .deb
 #   __DEB_NAME__   file name of the .deb, for the apt install command
+#   __SCRCPY__     bundled scrcpy-server version (5.1), from scrcpyServerVersion in the release tag's gradle.properties
 # A missing installer falls back to the releases/latest page, so the site never links to nothing.
 #
 # Needs gh (signed in, or GH_TOKEN set) and jq. Run from anywhere: site/build.sh [out-dir]
@@ -38,6 +39,14 @@ for name in mac win linux; do
 done
 deb="${deb:-ScrcpyViewer-${version}-linux-amd64.deb}"
 
+# The scrcpy version the released app bundles: read at the tag, so the site never names a newer one from main.
+scrcpy_from() { sed -n 's/^scrcpyServerVersion=//p' | tr -d '[:space:]'; }
+scrcpy="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/gradle.properties?ref=$tag" 2>/dev/null | scrcpy_from || true)"
+if [[ -z "$scrcpy" ]]; then
+  echo "::warning::Could not read scrcpyServerVersion at $tag; using this checkout's gradle.properties."
+  scrcpy="$(scrcpy_from < "$root/gradle.properties")"
+fi
+
 rm -rf "$out"
 mkdir -p "$out"
 cp "$root/core/common/src/jvmMain/resources/icon.png" "$out/icon.png"
@@ -48,6 +57,7 @@ sed -e "s|__VERSION__|$version|g" \
     -e "s|__WIN_URL__|$win|g" \
     -e "s|__LINUX_URL__|$linux|g" \
     -e "s|__DEB_NAME__|$deb|g" \
+    -e "s|__SCRCPY__|$scrcpy|g" \
     "$root/site/index.html" > "$out/index.html"
 
 if grep -q '__[A-Z_]*__' "$out/index.html"; then
