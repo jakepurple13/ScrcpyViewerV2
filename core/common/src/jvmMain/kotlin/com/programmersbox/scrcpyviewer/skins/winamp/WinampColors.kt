@@ -14,19 +14,21 @@ object WinampColors {
         74 to "scrollFg", 76 to "scrollBg", 78 to "scrollFgInverse", 84 to "selText", 86 to "selBg",
     )
 
+    private val HEX = ('0'..'9') + ('a'..'f') + ('A'..'F')
+
     private fun entries(text: String): Sequence<Pair<String, String>> = text.removePrefix("\uFEFF").lineSequence().mapNotNull { line ->
         val i = line.indexOf('=')
         if (i <= 0) null else line.substring(0, i).trim().lowercase() to line.substring(i + 1).trim()
     }
 
-    /** The `normal`, `current`, `normalbg` and `selectedbg` colors of `pledit.txt` that parse as `RRGGBB` (with or without `#`). */
+    /** The `normal`, `current`, `normalbg` and `selectedbg` colors of `pledit.txt` that are `RRGGBB` (with or without `#`): exactly six hex digits, no sign. */
     fun pledit(text: String): Map<String, Int> {
         val out = linkedMapOf<String, Int>()
         for ((key, value) in entries(text)) {
             if (key !in PLEDIT_KEYS) continue
             val hex = value.removePrefix("#")
-            if (hex.length != 6) continue
-            val rgb = hex.toIntOrNull(16) ?: continue
+            if (hex.length != 6 || !hex.all { it in HEX }) continue
+            val rgb = hex.toInt(16)
             out[key] = OPAQUE or rgb
         }
         return out

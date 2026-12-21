@@ -29,6 +29,10 @@ internal object WinampLayout {
         bottomLeft = Rect(0, 72, 125, 38), bottomRight = Rect(126, 72, 150, 38), bottomFill = Rect(179, 0, 25, 38),
     )
 
+    /** The playlist's scroll handle in `pledit.bmp`: normal, then selected. */
+    val PLEDIT_HANDLE = Rect(52, 53, 8, 18)
+    val PLEDIT_HANDLE_SELECTED = Rect(61, 53, 8, 18)
+
     val BUTTON = Rect(0, 0, 47, 15)
     val BUTTON_PRESSED = Rect(0, 16, 47, 15)
 

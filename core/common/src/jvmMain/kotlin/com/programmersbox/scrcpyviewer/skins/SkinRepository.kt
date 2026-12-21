@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.skins
 
 import com.programmersbox.scrcpyviewer.skins.winamp.WinampConversion
 import com.programmersbox.scrcpyviewer.skins.winamp.WinampConverter
+import com.programmersbox.scrcpyviewer.skins.winamp.WinampFiles
 import com.programmersbox.scrcpyviewer.skins.winamp.WinampRow
 import com.programmersbox.scrcpyviewer.skins.winamp.WinampZip
 import kotlinx.coroutines.CancellationException
@@ -135,6 +136,15 @@ class SkinRepository(
 
     /** How many packages [readPackage] has unpacked: a test seam for "a clean inbox package is unpacked once". */
     internal val unpacks = AtomicInteger()
+
+    /** How many times a Winamp zip was scanned; a test seam. */
+    internal val winampScans = AtomicInteger()
+
+    /** The last zip [isWinamp] scanned, kept for the import that follows so one import scans once. */
+    private class Inspected(val source: Path, val size: Long, val modified: Long, val result: Result<WinampFiles?>)
+
+    @Volatile
+    private var inspected: Inspected? = null
     private val imageColors = ConcurrentHashMap<Triple<Path, Long, List<Int>>, Long>()
 
     /** The [imageColors] keys the scan in progress asked for; what it didn't ask for is dropped when it ends. */
@@ -590,23 +600,53 @@ class SkinRepository(
     /** True for a `.wsz`, and for a `.zip` that looks like a classic Winamp skin rather than a package. */
     fun isWinamp(source: Path): Boolean = when (source.extension.lowercase()) {
         "wsz" -> true
-        "zip" -> WinampZip.looksLikeWinamp(source)
+        "zip" -> inspect(source).getOrNull() != null
         else -> false
+    }
+
+    /** One scan of [source], remembered for the import of the same unchanged file. */
+    private fun inspect(source: Path): Result<WinampFiles?> {
+        val size = runCatching { Files.size(source) }.getOrDefault(-1L)
+        val modified = runCatching { Files.getLastModifiedTime(source).toMillis() }.getOrDefault(-1L)
+        inspected?.takeIf { it.source == source && it.size == size && it.modified == modified }?.let { return it.result }
+        winampScans.incrementAndGet()
+        val result = WinampZip.inspect(source)
+        inspected = Inspected(source, size, modified, result)
+        return result
+    }
+
+    /** The files of the Winamp skin [source]: from the scan [isWinamp] just made, or a new one. */
+    private fun winampFiles(source: Path): Result<WinampFiles> {
+        if (source.extension.equals("zip", ignoreCase = true)) {
+            return inspect(source).mapCatching { it ?: throw IOException("This isn't a Winamp skin.") }
+        }
+        winampScans.incrementAndGet()
+        return WinampZip.read(source)
     }
 
     /**
      * Converts the Winamp skin [source] into `.import-<uuid>`, then installs it as a package is. The skin is named for
-     * the file. Contrast lines over the new pictures are added to the summary; they never refuse the import.
+     * the file, and a name a user skin already has is a [ImportResult.Clash] before anything converts. Contrast lines
+     * over the new pictures are added to the summary; they never refuse the import.
      */
     private fun importWinamp(source: Path, onClash: ClashChoice?, progress: (Float) -> Unit): ImportResult {
         Files.createDirectories(dir)
         val temp = dir.resolve(".import-${UUID.randomUUID()}")
         try {
             Files.createDirectory(temp)
-            val files = WinampZip.read(source).getOrElse {
+            val files = winampFiles(source).getOrElse {
                 return ImportResult.Invalid(SkinError.Parse(it.message ?: "Could not read the skin.", null))
             }
             val skinName = source.nameWithoutExtension.trim().ifEmpty { "Winamp skin" }
+            if (onClash == null) {
+                val existing = synchronized(scanLock) {
+                    rescan()
+                    entries.value.firstOrNull { !it.id.isBuiltin && it.name.equals(skinName, ignoreCase = true) }
+                }
+                // The answer comes back as another import of the same file: keep its scan for that.
+                if (existing != null) return ImportResult.Clash(existing.name)
+            }
+            inspected = null
             // The converter fills the first 90%; the last tenth is the install.
             val conversion = WinampConverter.convert(files, skinName, fonts, temp) { progress(it * 0.9f) }.getOrElse {
                 return ImportResult.Invalid(SkinError.Parse(it.message ?: "Could not convert the skin.", null))

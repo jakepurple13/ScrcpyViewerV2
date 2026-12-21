@@ -37,13 +37,16 @@ object WinampZip {
 
     private class Scan(val files: WinampFiles, val hasSkinJson: Boolean)
 
-    /** True when the zip holds no root `skin.json` (after the one-top-folder rule) and at least one of [KNOWN]. */
-    fun looksLikeWinamp(source: Path): Boolean {
-        val scan = scan(source).getOrNull() ?: return false
-        return !scan.hasSkinJson && scan.files.known.isNotEmpty()
+    /**
+     * One scan that answers both questions: null when the zip is not a Winamp skin (a root `skin.json`, after the
+     * one-top-folder rule, or none of [KNOWN]), else what it holds. Fails with a readable message when the zip breaks a
+     * limit of [SkinPackage] or can't be read.
+     */
+    fun inspect(source: Path): Result<WinampFiles?> = scan(source).map { scan ->
+        scan.files.takeIf { !scan.hasSkinJson && it.known.isNotEmpty() }
     }
 
-    /** Fails with a readable message when the zip breaks a limit of [SkinPackage] or can't be read. */
+    /** Like [inspect], for a file already known to be a Winamp skin (a `.wsz`): whatever it holds is read. */
     fun read(source: Path): Result<WinampFiles> = scan(source).map { it.files }
 
     private fun scan(source: Path): Result<Scan> = try {

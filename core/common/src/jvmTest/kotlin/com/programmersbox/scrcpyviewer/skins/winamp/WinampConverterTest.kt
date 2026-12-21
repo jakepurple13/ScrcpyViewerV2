@@ -92,6 +92,41 @@ class WinampConverterTest {
     }
 
     @Test
+    fun frameTopEdgeIsTheFlippedBottomEdge() {
+        val out = dir()
+        val upper = 0xAA0000
+        val lower = 0x0000AA
+        val gen = TestWinampSkin.genTwoTone(upper, lower)
+        WinampConverter.convert(files(full() + ("gen.bmp" to gen)), "S", emptySet(), out).getOrThrow()
+        val f = png(out.resolve("images/frame.png"))
+        // Bottom edge: two Winamp rows of upper, then two of lower, each doubled.
+        for (x in listOf(0, 16, 31)) {
+            for (y in 24..27) assertEquals(upper, rgb(f, x, y), "bottom $x,$y")
+            for (y in 28..31) assertEquals(lower, rgb(f, x, y), "bottom $x,$y")
+            // Top edge: the same rows, upside down.
+            for (y in 0..3) assertEquals(lower, rgb(f, x, y), "top $x,$y")
+            for (y in 4..7) assertEquals(upper, rgb(f, x, y), "top $x,$y")
+        }
+    }
+
+    @Test
+    fun scrollbarFromPleditWithoutGenex() {
+        val ple = TestWinampSkin.pleditWithHandles(0x112233, 0x445566)
+        val r = WinampConverter.convert(files(full() - "genex.bmp" + ("pledit.bmp" to ple)), "S", emptySet(), dir()).getOrThrow()
+        val s = r.file.components.getValue(SkinSlot.Scrollbar)
+        assertEquals(SkinFill.Solid(SkinColor.Hex(0xFF112233)), s.fill)
+        assertEquals(SkinFill.Solid(SkinColor.Hex(0xFF445566)), s.states.getValue(SkinState.Hover).fill)
+        assertEquals("Thumb colors from pledit.bmp", r.row("Scrollbar")!!.detail)
+        assertEquals(WinampRow.Kind.Converted, r.row("Scrollbar")!!.kind)
+    }
+
+    @Test
+    fun noScrollbarWithoutEitherSource() {
+        val r = WinampConverter.convert(files(full() - "genex.bmp" - "pledit.bmp"), "S", emptySet(), dir()).getOrThrow()
+        assertTrue(SkinSlot.Scrollbar !in r.file.components)
+    }
+
+    @Test
     fun framePixelsFromPledit() {
         val out = dir()
         val ple = TestWinampSkin.pledit(mapOf("P_BOTTOM_LEFT" to 0xAA0000, "P_BOTTOM_RIGHT" to 0xAAAA00, "P_SIDE_LEFT" to 0xAA00AA, "P_SIDE_RIGHT" to 0x55AA55))
@@ -220,7 +255,6 @@ class WinampConverterTest {
     fun noGenexRow() {
         val r = WinampConverter.convert(files(full() - "genex.bmp"), "S", emptySet(), dir()).getOrThrow()
         assertEquals("No genex.bmp: buttons keep their drawn look in the skin's colors", r.row("Buttons")!!.detail)
-        assertTrue(SkinSlot.Scrollbar !in r.file.components)
     }
 
     @Test

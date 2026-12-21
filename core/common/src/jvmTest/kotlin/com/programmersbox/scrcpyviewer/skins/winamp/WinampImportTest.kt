@@ -68,6 +68,53 @@ class WinampImportTest {
     }
 
     @Test
+    fun clashIsAskedBeforeAnythingConverts() {
+        val f = wsz()
+        assertIs<ImportResult.Imported>(repo.import(f))
+        val seen = mutableListOf<Float>()
+        assertEquals(ImportResult.Clash("Bronze Age"), repo.import(f) { seen += it })
+        assertTrue(seen.none { it > 0f }, seen.toString())
+        assertEquals(1, userEntries().size)
+    }
+
+    @Test
+    fun anAnsweredClashConvertsOnce() {
+        val f = wsz()
+        assertIs<ImportResult.Imported>(repo.import(f))
+        for (choice in listOf(ClashChoice.Replace, ClashChoice.KeepBoth)) {
+            val seen = mutableListOf<Float>()
+            assertIs<ImportResult.Imported>(repo.import(f, choice) { seen += it })
+            // The converter reports 0, 0.2, ... 1 once; a second conversion would start again from 0 after 0.9+.
+            assertEquals(seen.sorted(), seen, "$choice converted once: $seen")
+        }
+    }
+
+    @Test
+    fun aZipIsScannedOncePerImport() {
+        val z = write("Plain.zip", TestWinampSkin.skinZip())
+        val before = repo.winampScans.get()
+        assertTrue(repo.isWinamp(z))
+        assertIs<ImportResult.Imported>(repo.import(z))
+        assertEquals(1, repo.winampScans.get() - before)
+        // The question and its answer after a clash share the first scan too.
+        val again = write("Plain.zip", TestWinampSkin.skinZip())
+        val b2 = repo.winampScans.get()
+        assertTrue(repo.isWinamp(again))
+        assertIs<ImportResult.Clash>(repo.import(again))
+        assertTrue(repo.isWinamp(again))
+        assertIs<ImportResult.Imported>(repo.import(again, ClashChoice.KeepBoth))
+        assertEquals(1, repo.winampScans.get() - b2)
+    }
+
+    @Test
+    fun anImportWithoutTheQuestionScansOnce() {
+        val z = write("Solo.zip", TestWinampSkin.skinZip())
+        val before = repo.winampScans.get()
+        assertIs<ImportResult.Imported>(repo.import(z))
+        assertEquals(1, repo.winampScans.get() - before)
+    }
+
+    @Test
     fun clashAsksThenReplaces() {
         val f = wsz()
         assertIs<ImportResult.Imported>(repo.import(f))

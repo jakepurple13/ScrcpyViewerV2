@@ -165,12 +165,25 @@ object WinampConverter {
             for (slot in listOf(SkinSlot.Button, SkinSlot.OutlinedButton, SkinSlot.TonalButton)) components[slot] = recipe
             row(WinampRow.Kind.Converted, "Buttons", "Normal and pressed images from genex.bmp")
         }
-        genex["scrollFg"]?.let { fg ->
+        val thumb = genex["scrollFg"]
+        if (thumb != null) {
             components[SkinSlot.Scrollbar] = Recipe(
-                fill = SkinFill.Solid(hex(fg)),
+                fill = SkinFill.Solid(hex(thumb)),
                 states = genex["scrollFgInverse"]?.let { mapOf(SkinState.Hover to Recipe(fill = SkinFill.Solid(hex(it)))) }.orEmpty(),
             )
             row(WinampRow.Kind.Converted, "Scrollbar", "Thumb colors from genex.bmp")
+        } else if (genexPixels == null) {
+            // No genex.bmp: pledit.bmp holds the playlist's own scroll handle, normal and selected.
+            val ple = decoded["pledit.bmp"]
+            val normal = ple?.let { handle(it, WinampLayout.PLEDIT_HANDLE) }
+            if (normal != null) {
+                val selected = handle(ple, WinampLayout.PLEDIT_HANDLE_SELECTED)
+                components[SkinSlot.Scrollbar] = Recipe(
+                    fill = SkinFill.Solid(hex(normal)),
+                    states = selected?.let { mapOf(SkinState.Hover to Recipe(fill = SkinFill.Solid(hex(it)))) }.orEmpty(),
+                )
+                row(WinampRow.Kind.Converted, "Scrollbar", "Thumb colors from pledit.bmp")
+            }
         }
         genex["itemBg"]?.let { bg ->
             components[SkinSlot.Field] = Recipe(fill = SkinFill.Solid(hex(bg)), text = hex(genex["itemFg"] ?: WinampColors.onColor(bg)))
@@ -217,6 +230,10 @@ object WinampConverter {
         val preview = decoded["main.bmp"]?.let { Png.encode(it.crop(0, 0, minOf(it.width, 275), minOf(it.height, 116))) } ?: frames?.title?.let { Png.encode(it) }
         return WinampConversion(file, rows, preview)
     }
+
+    /** The average color of [r] in [p], or null when it doesn't fit inside. */
+    private fun handle(p: Pixels, r: WinampLayout.Rect): Int? =
+        if (r.right > p.width || r.bottom > p.height) null else p.crop(r.x, r.y, r.w, r.h).average()
 
     /** The title and frame images (already 2×) with their doubled slices, composed from [p]'s pieces. */
     private fun frames(p: Pixels, l: WinampLayout.Frame, surface: Int, source: String): Frames {

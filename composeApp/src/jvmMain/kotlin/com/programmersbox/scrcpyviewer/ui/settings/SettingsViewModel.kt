@@ -607,11 +607,15 @@ class SettingsViewModel(
     private fun importWith(source: Path, onClash: ClashChoice?) {
         viewModelScope.launch {
             val fileName = source.fileName.toString()
-            // A Winamp skin still converting owns the dialog: a second request waits for the user to try again.
-            fun converting() = (skinDialog.value as? SkinDialog.Winamp)?.let { it.result == null } == true
-            if (converting()) return@launch
+            // A Winamp skin still converting owns the dialog: a second request is ignored, with a word about why.
+            fun busy(): Boolean {
+                val d = (skinDialog.value as? SkinDialog.Winamp)?.takeIf { it.result == null } ?: return false
+                messageFlow.tryEmit("Finishing the import of ${d.fileName} first")
+                return true
+            }
+            if (busy()) return@launch
             val winamp = withContext(Dispatchers.IO) { skins.isWinamp(source) }
-            if (converting()) return@launch
+            if (busy()) return@launch
             val token = importToken.incrementAndGet()
             if (winamp) skinDialog.value = SkinDialog.Winamp(fileName, 0f, null, token)
             // The progress callback runs on the IO thread; the flow takes it from there.
