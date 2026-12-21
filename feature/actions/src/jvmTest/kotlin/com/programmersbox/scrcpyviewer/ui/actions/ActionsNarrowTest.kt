@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.actions.MatchMode
 import com.programmersbox.scrcpyviewer.actions.OnWhen
 import com.programmersbox.scrcpyviewer.actions.RunOnceAction
+import com.programmersbox.scrcpyviewer.actions.StepsAction
 import com.programmersbox.scrcpyviewer.actions.ToggleAction
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.ListDetailPanes
@@ -102,7 +103,8 @@ class ActionsNarrowTest {
                             ActionsContent(
                                 state,
                                 onEvent = { event ->
-                                    if (event is ActionsEvent.Select) {
+                                    // As the view model does: a macro opens nothing here (it's edited in a mirror window).
+                                    if (event is ActionsEvent.Select && state.actions.first { it.id == event.id } !is StepsAction) {
                                         val action = state.actions.first { it.id == event.id }
                                         state = state.copy(
                                             selectedId = action.id,
@@ -172,6 +174,18 @@ class ActionsNarrowTest {
         assertTrue(text("Logcat errors").isNotEmpty(), "the list shows")
         assertTrue(text("Save").isEmpty(), "no editor pane")
         assertTrue(described("Back to list").isEmpty())
+    }
+
+    @Test
+    fun `a macro row at 360 dp keeps the list in place`() = scene(
+        PHONE, editing.copy(actions = listOf(awake, logcat, StepsAction("tap", "Tap macro", steps = listOf(com.programmersbox.scrcpyviewer.actions.macros.Key(4))))),
+        pushed = false,
+    ) {
+        click("Tap macro")
+        frames(60)
+        // Stay awake was open before: its editor must not slide in over the list.
+        assertTrue(described("Back to list").isEmpty(), "no detail pane slid in")
+        assertTrue(text("Tap macro").isNotEmpty(), "the list still shows")
     }
 
     @Test

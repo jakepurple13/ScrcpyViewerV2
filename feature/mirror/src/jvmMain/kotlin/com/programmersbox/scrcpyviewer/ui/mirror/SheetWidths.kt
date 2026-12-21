@@ -30,6 +30,7 @@ data class SheetWidths(
     val database: Dp = QUICK_ACTIONS_DATABASE_WIDTH,
     val network: Dp = QUICK_ACTIONS_NETWORK_WIDTH,
     val inspect: Dp = QUICK_ACTIONS_INSPECT_WIDTH,
+    val macros: Dp = QUICK_ACTIONS_MACROS_WIDTH,
 ) {
     operator fun get(tab: SheetTab): Dp = when (tab) {
         SheetTab.Actions -> actions
@@ -41,6 +42,7 @@ data class SheetWidths(
         SheetTab.Links -> links
         SheetTab.Logcat -> logcat
         SheetTab.Inspect -> inspect
+        SheetTab.Macros -> macros
     }
 
     fun with(tab: SheetTab, width: Dp): SheetWidths = when (tab) {
@@ -53,6 +55,7 @@ data class SheetWidths(
         SheetTab.Links -> copy(links = width)
         SheetTab.Logcat -> copy(logcat = width)
         SheetTab.Inspect -> copy(inspect = width)
+        SheetTab.Macros -> copy(macros = width)
     }
 
     companion object {
@@ -70,7 +73,9 @@ data class SheetWidths(
             database: Int = QUICK_ACTIONS_DATABASE_WIDTH.value.toInt(),
             network: Int = QUICK_ACTIONS_NETWORK_WIDTH.value.toInt(),
             inspect: Int = QUICK_ACTIONS_INSPECT_WIDTH.value.toInt(),
+            macros: Int = QUICK_ACTIONS_MACROS_WIDTH.value.toInt(),
         ): SheetWidths = SheetWidths(
+            macros = macros.dp.coerceIn(default(SheetTab.Macros), SHEET_MAX_WIDTH),
             inspect = inspect.dp.coerceIn(default(SheetTab.Inspect), SHEET_MAX_WIDTH),
             network = network.dp.coerceIn(default(SheetTab.Network), SHEET_MAX_WIDTH),
             database = database.dp.coerceIn(default(SheetTab.Database), SHEET_MAX_WIDTH),
