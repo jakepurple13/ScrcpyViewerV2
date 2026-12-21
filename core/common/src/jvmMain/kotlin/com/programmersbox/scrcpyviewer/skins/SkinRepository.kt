@@ -145,6 +145,17 @@ class SkinRepository(
 
     @Volatile
     private var inspected: Inspected? = null
+
+    /** How many times a Winamp skin was converted; a test seam. */
+    internal val winampConversions = AtomicInteger()
+
+    /**
+     * A conversion whose install found a clash only afterwards (a skin of that name arrived while it converted): kept, in
+     * its `.import-*` folder, for the answer, so the answered import installs it instead of converting again.
+     */
+    private class Converted(val source: Path, val size: Long, val modified: Long, val temp: Path, val conversion: WinampConversion)
+
+    private var converted: Converted? = null
     private val imageColors = ConcurrentHashMap<Triple<Path, Long, List<Int>>, Long>()
 
     /** The [imageColors] keys the scan in progress asked for; what it didn't ask for is dropped when it ends. */
@@ -631,37 +642,61 @@ class SkinRepository(
      */
     private fun importWinamp(source: Path, onClash: ClashChoice?, progress: (Float) -> Unit): ImportResult {
         Files.createDirectories(dir)
-        val temp = dir.resolve(".import-${UUID.randomUUID()}")
+        val size = runCatching { Files.size(source) }.getOrDefault(-1L)
+        val modified = runCatching { Files.getLastModifiedTime(source).toMillis() }.getOrDefault(-1L)
+        val kept = synchronized(scanLock) {
+            converted.also { converted = null }
+        }?.let { k ->
+            if (onClash != null && k.source == source && k.size == size && k.modified == modified) k
+            else {
+                cleanUpQuietly(k.temp)
+                null
+            }
+        }
+        val temp = kept?.temp ?: dir.resolve(".import-${UUID.randomUUID()}")
+        var keep = false
         try {
-            Files.createDirectory(temp)
-            val files = winampFiles(source).getOrElse {
-                return ImportResult.Invalid(SkinError.Parse(it.message ?: "Could not read the skin.", null))
-            }
-            val skinName = source.nameWithoutExtension.trim().ifEmpty { "Winamp skin" }
-            if (onClash == null) {
-                val existing = synchronized(scanLock) {
-                    rescan()
-                    // A sample's name is numbered at install, never asked about: same order as installPrepared.
-                    val named = entries.value.filter { it.name.equals(skinName, ignoreCase = true) }
-                    if (named.any { it.id.isBuiltin }) null else named.firstOrNull()
+            val withRows = if (kept != null) {
+                kept.conversion
+            } else {
+                Files.createDirectory(temp)
+                val files = winampFiles(source).getOrElse {
+                    return ImportResult.Invalid(SkinError.Parse(it.message ?: "Could not read the skin.", null))
                 }
-                // The answer comes back as another import of the same file: keep its scan for that.
-                if (existing != null) return ImportResult.Clash(existing.name)
+                val skinName = source.nameWithoutExtension.trim().ifEmpty { "Winamp skin" }
+                if (onClash == null) {
+                    val existing = synchronized(scanLock) {
+                        rescan()
+                        // A sample's name is numbered at install, never asked about: same order as installPrepared.
+                        val named = entries.value.filter { it.name.equals(skinName, ignoreCase = true) }
+                        if (named.any { it.id.isBuiltin }) null else named.firstOrNull()
+                    }
+                    // The answer comes back as another import of the same file: keep its scan for that.
+                    if (existing != null) return ImportResult.Clash(existing.name)
+                }
+                inspected = null
+                winampConversions.incrementAndGet()
+                // The converter fills the first 90%; the last tenth is the install.
+                val conversion = WinampConverter.convert(files, skinName, fonts, temp) { progress(it * 0.9f) }.getOrElse {
+                    return ImportResult.Invalid(SkinError.Parse(it.message ?: "Could not convert the skin.", null))
+                }
+                val (resolved, _) = draftImages(conversion.file, temp)
+                val contrast = checkParsed(SkinParse.Ok(resolved, emptyList())).problems
+                    .map { WinampRow.fromCheckLine(it) }
+                conversion.copy(rows = conversion.rows + contrast)
             }
-            inspected = null
-            // The converter fills the first 90%; the last tenth is the install.
-            val conversion = WinampConverter.convert(files, skinName, fonts, temp) { progress(it * 0.9f) }.getOrElse {
-                return ImportResult.Invalid(SkinError.Parse(it.message ?: "Could not convert the skin.", null))
+            val result = synchronized(scanLock) {
+                installPrepared(temp, withRows.file, emptyList(), onClash) {}.also {
+                    if (it is ImportResult.Clash) {
+                        converted = Converted(source, size, modified, temp, withRows)
+                        keep = true
+                    }
+                }
             }
-            val (resolved, _) = draftImages(conversion.file, temp)
-            val contrast = checkParsed(SkinParse.Ok(resolved, emptyList())).problems
-                .map { WinampRow.fromCheckLine(it) }
-            val withRows = conversion.copy(rows = conversion.rows + contrast)
-            val result = synchronized(scanLock) { installPrepared(temp, conversion.file, emptyList(), onClash) {} }
             progress(1f)
             return if (result is ImportResult.Imported) result.copy(winamp = withRows) else result
         } finally {
-            cleanUpQuietly(temp)
+            if (!keep) cleanUpQuietly(temp)
         }
     }
 

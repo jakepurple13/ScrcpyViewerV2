@@ -19,6 +19,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import java.awt.image.BufferedImage
@@ -163,6 +164,24 @@ class SkinEditorImagesTest {
         assertEquals(listOf(2, 10, 2, 29), r.image()!!.slice)
         r.vm.setSlice(SkinSlot.Button, null, listOf(50, 10, 2, 29), null)
         assertEquals(listOf(17, 10, 2, 29), r.image()!!.slice)
+    }
+
+    @Test
+    fun aPairAlreadyCrossedInTheFileIsFittedOnTheNextEdit() = runTest {
+        val r = rig()
+        r.vm.useImage(SkinSlot.Button, null, png("a.png", 40, 20)).join()
+        // A hand-written slice whose right inset alone is wider than the picture.
+        val crossed = Regex(""""slice"\s*:\s*\[[^\]]*\]""").replace(r.state().text, "\"slice\": [2, 45, 2, 5]")
+        assertTrue(crossed.contains("45"), crossed)
+        r.vm.edit(crossed)
+        advanceTimeBy(10_000)
+        runCurrent()
+        r.vm.settle()
+        assertEquals(listOf(2, 45, 2, 5), r.image()!!.slice, "opening it doesn't rewrite it")
+        r.vm.setSlice(SkinSlot.Button, null, listOf(2, 45, 2, 6), null)
+        val (_, right, _, left) = r.image()!!.slice
+        assertTrue(left + right <= 39, "left $left + right $right fit the 40 px picture with a pixel between")
+        assertEquals(6, left, "the moved edge keeps its place when it fits")
     }
 
     @Test
