@@ -1,0 +1,54 @@
+package com.programmersbox.scrcpyviewer.repro
+
+import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
+import com.programmersbox.scrcpyviewer.scrcpy.MediaPacket
+import com.programmersbox.scrcpyviewer.scrcpy.VideoCodecMeta
+import com.programmersbox.scrcpyviewer.state.ReproSettings
+import kotlinx.coroutines.runBlocking
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.LocalDateTime
+import java.util.zip.ZipFile
+import kotlin.io.path.writeBytes
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class ReproSaverTest {
+    private val dir = Files.createTempDirectory("repro-saver")
+    private val commands = mutableListOf<String>()
+    private val reads = ReproReads({ _, cmd -> commands += cmd; if (cmd.startsWith("date")) "1001000" else "" }, { 1_001_000 })
+    private val saver = ReproSaver(reads, dir, video = { _, _, _, _, out: Path -> out.writeText("mp4"); true }, appVersion = "1.0", now = { LocalDateTime.of(2026, 12, 21, 12, 30) })
+
+    private val snap = ReproSnapshot(
+        "S",
+        KeptStream(MediaPacket(0, true, false, byteArrayOf(1)), listOf(KeptPacket(MediaPacket(0, false, true, ByteArray(10)), 1_000_500)), 1_000_500, 1_000_500),
+        null, VideoCodecMeta(1, 10, 10), null, listOf(KeptMessage(ControlMessage.BackOrScreenOn(0), 1_000_600)), 1_001_000,
+    )
+
+    private fun names(file: Path) = ZipFile(file.toFile()).use { z -> z.entries().toList().map { it.name }.toSet() }
+
+    @Test
+    fun onlyTickedPartsAreWrittenOrRead() = runBlocking {
+        val file = saver.save("S", "Pixel 8", snap, setOf(ReproPart.Steps), "note", ReproSettings(), exchanges = null, screenshot = null)
+        assertEquals("repro-Pixel_8-1221-1230.vwrrepro", file.fileName.toString())
+        assertEquals(setOf("manifest.json", "steps.json"), names(file))
+        assertTrue(commands.none { it.startsWith("logcat") || it.contains("uiautomator") }, commands.toString())
+    }
+
+    @Test
+    fun logcatReachesFiveMinutesBeforeTheWindow() = runBlocking {
+        saver.save("S", "Pixel 8", snap, setOf(ReproPart.Logcat), null, ReproSettings(), exchanges = null, screenshot = null)
+        // The window starts at 1 000 500; the log reaches 5 minutes before it, on a phone clock with no offset.
+        assertTrue(commands.any { it.startsWith("logcat") && it.contains("-T 700.500") }, commands.toString())
+    }
+
+    @Test
+    fun aBugReportIsAddedLater() = runBlocking {
+        val file = saver.save("S", "Pixel 8", snap, setOf(ReproPart.Steps), null, ReproSettings(), exchanges = null, screenshot = null)
+        val report = dir.resolve("br.zip").also { it.writeBytes(byteArrayOf(1, 2, 3)) }
+        saver.addBugReport(file, report)
+        assertEquals(setOf("manifest.json", "steps.json", "bugreport.zip"), names(file))
+    }
+}
