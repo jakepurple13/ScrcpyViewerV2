@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import com.programmersbox.scrcpyviewer.agent.mode
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.agent.AgentHarness
@@ -55,7 +56,7 @@ class PushToolsTest {
         val h = AgentHarness(
             PhoneDeps(adb, { listOf(device) }, null, { Path.of("") }, { cache }, { emptyList() }, LogcatBuffers { null }, mirror = mirror, home = { local }),
         ).also { harness = it }
-        h.settings = h.settings.copy(changeMode = mode).withSwitch(AgentSwitch.FilesPush, switchOn)
+        h.settings = h.settings.mode(mode).withSwitch(AgentSwitch.FilesPush, switchOn)
         val port = h.start()
         h.openWindow()
         return h.connect(port, "claude-code")

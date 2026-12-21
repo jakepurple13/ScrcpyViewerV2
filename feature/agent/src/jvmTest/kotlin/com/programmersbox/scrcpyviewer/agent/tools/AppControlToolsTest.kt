@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import com.programmersbox.scrcpyviewer.agent.mode
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.agent.AgentHarness
@@ -42,7 +43,7 @@ class AppControlToolsTest {
         val h = AgentHarness(
             PhoneDeps(adb, { listOf(device) }, null, { Path.of("") }, { Path.of("") }, { emptyList() }, LogcatBuffers { null }, mirror = mirror),
         ).also { harness = it }
-        h.settings = configure(h.settings.copy(changeMode = mode))
+        h.settings = configure(h.settings.mode(mode))
         val port = h.start()
         h.openWindow()
         return h.connect(port, "claude-code")

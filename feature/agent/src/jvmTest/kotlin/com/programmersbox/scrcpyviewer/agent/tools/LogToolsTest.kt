@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import com.programmersbox.scrcpyviewer.agent.mode
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.agent.AgentHarness
@@ -262,7 +263,7 @@ class LogToolsTest {
 
     private suspend fun clearClient(adb: FakeAgentAdb, buffers: LogcatBuffers): Client {
         val h = harness(adb, buffers, mirror = FakeAgentMirror(open = mutableSetOf("serial")))
-        h.settings = h.settings.copy(changeMode = ChangeMode.Allow)
+        h.settings = h.settings.mode(ChangeMode.Allow)
         val port = h.start()
         h.openWindow()
         return h.connect(port, "claude-code")
@@ -290,7 +291,7 @@ class LogToolsTest {
     @Test
     fun logcatClearNeedsItsSwitch(): Unit = runBlocking {
         val adb = FakeAgentAdb()
-        val base = AgentSettings(enabled = true, key = "k", changeMode = ChangeMode.Allow)
+        val base = AgentSettings(enabled = true, key = "k", changeMode = ChangeMode.Allow).normalized()
         val h = harness(adb, settings = base.withSwitch(AgentSwitch.LogcatClear, false))
         val client = h.connect(h.start(), "claude-code")
         assertEquals(

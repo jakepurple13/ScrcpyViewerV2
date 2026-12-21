@@ -99,17 +99,20 @@ class PermissionGate(
     private fun current(c: DeviceWindow): DeviceWindow = if (c.handedOff) windows.window(c.serial) ?: c else c
 
     /**
-     * May [tool] [action] (on [app]) on [serial]? Under Ask me this waits for the user's answer; [phrase] names the
-     * change in the prompt's title ("tap and type"). The window must be open, even under Allow.
+     * May [tool] [action] (on [app]) on [serial]? When [switch] is at Ask this waits for the user's answer; [phrase]
+     * names the change in the prompt's title ("tap and type"). The window must be open, even at Allow.
      */
-    suspend fun allowChange(tool: String, serial: String, action: String, app: String?, phrase: String = CAPTURE_PHRASE): Gate {
-        val allow = settings().changeMode == ChangeMode.Allow
+    suspend fun allowChange(
+        tool: String, serial: String, action: String, app: String?,
+        switch: AgentSwitch = AgentSwitch.CaptureControl, phrase: String = switch.promptPhrase ?: CAPTURE_PHRASE,
+    ): Gate {
+        val allow = settings().level(switch) == ChangeLevel.Allow
         val key = Key(serial, tool)
         return lock(key).withLock {
             val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
             if (allow) return@withLock Gate.Allowed.also { start(key, askedUser = false) }
             if (holds(key, c)) return@withLock Gate.Allowed
-            // Control taken under Allow mode holds no grant: once the mode is Ask me it is over.
+            // Control taken by a tool at Allow holds no grant: a change at Ask ends it and asks.
             end(key, ControlEnd.ModeChanged)
             denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial, phrase)) }
             askControl(key, c, tool, serial, action, app, phrase)
@@ -170,11 +173,14 @@ class PermissionGate(
      * ("wants to watch every app on <device>"), and that Allow grants control and All apps for this call.
      */
     suspend fun allowAllAppsControl(tool: String, serial: String): Gate {
-        val allow = settings().changeMode == ChangeMode.Allow
+        val control = settings().level(AgentSwitch.CaptureControl) == ChangeLevel.Allow
+        val all = settings().level(AgentSwitch.AllApps) == ChangeLevel.Allow
         val key = Key(serial, tool)
         return lock(key).withLock {
             val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
-            if (allow) return@withLock Gate.Allowed.also { start(key, askedUser = false) }
+            if (control && all) return@withLock Gate.Allowed.also { start(key, askedUser = false) }
+            // Control needs no question: only the whole phone is asked.
+            if (control) return@withLock askWholePhone(key, c, serial).also { if (it == Gate.Allowed) start(key, askedUser = false) }
             if (holds(key, c)) return@withLock askWholePhone(key, c, serial)
             end(key, ControlEnd.ModeChanged)
             denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial)) }
@@ -188,7 +194,7 @@ class PermissionGate(
      * app?" each time (control itself is [allowChange]'s question).
      */
     suspend fun allowAllApps(tool: String, serial: String): Gate {
-        val allow = settings().changeMode == ChangeMode.Allow
+        val allow = settings().level(AgentSwitch.AllApps) == ChangeLevel.Allow
         val key = Key(serial, tool)
         return lock(key).withLock {
             val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
@@ -229,11 +235,11 @@ class PermissionGate(
 
     /**
      * [allowChange]'s refusal while [tool] is in its Don't allow minute on [serial] (or one [keepDenial] kept), else
-     * null; null under Allow, which never refuses for a denial. Never asks: a check before work that the answer
-     * would undo (opening a session only to close it).
+     * null; null while [switch] is at Allow, which never refuses for a denial. Never asks: a check before work that the
+     * answer would undo (opening a session only to close it).
      */
-    fun deniedChange(tool: String, serial: String, phrase: String): Gate.Refused? {
-        if (settings().changeMode == ChangeMode.Allow) return null
+    fun deniedChange(tool: String, serial: String, switch: AgentSwitch, phrase: String = switch.promptPhrase ?: CAPTURE_PHRASE): Gate.Refused? {
+        if (settings().level(switch) == ChangeLevel.Allow) return null
         val key = Key(serial, tool)
         val until = maxOf(denied[key] ?: 0L, keptDenied[key] ?: 0L)
         if (clock() < until) return Gate.Refused(deniedCopy(tool, serial, phrase))

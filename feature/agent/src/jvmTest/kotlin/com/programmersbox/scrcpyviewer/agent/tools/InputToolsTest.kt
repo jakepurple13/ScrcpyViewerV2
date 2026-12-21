@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
+import com.programmersbox.scrcpyviewer.agent.withLevel
+import com.programmersbox.scrcpyviewer.agent.ChangeLevel
+import com.programmersbox.scrcpyviewer.agent.mode
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.adb.Device
@@ -62,7 +66,7 @@ class InputToolsTest {
         val h = AgentHarness(
             PhoneDeps(adb, devices, null, { Path.of("") }, { Path.of("") }, { emptyList() }, LogcatBuffers { null }, mirror = mirror),
         ).also { harness = it }
-        h.settings = configure(h.settings.copy(changeMode = mode))
+        h.settings = configure(h.settings.mode(mode))
         val port = h.start()
         h.openWindow()
         return h.connect(port, "claude-code")
@@ -209,6 +213,17 @@ class InputToolsTest {
         assertEquals(msg, c.call("type_text", "text" to "hi").error())
         assertEquals(msg, c.call("swipe", "x1" to 1, "y1" to 1, "x2" to 2, "y2" to 2, "duration_ms" to 50).error())
         assertTrue(mirror.taps.isEmpty())
+    }
+
+    @Test
+    fun offWhileThePromptWaitsRefusesTheAllow(): Unit = runBlocking {
+        val c = client(mode = ChangeMode.Ask)
+        val tap = h.bg().async { c.call("tap", "x" to 10, "y" to 10) }
+        h.until { h.controller.confirm is NetConfirm.AgentControl }
+        h.settings = h.settings.withLevel(AgentSwitch.Input, ChangeLevel.Off)
+        h.onUi { h.controller.allowAgentControl(h.controller.confirm!!) }
+        assertEquals(AgentToolsImpl.switchOff(AgentSwitch.Input), withTimeout(10_000) { tap.await() }.error())
+        assertTrue(mirror.sent.isEmpty(), "nothing sent once the tool is Off")
     }
 
     @Test
