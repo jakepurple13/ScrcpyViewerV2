@@ -95,6 +95,7 @@ fun ActionImportDialogContent(
             Icon(Icons.Filled.Warning, contentDescription = null, tint = warnColor(), modifier = Modifier.size(20.dp))
             Text(IMPORT_WARNING, color = warnColor(), fontWeight = FontWeight.Medium)
         }
+        state.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         state.items.forEachIndexed { index, item -> ImportRow(item, { onChoice(index, it) }, { onInclude(index, it) }) }
     }
 }

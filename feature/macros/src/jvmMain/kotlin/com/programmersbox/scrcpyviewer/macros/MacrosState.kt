@@ -8,6 +8,7 @@ import com.programmersbox.scrcpyviewer.actions.macros.PlayResult
 import com.programmersbox.scrcpyviewer.actions.macros.PlayTiming
 import com.programmersbox.scrcpyviewer.actions.macros.Type
 import com.programmersbox.scrcpyviewer.actions.macros.MAX_WAIT_MS
+import com.programmersbox.scrcpyviewer.actions.macros.MIN_TEXT_WAIT_MS
 import com.programmersbox.scrcpyviewer.actions.macros.WaitFor
 import com.programmersbox.scrcpyviewer.actions.macros.WaitForText
 import com.programmersbox.scrcpyviewer.actions.macros.overAdbProblems
@@ -346,7 +347,6 @@ class MacrosState(
 
     private companion object {
         const val WAIT_TIMEOUT_MS = 10_000L
-        const val MIN_TEXT_WAIT_MS = 1_000L
         const val NO_SESSION = "Recording needs this window's mirror session."
     }
 }
