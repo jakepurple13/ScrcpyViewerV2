@@ -51,18 +51,41 @@ class StepRecorder {
     fun onSent(msg: ControlMessage, at: Long, generation: Long, latest: Snapshot?) {
         when (msg) {
             is ControlMessage.InjectTouch -> touch(msg, at, generation, latest)
-            is ControlMessage.InjectKeycode -> if (msg.action == ACTION_DOWN && msg.repeat == 0) add(Key(msg.keycode, delay(at)), at)
+            is ControlMessage.InjectKeycode -> if (msg.action == ACTION_DOWN && msg.repeat == 0) keyDown(msg, at)
             is ControlMessage.BackOrScreenOn -> if (msg.action == ACTION_DOWN) add(Key(BACK, delay(at)), at)
-            is ControlMessage.InjectText -> {
-                val prev = _steps.value.lastOrNull()
-                if (prev is Type && prev.text != null) {
-                    _steps.value = _steps.value.dropLast(1) + prev.copy(text = prev.text + msg.text)
-                    lastEnd = at
-                } else {
-                    add(Type(msg.text, delay(at)), at)
-                }
-            }
+            is ControlMessage.InjectText -> type(msg.text, at)
             else -> Unit
+        }
+    }
+
+    /**
+     * The window's default key mode sends letters and space as key presses (shift in the metastate) and the rest as
+     * text: typed letters become text here too, so "Hi" is one Type step that keeps its capitals and that "Leave
+     * typed text out" strips. Modifier keys alone are dropped; shortcuts (Ctrl, Alt, Meta held) stay key steps.
+     */
+    private fun keyDown(msg: ControlMessage.InjectKeycode, at: Long) {
+        if (msg.keycode in MODIFIER_KEYS) return
+        val shortcut = msg.metastate and (META_CTRL_ON or META_ALT_ON or META_META_ON) != 0
+        val char = when (msg.keycode) {
+            in KEYCODE_A..KEYCODE_Z -> 'a' + (msg.keycode - KEYCODE_A)
+            KEYCODE_SPACE -> ' '
+            else -> null
+        }
+        if (char != null && !shortcut) {
+            val upper = (msg.metastate and META_SHIFT_ON != 0) != (msg.metastate and META_CAPS_LOCK_ON != 0)
+            type((if (upper) char.uppercaseChar() else char).toString(), at)
+        } else {
+            add(Key(msg.keycode, delay(at)), at)
+        }
+    }
+
+    private fun type(text: String, at: Long) {
+        val prev = _steps.value.lastOrNull()
+        if (prev is Type && prev.text != null) {
+            _steps.value = _steps.value.dropLast(1) + prev.copy(text = prev.text + text)
+            lastEnd = at
+        } else {
+            add(Type(text, delay(at)), at)
         }
     }
 
@@ -87,7 +110,9 @@ class StepRecorder {
         val point = Point(p.x.toFloat() / p.screenWidth, p.y.toFloat() / p.screenHeight)
         val g = gesture
         when (msg.action) {
-            ACTION_DOWN -> if (g == null) {
+            ACTION_DOWN -> if (g == null || g.pointer == msg.pointerId) {
+                // The same finger down again: its UP was lost (the sent buffer drops the oldest when flooded).
+                g?.let { end(it, at) }
                 val fresh = latest?.takeIf { it.generation == generation }
                 gesture = Gesture(
                     msg.pointerId, at, point, p.x to p.y, IntSize(p.screenWidth, p.screenHeight),
@@ -154,5 +179,16 @@ class StepRecorder {
 
     private companion object {
         const val BACK = 4
+        const val KEYCODE_A = 29
+        const val KEYCODE_Z = 54
+        const val KEYCODE_SPACE = 62
+        const val META_SHIFT_ON = 0x1
+        const val META_ALT_ON = 0x2
+        const val META_CTRL_ON = 0x1000
+        const val META_META_ON = 0x10000
+        const val META_CAPS_LOCK_ON = 0x100000
+
+        /** Alt, Shift, Ctrl, Caps Lock and Meta, left and right. */
+        val MODIFIER_KEYS = setOf(57, 58, 59, 60, 113, 114, 115, 117, 118)
     }
 }

@@ -15,6 +15,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import com.programmersbox.scrcpyviewer.inspect.ScreenTree
+import com.programmersbox.scrcpyviewer.inspect.TreeSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -123,5 +125,44 @@ class MacroRecordingTest {
         assertEquals(reads, tree.reads)
         assertEquals(steps, r.steps.value)
         assertNotNull(steps)
+    }
+
+    @Test
+    fun adbErrorsDoNotEndTheRecording() = runTest {
+        var displayFails = true
+        val broken = object : TreeSource {
+            override suspend fun read(serial: String): ScreenTree {
+                delay(200)
+                throw java.io.IOException("device offline")
+            }
+        }
+        val src = RecordSource(
+            sent, { signature }, { frame }, { delay(50); if (displayFails) throw IllegalStateException("no display") else IntSize(1080, 2340) },
+            broken, "s", false, false,
+        )
+        val r = MacroRecording(src, backgroundScope) { testScheduler.currentTime }
+        advanceTimeBy(1_500)
+        displayFails = false
+        frame = IntSize(1170, 540) // turn: display read again
+        signature = 5L
+        advanceTimeBy(2_500)
+        tapAdd(); runCurrent()
+        assertEquals(1, r.steps.value.size)
+        r.stop()
+    }
+
+    @Test
+    fun tapsRightAfterRecordAreKept() = runTest {
+        val src = RecordSource(sent, { signature }, { frame }, { delay(3_000); IntSize(1080, 2340) }, tree, "s", false, false)
+        val r = MacroRecording(src, backgroundScope) { testScheduler.currentTime }
+        advanceTimeBy(100)
+        tapAdd(); runCurrent()
+        assertEquals(1, r.steps.value.size)
+        r.stop()
+    }
+
+    @Test
+    fun scrollNoteSaysWheelIsNotRecorded() {
+        assertEquals("Wheel scrolling isn't recorded. Drag to scroll instead.", SCROLL_NOTE)
     }
 }

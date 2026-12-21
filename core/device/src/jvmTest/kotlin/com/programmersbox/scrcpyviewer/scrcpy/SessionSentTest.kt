@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.options.OptionValues
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -17,6 +18,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionSentTest {
@@ -26,16 +28,17 @@ class SessionSentTest {
     fun tearDown() = scope.cancel()
 
     private fun session(vararg options: Pair<String, String?>) =
-        ScrcpySession("s1", OptionValues(mapOf(*options)), { _, _ -> error("not started") }, { _, _ -> null }, { _, _ -> null }, scope)
+        // The session connects as it's made: a launcher that never returns keeps it open (one that throws tears it
+        // down, and offer then refuses, racing the test).
+        ScrcpySession("s1", OptionValues(mapOf(*options)), { _, _ -> awaitCancellation() }, { _, _ -> null }, { _, _ -> null }, scope)
 
     @Test
     fun queuedMessagesArePublished(): Unit = runBlocking {
         val s = session()
         val key = ControlMessage.InjectKeycode(0, 4, 0, 0)
-        // Unconfined: the collector resumes inside offer's emit, not on a busy Default pool later.
-        val seen = scope.async(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) { s.sent.first() }
-        s.offer(key)
-        assertEquals(key, withTimeout(10_000) { seen.await() })
+        val seen = scope.async(start = CoroutineStart.UNDISPATCHED) { s.sent.first() }
+        assertTrue(s.offer(key))
+        assertEquals(key, withTimeout(5_000) { seen.await() })
     }
 
     @Test

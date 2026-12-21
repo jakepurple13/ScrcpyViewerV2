@@ -2,10 +2,11 @@ package com.programmersbox.scrcpyviewer.macros
 
 import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.actions.macros.MacroStep
-import com.programmersbox.scrcpyviewer.inspect.TreeReadException
 import com.programmersbox.scrcpyviewer.inspect.TreeSource
 import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +39,9 @@ fun cantRecord(source: RecordSource): String? = if (source.uhidMouse) {
     null
 }
 
+/** Shown while recording: the mouse wheel sends scrolls, which replay can't repeat at the same distance. */
+const val SCROLL_NOTE = "Wheel scrolling isn't recorded. Drag to scroll instead."
+
 /** A note for a window whose typing goes as a uhid keyboard, which the recording can't read. */
 fun typingNote(source: RecordSource): String? =
     if (source.uhidKeyboard) "Typing isn't recorded: this window's keyboard works as a hardware (uhid) keyboard." else null
@@ -67,7 +71,13 @@ class MacroRecording(private val source: RecordSource, scope: CoroutineScope, pr
     private val lock = Any()
 
     private val job = scope.launch {
-        display = source.display()
+        // Input first, so taps made while the display size is still being read are kept.
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            source.sent.collect { msg ->
+                if (!playing.value) synchronized(lock) { recorder.onSent(msg, clock(), generation.get(), latest) }
+            }
+        }
+        readDisplay()
         launch {
             var last = source.signature()
             var landscape = source.frameSize()?.let { it.width > it.height }
@@ -80,7 +90,7 @@ class MacroRecording(private val source: RecordSource, scope: CoroutineScope, pr
                 val turned = source.frameSize()?.let { it.width > it.height }
                 if (turned != null && turned != landscape) {
                     landscape = turned
-                    display = source.display()
+                    readDisplay()
                 }
             }
         }
@@ -95,18 +105,27 @@ class MacroRecording(private val source: RecordSource, scope: CoroutineScope, pr
                     try {
                         val size = display
                         latest = Snapshot(source.tree.read(source.serial), gen, size)
-                    } catch (_: TreeReadException) {
-                        // Keep the last snapshot; taps on this screen go by position.
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // A read that failed (or adb that dropped) keeps the last snapshot; taps on this screen go
+                        // by position, and the recording goes on.
                     }
                 } else {
                     delay(SAMPLE_MS)
                 }
             }
         }
-        launch {
-            source.sent.collect { msg ->
-                if (!playing.value) synchronized(lock) { recorder.onSent(msg, clock(), generation.get(), latest) }
-            }
+    }
+
+    /** Reads the display size; a failure keeps the last one. */
+    private suspend fun readDisplay() {
+        try {
+            display = source.display()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Keep the last size.
         }
     }
 

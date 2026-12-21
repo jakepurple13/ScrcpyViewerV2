@@ -150,4 +150,36 @@ class StepRecorderTest {
         rec.onSent(touch(0, 540, 1850), 0, 1, null)
         assertEquals(900, assertIs<LongPress>(rec.finish(900).single()).durationMs)
     }
+
+    private fun key(code: Int, meta: Int = 0) {
+        rec.onSent(ControlMessage.InjectKeycode(0, code, 0, meta), 0, 1, null)
+        rec.onSent(ControlMessage.InjectKeycode(1, code, 0, meta), 5, 1, null)
+    }
+
+    @Test
+    fun mixedModeLettersBecomeText() {
+        // Default (Mixed) key mode: letters and space go as keycodes with shift in the metastate, digits as text.
+        key(59, 1) // shift down/up as its own key
+        key(36, 1) // H with shift
+        key(37) // i
+        rec.onSent(ControlMessage.InjectText("2"), 6, 1, null)
+        key(62) // space
+        key(52, 0x100000) // x with caps lock: X
+        assertEquals(listOf(Type("Hi2 X", 0)), rec.steps.value)
+    }
+
+    @Test
+    fun shortcutsStayKeys() {
+        key(29, 0x1000) // ctrl+A
+        key(66) // enter
+        assertEquals(listOf(29, 66), rec.steps.value.map { assertIs<Key>(it).keycode })
+    }
+
+    @Test
+    fun lostUpDoesNotStopRecording() {
+        rec.onSent(touch(0, 540, 1850), 0, 1, null) // its UP was dropped
+        tap(540, 1000, 1000, 1, null)
+        tap(540, 500, 2000, 1, null)
+        assertEquals(3, rec.steps.value.size)
+    }
 }
