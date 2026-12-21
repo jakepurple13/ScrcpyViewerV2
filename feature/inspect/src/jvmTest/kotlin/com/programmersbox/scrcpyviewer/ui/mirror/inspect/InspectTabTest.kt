@@ -178,12 +178,15 @@ class InspectTabTest {
     }
 
     @Test
-    fun otherSegmentsSayComingNext() {
+    fun noSegmentSaysComingNext() {
         val s = state()
-        s.segment.value = InspectTool.Performance
-        val d = scene(s)
-        assertNotNull(d.node("Coming next"))
-        assertNull(d.node("Turn on"))
+        for (tool in InspectTool.entries) {
+            s.segment.value = tool
+            val d = scene(s)
+            assertNull(d.node("Coming next"), tool.name)
+            assertNotNull(d.node("Turn on"), tool.name)
+            d.scene.close()
+        }
     }
 
     @Test

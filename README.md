@@ -185,6 +185,11 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
     with a pin on the mirror at the same number; click a row to see the fix and box the element. Filter by Labels,
     Targets or Contrast, turn on **Check again when the screen changes**, and copy or save the list as Markdown for a
     ticket.
+  - **Performance:** frame rate, janky frames, CPU and memory (PSS) of the app in front, with a chart of its last 48
+    frame times against the display's frame interval. A small overlay (HUD) sits in a top corner of the mirror and
+    stays there whatever tab is open: **Compact** shows the numbers, **Graph** adds the frame bars, and a click on it
+    switches the two. Scrcpy Vwr draws it, so it never shows in screenshots or recordings. **Record trace (10 s)**
+    opens the trace recorder with the app filled in. It reads nothing until you turn it on.
 
 ### Custom actions
 - **Actions page** in the main window. Build a **Toggle** (with a command that reads its state) or a **Run once**
