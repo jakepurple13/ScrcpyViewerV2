@@ -163,7 +163,7 @@ sealed interface SkinDialog {
     data class Clash(val source: Path, val name: String) : SkinDialog
 
     /** A Winamp skin is converting ([progress] 0..1), then [result] says what came of it. */
-    data class Winamp(val fileName: String, val progress: Float, val result: WinampDone?) : SkinDialog
+    data class Winamp(val fileName: String, val progress: Float, val result: WinampDone?, val token: Long = 0) : SkinDialog
 
     /** The import was refused: [error] says why, or [message] when it was only a failed copy. */
     data class Refused(val fileName: String, val error: SkinError?, val message: String?) : SkinDialog
@@ -607,20 +607,28 @@ class SettingsViewModel(
     private fun importWith(source: Path, onClash: ClashChoice?) {
         viewModelScope.launch {
             val fileName = source.fileName.toString()
+            // A Winamp skin still converting owns the dialog: a second request waits for the user to try again.
+            fun converting() = (skinDialog.value as? SkinDialog.Winamp)?.let { it.result == null } == true
+            if (converting()) return@launch
             val winamp = withContext(Dispatchers.IO) { skins.isWinamp(source) }
-            if (winamp) skinDialog.value = SkinDialog.Winamp(fileName, 0f, null)
+            if (converting()) return@launch
+            val token = importToken.incrementAndGet()
+            if (winamp) skinDialog.value = SkinDialog.Winamp(fileName, 0f, null, token)
             // The progress callback runs on the IO thread; the flow takes it from there.
-            val report: (Float) -> Unit = { p -> skinDialog.update { (it as? SkinDialog.Winamp)?.copy(progress = p) ?: it } }
+            val report: (Float) -> Unit = { p ->
+                skinDialog.update { if (it is SkinDialog.Winamp && it.token == token) it.copy(progress = p) else it }
+            }
             when (val result = withContext(Dispatchers.IO) { skins.import(source, onClash, report) }) {
                 is ImportResult.Imported -> {
                     val name = skins.entries.value.firstOrNull { it.id == result.id }?.name
                     val summary = result.winamp
                     if (summary != null) {
-                        // The skin is installed but not picked: the summary asks.
-                        skinDialog.value = SkinDialog.Winamp(
-                            fileName, 1f,
-                            WinampDone(result.id, name ?: source.nameWithoutExtension, summary.rows, summary.preview),
-                        )
+                        // The skin is installed but not picked: the summary asks. A dialog the user closed meanwhile
+                        // stays closed, and so does any other dialog that took its place.
+                        val done = WinampDone(result.id, name ?: source.nameWithoutExtension, summary.rows, summary.preview)
+                        skinDialog.update { cur ->
+                            if (cur is SkinDialog.Winamp && cur.token == token && cur.result == null) cur.copy(progress = 1f, result = done) else cur
+                        }
                         return@launch
                     }
                     skinDialog.value = null
@@ -635,6 +643,8 @@ class SettingsViewModel(
             }
         }
     }
+
+    private val importToken = java.util.concurrent.atomic.AtomicLong()
 
     /** The summary's Use it: picks the imported skin and closes the dialog. */
     fun useImportedSkin() {

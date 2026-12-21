@@ -123,7 +123,63 @@ class WinampImportTest {
         val vm = vm()
         val json = Files.createDirectories(dir.resolve("in")).resolve("Plain.json").also { it.writeText("""{"format":1,"name":"Plain"}""") }
         vm.importSkin(json)
-        waitFor { settings.settings.value.customSkin == "Plain.json" || settings.settings.value.customSkin?.contains("lain") == true }
+        waitFor { userEntries().isNotEmpty() && settings.settings.value.customSkin == userEntries().single().id.value }
+        assertEquals(userEntries().single().id.value, settings.settings.value.customSkin)
         assertNull(vm.dialog())
+    }
+
+    /** Holds the repository's scan lock, so an import blocks (dialog up, conversion done) until [release]. */
+    private inner class Hold {
+        private val release = java.util.concurrent.CountDownLatch(1)
+        private val held = java.util.concurrent.CountDownLatch(1)
+        private val thread = Thread {
+            val lock = com.programmersbox.scrcpyviewer.skins.SkinRepository::class.java.getDeclaredField("scanLock")
+                .apply { isAccessible = true }.get(repo)
+            synchronized(lock) { held.countDown(); release.await() }
+        }.apply { isDaemon = true; start(); held.await() }
+        fun release() { release.countDown(); thread.join(10_000) }
+    }
+
+    @Test
+    fun dismissWhileConvertingStaysClosed() {
+        val vm = vm()
+        val before = settings.settings.value.customSkin
+        val hold = Hold()
+        vm.importSkin(wsz())
+        waitFor { vm.dialog() is SkinDialog.Winamp }
+        vm.dismissSkinDialog()
+        hold.release()
+        waitFor { userEntries().size == 1 }
+        // Give the import's result a chance to land before checking nothing reopened.
+        runBlocking { repeat(20) { delay(10) } }
+        assertNull(vm.dialog())
+        assertEquals(before, settings.settings.value.customSkin)
+    }
+
+    @Test
+    fun clashAfterDismissStillAsks() {
+        val vm = vm()
+        vm.importSkin(wsz())
+        vm.summary()
+        vm.closeImport()
+        val hold = Hold()
+        vm.importSkin(wsz())
+        waitFor { vm.dialog() is SkinDialog.Winamp }
+        vm.dismissSkinDialog()
+        hold.release()
+        waitFor { vm.dialog() is SkinDialog.Clash }
+    }
+
+    @Test
+    fun secondImportIgnoredWhileConverting() {
+        val vm = vm()
+        val hold = Hold()
+        vm.importSkin(wsz("One"))
+        waitFor { vm.dialog() is SkinDialog.Winamp }
+        vm.importSkin(wsz("Two"))
+        hold.release()
+        assertEquals("One.wsz", vm.summary().fileName)
+        runBlocking { repeat(20) { delay(10) } }
+        assertEquals(1, userEntries().size)
     }
 }

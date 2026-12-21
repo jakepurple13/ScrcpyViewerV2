@@ -76,7 +76,7 @@ private fun WinampImportBody(dialog: SkinDialog.Winamp) {
         LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             val preview = remember(done?.preview) {
-                done?.preview?.let { bytes -> runCatching { SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull() }
+                done?.preview?.let { bytes -> runCatching { SkiaImage.makeFromEncoded(bytes).use { it.toComposeImageBitmap() } }.getOrNull() }
             }
             if (preview != null) {
                 Image(
