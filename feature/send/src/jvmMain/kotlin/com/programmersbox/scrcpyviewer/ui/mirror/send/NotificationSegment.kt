@@ -54,7 +54,9 @@ fun NotificationSegment(state: SendState, motion: Boolean, now: () -> Long = Sys
     val sending by state.sending.collectAsState()
     val outcome by state.outcome.collectAsState()
     val recent by state.recent.collectAsState()
-    val supported = (sdk ?: 29) >= com.programmersbox.scrcpyviewer.send.NOTIFICATION_MIN_SDK
+    val sends by state.sends.collectAsState()
+    // Read through sdk so a late answer recomposes.
+    val supported = sdk.let { state.notificationsSupported }
     val editable = supported
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
         AnimatedVisibility(!supported, enter = stripEnter(motion), exit = stripExit(motion)) { Notice("Needs Android 10 or newer") }
@@ -100,7 +102,7 @@ fun NotificationSegment(state: SendState, motion: Boolean, now: () -> Long = Sys
             }
             CopyButton(text = { preview }, label = "Copy command")
         }
-        ResultStrip(outcome, motion)
+        ResultStrip(outcome, sends, motion)
         RecentList(
             recent.filter { it.kind == SendKind.Notification },
             detail = { e -> (e.request.toRequest(e.kind) as? NotificationRequest)?.style?.title.orEmpty() },

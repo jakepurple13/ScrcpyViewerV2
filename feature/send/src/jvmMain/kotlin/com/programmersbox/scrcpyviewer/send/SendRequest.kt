@@ -34,6 +34,8 @@ data class NotificationRequest(
     override fun deviceCommand(): String = buildList {
         add("cmd notification post")
         style.flag?.let { add("-S $it") }
+        // Expanded, an inbox shows only its --line lines.
+        if (style == NotificationStyle.Inbox) text.lines().filter { it.isNotBlank() }.forEach { add("--line ${shellArg(it)}") }
         add("-t ${shellArg(title)}")
         add(NOTIFICATION_TAG)
         add(shellArg(text))

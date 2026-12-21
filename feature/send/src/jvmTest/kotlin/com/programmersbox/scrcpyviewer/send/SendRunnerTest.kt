@@ -41,4 +41,18 @@ class SendRunnerTest {
         assertEquals(34, runner.sdk())
         assertEquals(listOf("getprop ro.build.version.sdk"), shell.ran)
     }
+
+    @Test
+    fun streamEndingWithoutAnExitIsAFailure() = runTest {
+        val o = SendRunner(FakeShell { ShellResult("", null, 1) }).send(NotificationRequest("a", "b"))
+        kotlin.test.assertFalse(o.ok)
+        kotlin.test.assertEquals("Lost the phone before it answered", o.headline)
+    }
+
+    @Test
+    fun timeoutSaysThePhoneDidNotAnswer() = runTest {
+        val o = SendRunner(FakeShell { throw com.programmersbox.scrcpyviewer.adb.ShellTimeoutException() }).send(NotificationRequest("a", "b"))
+        kotlin.test.assertFalse(o.ok)
+        kotlin.test.assertEquals("The phone didn't answer in 30 s", o.headline)
+    }
 }

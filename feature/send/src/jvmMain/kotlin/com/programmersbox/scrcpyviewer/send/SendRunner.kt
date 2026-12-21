@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.send
 
 import com.programmersbox.scrcpyviewer.adb.ShellRunner
+import com.programmersbox.scrcpyviewer.adb.ShellTimeoutException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,11 +20,15 @@ class SendRunner(private val runner: ShellRunner) {
             runner.run(r.deviceCommand())
         } catch (e: CancellationException) {
             throw e
+        } catch (_: ShellTimeoutException) {
+            return SendOutcome(false, "The phone didn't answer in 30 s", null)
         } catch (e: Exception) {
             return SendOutcome(false, e.message ?: "Couldn't reach the phone", null)
         }
         val out = result.output.trim()
-        val failed = (result.exitCode != null && result.exitCode != 0) || ERROR_LINE.containsMatchIn(out)
+        // No exit code: the stream ended before the command did (a cable pulled, adb restarted).
+        if (result.exitCode == null) return SendOutcome(false, "Lost the phone before it answered", out.ifBlank { null })
+        val failed = result.exitCode != 0 || ERROR_LINE.containsMatchIn(out)
         if (failed) return SendOutcome(false, out.lineSequence().firstOrNull { it.isNotBlank() } ?: "Failed (exit ${result.exitCode})", out)
         return SendOutcome(true, okHeadline(r), null)
     }

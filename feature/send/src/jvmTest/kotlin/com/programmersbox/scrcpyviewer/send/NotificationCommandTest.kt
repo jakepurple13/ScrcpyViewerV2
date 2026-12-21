@@ -44,4 +44,13 @@ class NotificationCommandTest {
     fun summaryIsTheTitle() {
         assertEquals("Order shipped", NotificationRequest("Order shipped", "x").summary)
     }
+
+    /** Inbox shows only --line lines when expanded: each line of the text is one, blank ones left out. */
+    @Test
+    fun inboxSendsEachLineAsALine() {
+        kotlin.test.assertEquals(
+            "cmd notification post -S inbox --line Milk --line Eggs -t List scrcpyvwr 'Milk\n\nEggs'",
+            NotificationRequest("List", "Milk\n\nEggs", NotificationStyle.Inbox).deviceCommand(),
+        )
+    }
 }

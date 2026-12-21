@@ -135,4 +135,23 @@ class NotificationSegmentTest {
         assertNull(d.node("Needs Android 10 or newer"))
         d.scene.close()
     }
+
+    @Test
+    fun sameOutcomeAgainReplaysTheStrip() = onEdt {
+        val s = state(shell())
+        s.edit(NotificationForm("a", "b"))
+        val d = helpScene(520, 760) {
+            CompositionLocalProvider(LocalReduceMotion provides false) { NotificationSegment(s, motion = true) }
+        }.also { it.frames(20) }
+        d.click("Send")
+        d.frames(90)
+        assertEquals(1, d.nodes().count { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Notification posted" } == true })
+        d.click("Send")
+        d.frames(3)
+        assertEquals(
+            2, d.nodes().count { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Notification posted" } == true },
+            "the old line leaves as the new one arrives",
+        )
+        d.scene.close()
+    }
 }

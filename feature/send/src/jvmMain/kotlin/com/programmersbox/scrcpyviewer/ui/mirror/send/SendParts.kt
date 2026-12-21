@@ -81,22 +81,24 @@ internal fun stripExit(motion: Boolean) =
 
 /** The last send's outcome: green with the headline, or red with the phone's own lines. */
 @Composable
-internal fun ResultStrip(outcome: SendOutcome?, motion: Boolean) {
+internal fun ResultStrip(outcome: SendOutcome?, sends: Int, motion: Boolean) {
     val colors = MaterialTheme.colorScheme
-    val last = remember { arrayOf<SendOutcome?>(null) }
-    outcome?.let { last[0] = it }
+    val last = remember { arrayOf<Pair<Int, SendOutcome>?>(null) }
+    outcome?.let { last[0] = sends to it }
     AnimatedVisibility(outcome != null, enter = stripEnter(motion), exit = stripExit(motion)) {
         val shown = last[0] ?: return@AnimatedVisibility
+        val ok = shown.second.ok
         val spec = tween<Color>(if (motion) STRIP_MILLIS else 0)
-        val container by animateColorAsState(if (shown.ok) colors.primaryContainer else colors.errorContainer, spec)
-        val content by animateColorAsState(if (shown.ok) colors.onPrimaryContainer else colors.onErrorContainer, spec)
+        val container by animateColorAsState(if (ok) colors.primaryContainer else colors.errorContainer, spec)
+        val content by animateColorAsState(if (ok) colors.onPrimaryContainer else colors.onErrorContainer, spec)
         Row(
             Modifier.padding(top = 12.dp).fillMaxWidth().clip(styledCorner(10.dp)).background(container).padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            Icon(if (shown.ok) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline, null, Modifier.padding(top = 1.dp).size(18.dp), tint = content)
+            Icon(if (ok) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline, null, Modifier.padding(top = 1.dp).size(18.dp), tint = content)
             Spacer(Modifier.width(10.dp))
             AnimatedContent(
+                // Keyed by the send too, so the same outcome again still replays.
                 targetState = shown,
                 transitionSpec = {
                     if (motion) {
@@ -107,7 +109,7 @@ internal fun ResultStrip(outcome: SendOutcome?, motion: Boolean) {
                 },
                 modifier = Modifier.weight(1f),
                 label = "sendResult",
-            ) { o ->
+            ) { (_, o) ->
                 Column {
                     Text(o.headline, style = MaterialTheme.typography.bodyMedium, color = content)
                     o.raw?.takeIf { it != o.headline }?.let {
