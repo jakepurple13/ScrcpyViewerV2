@@ -41,7 +41,7 @@ class AccessibilitySegmentTest {
         ScreenNode(cls, id, text, null, b, "com.trailhead", clickable, false, false, false, false, true, false, kids)
 
     // At 480 dpi: the Button is 360 × 40 dp (a small target), the heart 23 × 23 dp with no label.
-    private val add = n("android.widget.Button", "com.trailhead:id/add_to_cart_0", "Add", b = Bounds(0, 0, 1080, 120), clickable = true)
+    private val add = n("android.widget.Button", "com.trailhead:id/add_to_cart_0", "Add", b = Bounds(0, 300, 1080, 420), clickable = true)
     private val heart = n("android.widget.ImageButton", "com.trailhead:id/fav_0", b = Bounds(900, 200, 970, 270), clickable = true)
     private val tree = ScreenTree(listOf(n("android.widget.FrameLayout", b = Bounds(0, 0, 1080, 2340), kids = listOf(add, heart))))
     private val clean = ScreenTree(listOf(n("android.widget.TextView", text = "Hello", b = Bounds(0, 0, 1080, 300))))

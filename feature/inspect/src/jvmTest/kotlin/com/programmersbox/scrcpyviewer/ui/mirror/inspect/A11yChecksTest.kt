@@ -18,8 +18,9 @@ class A11yChecksTest {
         b: Bounds = Bounds(0, 0, 100, 100),
         clickable: Boolean = true,
         enabled: Boolean = true,
+        scrollable: Boolean = false,
         children: List<ScreenNode> = emptyList(),
-    ) = ScreenNode(cls, id, text, desc, b, "p", clickable, false, false, false, false, enabled, false, children)
+    ) = ScreenNode(cls, id, text, desc, b, "p", clickable, false, false, false, false, enabled, scrollable, children)
 
     private fun tree(vararg n: ScreenNode) = ScreenTree(n.toList())
 
@@ -138,5 +139,34 @@ class A11yChecksTest {
     @Test
     fun nodesWithoutTextAreNotContrastChecked() {
         assertNull(contrastIssue(node(), pixels(0xFBFAF6, 0xB5B3AA, 0.3), 16, 160))
+    }
+
+    // Settings on the emulator: each row's icon is a plain ImageView inside the clickable row that has the text.
+    @Test
+    fun decorativeIconInALabeledRowIsFine() {
+        val icon = node("android.widget.ImageView", "android:id/icon", clickable = false, b = Bounds(0, 0, 60, 60))
+        val row = node("android.widget.LinearLayout", children = listOf(icon, node("android.widget.TextView", text = "Network", clickable = false)), b = Bounds(0, 0, 1080, 200))
+        assertEquals(emptyList(), labelIssues(tree(row)))
+        // The same icon in a row with no words is still flagged.
+        val bare = node("android.widget.LinearLayout", children = listOf(icon), b = Bounds(0, 0, 1080, 200))
+        assertTrue(labelIssues(tree(bare)).any { it.node == icon })
+    }
+
+    // Clock on the emulator: the FAB's bounds are cut at the screen's bottom edge, so it reads 56 × 23 dp.
+    @Test
+    fun targetCutByTheScreenOrAListEdgeIsSkipped() {
+        val fab = node(id = "p:id/fab", desc = "Add", b = Bounds(463, 2010, 617, 2072))
+        val root = node("android.widget.FrameLayout", clickable = false, b = Bounds(0, 0, 1080, 2072), children = listOf(fab))
+        assertEquals(emptyList(), targetIssues(tree(root), 440))
+        val row = node("android.widget.LinearLayout", text = "Wi-Fi", b = Bounds(0, 1000, 1080, 1052))
+        val list = node("androidx.recyclerview.widget.RecyclerView", clickable = false, scrollable = true, b = Bounds(0, 400, 1080, 1052), children = listOf(row))
+        assertEquals(emptyList(), targetIssues(tree(node("android.widget.FrameLayout", clickable = false, b = Bounds(0, 0, 1080, 2072), children = listOf(list))), 440))
+        // Clock's "More options" is 40 dp wide against the screen's right edge: really that narrow, so it counts.
+        val more = node(desc = "More options", b = Bounds(969, 156, 1080, 288))
+        assertEquals(1, targetIssues(tree(node("android.widget.FrameLayout", clickable = false, b = Bounds(0, 0, 1080, 2072), children = listOf(more))), 440).size)
+        // A small button against a plain (not scrolling) parent's edge still counts.
+        val small = node(id = "p:id/x", desc = "X", b = Bounds(0, 100, 40, 140))
+        val bar = node("android.widget.LinearLayout", clickable = false, b = Bounds(0, 100, 1080, 140), children = listOf(small))
+        assertEquals(1, targetIssues(tree(node("android.widget.FrameLayout", clickable = false, b = Bounds(0, 0, 1080, 2072), children = listOf(bar))), 440).size)
     }
 }

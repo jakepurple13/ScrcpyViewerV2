@@ -180,6 +180,11 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
     it, with **Copy selector** (a UI Automator `By` selector and a Compose test matcher) and **Tap it**. The tree reads
     again when the screen changes, at most once a second; **Freeze screen** stops that. A "Layout on" chip shows in
     the title bar, and minimizing the window turns Layout off.
+  - **Accessibility:** **Check screen** finds elements with no label, touch targets under 48 × 48 dp, and text whose
+    contrast with its background is too low (read from the frame the mirror already shows). Each issue is numbered,
+    with a pin on the mirror at the same number; click a row to see the fix and box the element. Filter by Labels,
+    Targets or Contrast, turn on **Check again when the screen changes**, and copy or save the list as Markdown for a
+    ticket.
 
 ### Custom actions
 - **Actions page** in the main window. Build a **Toggle** (with a command that reads its state) or a **Run once**

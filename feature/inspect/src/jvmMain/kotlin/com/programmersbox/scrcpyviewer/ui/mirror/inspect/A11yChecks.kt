@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.inspect
 
+import com.programmersbox.scrcpyviewer.inspect.Bounds
 import com.programmersbox.scrcpyviewer.inspect.ScreenNode
 import com.programmersbox.scrcpyviewer.inspect.ScreenTree
 import java.util.Locale
@@ -51,11 +52,18 @@ internal fun ScreenNode.issueName(): String = shortId?.let { "#$it" }
  * whose ids differ only by a trailing `_<n>` (a list's rows) come as one issue on the first.
  */
 fun labelIssues(tree: ScreenTree): List<A11yIssue> {
-    val missing = tree.all().map { it.first }.filter { n ->
-        n.enabled && n.bounds.width > 0 && n.bounds.height > 0 &&
-            (n.clickable || n.focusable || n.cls.endsWith("ImageView") || n.cls.endsWith("ImageButton")) &&
-            !n.labeled()
+    val missing = mutableListOf<ScreenNode>()
+    // An image that isn't itself actionable, inside an actionable node with words, is decoration: the row reads its text.
+    fun walk(n: ScreenNode, inLabeledAction: Boolean) {
+        val actionable = n.clickable || n.focusable
+        val image = n.cls.endsWith("ImageView") || n.cls.endsWith("ImageButton")
+        if (n.enabled && n.bounds.width > 0 && n.bounds.height > 0 && (actionable || (image && !inLabeledAction)) && !n.labeled()) {
+            missing += n
+        }
+        val labeledHere = inLabeledAction || (actionable && n.labeled())
+        n.children.forEach { walk(it, labeledHere) }
     }
+    tree.roots.forEach { walk(it, false) }
     val groups = LinkedHashMap<Any, MutableList<ScreenNode>>()
     missing.forEachIndexed { i, n ->
         val key: Any = n.shortId?.let { n.cls to it.replace(TRAILING_INDEX, "") } ?: i
@@ -81,9 +89,18 @@ fun targetIssues(tree: ScreenTree, densityDpi: Int): List<A11yIssue> {
     val minPx = TARGET_DP * densityDpi / 160.0
     fun dp(px: Int) = (px * 160.0 / densityDpi).roundToInt()
     val out = mutableListOf<A11yIssue>()
-    fun walk(n: ScreenNode, clickableAncestors: List<ScreenNode>) {
+    // A node short on one side only, flush there with a scrolling list's edge or the screen's top or bottom (the bars
+    // cover it), is cut off, not small. The screen's sides don't count: content isn't cut there.
+    fun cut(b: Bounds, edges: List<ScreenNode>, screen: Bounds): Boolean {
+        if (b.width < minPx && b.height < minPx) return false
+        val vertical = { c: Bounds -> b.height < minPx && (b.top == c.top || b.bottom == c.bottom) }
+        val horizontal = { c: Bounds -> b.width < minPx && (b.left == c.left || b.right == c.right) }
+        return vertical(screen) || edges.any { vertical(it.bounds) || horizontal(it.bounds) }
+    }
+    val screen = tree.size ?: Bounds(0, 0, 0, 0)
+    fun walk(n: ScreenNode, clickableAncestors: List<ScreenNode>, edges: List<ScreenNode>) {
         val b = n.bounds
-        if (n.clickable && n.enabled && b.width > 0 && b.height > 0 && (b.width < minPx || b.height < minPx)) {
+        if (n.clickable && n.enabled && b.width > 0 && b.height > 0 && (b.width < minPx || b.height < minPx) && !cut(b, edges, screen)) {
             val cx = (b.left + b.right) / 2.0
             val cy = (b.top + b.bottom) / 2.0
             val h = minPx / 2
@@ -99,9 +116,10 @@ fun targetIssues(tree: ScreenTree, densityDpi: Int): List<A11yIssue> {
             }
         }
         val next = if (n.clickable) clickableAncestors + n else clickableAncestors
-        n.children.forEach { walk(it, next) }
+        val nextEdges = if (n.scrollable) edges + n else edges
+        n.children.forEach { walk(it, next, nextEdges) }
     }
-    tree.roots.forEach { walk(it, emptyList()) }
+    tree.roots.forEach { walk(it, emptyList(), emptyList()) }
     return out
 }
 
