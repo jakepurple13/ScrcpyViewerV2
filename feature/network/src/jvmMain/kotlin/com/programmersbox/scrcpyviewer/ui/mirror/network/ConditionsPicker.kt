@@ -1,6 +1,13 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.network
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
@@ -167,6 +174,9 @@ private fun conditionColors(c: NetworkCondition): Pair<Color, Color> {
     }
 }
 
+/** What the Conditions button shows; a change rolls the face over. */
+private data class ButtonFace(val preset: ConditionPreset, val label: String, val compact: Boolean)
+
 /**
  * The capture bar's Conditions button: a signal icon and the condition's name ("Conditions" at Normal), amber while a
  * condition is on and red for Offline. Only the icon when [compact].
@@ -188,10 +198,33 @@ internal fun ConditionsButton(state: ConditionState, open: Boolean, compact: Boo
         border = BorderStroke(1.5.dp, edge),
         contentPadding = PaddingValues(horizontal = if (compact) 9.dp else 12.dp),
     ) {
-        Icon(c.preset.icon(), contentDescription = null, Modifier.size(18.dp))
-        if (!compact) {
-            Spacer(Modifier.width(6.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+        // A new condition rolls in: up from below when it's further down the list (worse), down from above when
+        // it's back toward Normal; the button's width springs to the new name. Reduce motion only cross-fades.
+        val motion = !LocalReduceMotion.current
+        AnimatedContent(
+            targetState = ButtonFace(c.preset, label, compact),
+            transitionSpec = {
+                if (!motion) {
+                    (fadeIn(tween(120)) togetherWith fadeOut(tween(120))).using(SizeTransform(clip = false) { _, _ -> snap() })
+                } else {
+                    val down = targetState.preset.ordinal >= initialState.preset.ordinal
+                    val sign = if (down) 1 else -1
+                    (
+                        slideInVertically(layoutSpring()) { sign * it } + fadeIn(tween(180)) togetherWith
+                            slideOutVertically(layoutSpring()) { -sign * it } + fadeOut(tween(120))
+                        ).using(SizeTransform(clip = true) { _, _ -> layoutSpring() })
+                }
+            },
+            contentAlignment = Alignment.Center,
+            label = "conditionsButton",
+        ) { face ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(face.preset.icon(), contentDescription = null, Modifier.size(18.dp))
+                if (!face.compact) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(face.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                }
+            }
         }
     }
 }
