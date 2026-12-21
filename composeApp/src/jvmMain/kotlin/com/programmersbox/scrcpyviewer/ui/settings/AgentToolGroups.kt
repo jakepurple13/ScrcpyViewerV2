@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.Smartphone
@@ -163,6 +164,7 @@ internal val AgentGroup.icon: ImageVector
         AgentGroup.Capture -> Icons.Outlined.Language
         AgentGroup.Conditions -> Icons.Outlined.NetworkCheck
         AgentGroup.Screen -> Icons.Outlined.Smartphone
+        AgentGroup.Inspect -> Icons.Outlined.Insights
         AgentGroup.Apps -> Icons.Outlined.Apps
         AgentGroup.Files -> Icons.Outlined.Folder
         AgentGroup.Device -> Icons.Outlined.Info
