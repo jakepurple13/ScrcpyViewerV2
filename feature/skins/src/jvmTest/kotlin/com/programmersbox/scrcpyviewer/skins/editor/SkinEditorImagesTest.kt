@@ -17,6 +17,7 @@ import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -150,6 +151,33 @@ class SkinEditorImagesTest {
         assertEquals(left, right)
         r.vm.setSlice(SkinSlot.Button, null, listOf(-4, 3, -1, 2), null)
         assertEquals(listOf(0, 3, 0, 2), r.image()!!.slice)
+    }
+
+    @Test
+    fun slicePairNeverFillsThePicture() = runTest {
+        val r = rig()
+        r.vm.useImage(SkinSlot.Button, null, png("a.png", 40, 20)).join()
+        r.vm.setSlice(SkinSlot.Button, null, listOf(2, 10, 2, 5), null)
+        // The left guide dragged past the right one stops one pixel short; the right one stays.
+        r.vm.setSlice(SkinSlot.Button, null, listOf(2, 10, 2, 100), null)
+        assertEquals(listOf(2, 10, 2, 29), r.image()!!.slice)
+        r.vm.setSlice(SkinSlot.Button, null, listOf(50, 10, 2, 29), null)
+        assertEquals(listOf(17, 10, 2, 29), r.image()!!.slice)
+    }
+
+    @Test
+    fun convertingSaveKeepsTheLooksAndNoDeletedNotice() = runTest {
+        val r = rig()
+        r.vm.useImage(SkinSlot.Button, null, png("a.png")).join()
+        r.vm.settle()
+        assertNotNull(r.state().looks)
+        val seen = java.util.concurrent.CopyOnWriteArrayList<SkinEditorState>()
+        val watcher = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { r.vm.state.collect { seen += it } }
+        assertTrue(r.vm.save())
+        watcher.cancel()
+        assertTrue(seen.size > 1)
+        assertTrue(seen.all { it.looks != null }, "looks went null during the save")
+        assertTrue(seen.all { it.disk == null }, "a notice showed during the save: ${seen.mapNotNull { it.disk }}")
     }
 
     @Test
