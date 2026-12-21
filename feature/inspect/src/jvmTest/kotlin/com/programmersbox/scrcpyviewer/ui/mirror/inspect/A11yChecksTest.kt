@@ -1,0 +1,142 @@
+package com.programmersbox.scrcpyviewer.ui.mirror.inspect
+
+import com.programmersbox.scrcpyviewer.inspect.Bounds
+import com.programmersbox.scrcpyviewer.inspect.ScreenNode
+import com.programmersbox.scrcpyviewer.inspect.ScreenTree
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class A11yChecksTest {
+    private fun node(
+        cls: String = "android.widget.ImageButton",
+        id: String? = null,
+        text: String? = null,
+        desc: String? = null,
+        b: Bounds = Bounds(0, 0, 100, 100),
+        clickable: Boolean = true,
+        enabled: Boolean = true,
+        children: List<ScreenNode> = emptyList(),
+    ) = ScreenNode(cls, id, text, desc, b, "p", clickable, false, false, false, false, enabled, false, children)
+
+    private fun tree(vararg n: ScreenNode) = ScreenTree(n.toList())
+
+    /** [w] × [h] pixels, the first [fgShare] of them [fg], the rest [bg]. */
+    private fun pixels(bg: Int, fg: Int, fgShare: Double, w: Int = 100, h: Int = 20): Pixels {
+        val n = w * h
+        val cut = (n * fgShare).toInt()
+        return Pixels(w, h, IntArray(n) { if (it < cut) fg or 0xFF000000.toInt() else bg or 0xFF000000.toInt() })
+    }
+
+    @Test
+    fun wcagKnownPairs() {
+        assertEquals(21.0, wcagContrast(0x000000, 0xFFFFFF), 0.01)
+        assertEquals(4.48, wcagContrast(0x777777, 0xFFFFFF), 0.01)
+        assertEquals(2.0, wcagContrast(0xB5B3AA, 0xFBFAF6), 0.05)
+        assertEquals(wcagContrast(0x123456, 0xABCDEF), wcagContrast(0xABCDEF, 0x123456), 1e-9)
+    }
+
+    @Test
+    fun unlabeledIconButtonIsAnError() {
+        val issues = labelIssues(tree(node(id = "p:id/search_btn")))
+        assertEquals(1, issues.size)
+        val i = issues.single()
+        assertEquals(IssueKind.Labels, i.kind)
+        assertEquals(Severity.Error, i.severity)
+        assertEquals("ImageButton #search_btn has no content description.", i.detail)
+        assertEquals("Add contentDescription = \"…\".", i.fix)
+    }
+
+    @Test
+    fun aLabeledChildCounts() {
+        val child = node(cls = "android.widget.TextView", text = "Add", clickable = false)
+        assertEquals(emptyList(), labelIssues(tree(node(cls = "android.widget.FrameLayout", children = listOf(child)))))
+    }
+
+    @Test
+    fun nonClickableImageViewWithoutLabelIsAnError() {
+        assertEquals(1, labelIssues(tree(node(cls = "android.widget.ImageView", clickable = false))).size)
+    }
+
+    @Test
+    fun similarNodesGroup() {
+        val issues = labelIssues(tree(node(id = "p:id/fav_0"), node(id = "p:id/fav_1"), node(id = "p:id/fav_2"), node(), node()))
+        val fav = issues.single { it.node.resourceId == "p:id/fav_0" }
+        assertEquals("ImageButton #fav_0 (and 2 more like it) have no content description.", fav.detail)
+        assertEquals(3, issues.size, "nodes without an id never group")
+    }
+
+    @Test
+    fun disabledOrEmptyNodesAreSkipped() {
+        assertEquals(emptyList(), labelIssues(tree(node(enabled = false), node(b = Bounds(5, 5, 5, 5)))))
+    }
+
+    @Test
+    fun smallClickableIsAWarning() {
+        // 26 dp at 440 dpi is 71.5 px: 72 px.
+        val issues = targetIssues(tree(node(id = "p:id/fav_1", desc = "Save", b = Bounds(0, 0, 72, 72))), densityDpi = 440)
+        val i = issues.single()
+        assertEquals(IssueKind.Targets, i.kind)
+        assertEquals(Severity.Warning, i.severity)
+        assertEquals("#fav_1 is 26 × 26 dp. Minimum is 48 × 48 dp.", i.detail)
+        assertEquals("Use Modifier.minimumInteractiveComponentSize().", i.fix)
+    }
+
+    @Test
+    fun bigClickableParentCoversIt() {
+        // 160 dpi: px = dp.
+        val small = node(desc = "x", b = Bounds(18, 18, 38, 38))
+        val coveringParent = node(cls = "android.widget.FrameLayout", desc = "row", b = Bounds(0, 0, 56, 56), children = listOf(small))
+        assertEquals(emptyList(), targetIssues(tree(coveringParent), 160).filter { it.node == small })
+        val small2 = node(desc = "x", b = Bounds(10, 10, 30, 30))
+        val thinParent = node(cls = "android.widget.FrameLayout", desc = "row", b = Bounds(0, 0, 300, 40), children = listOf(small2))
+        assertEquals(1, targetIssues(tree(thinParent), 160).count { it.node == small2 })
+    }
+
+    private val shipping = node(cls = "android.widget.TextView", text = "Free shipping over \$50", clickable = false)
+
+    @Test
+    fun lowContrastTextIsAWarning() {
+        val i = assertNotNull(contrastIssue(shipping, pixels(0xFBFAF6, 0xB5B3AA, 0.3), heightPx = 16, densityDpi = 160))
+        assertEquals(IssueKind.Contrast, i.kind)
+        assertEquals(Severity.Warning, i.severity)
+        assertEquals("“Free shipping over \$50”: #B5B3AA on #FBFAF6 is 2.0:1. Text this size needs 4.5:1.", i.detail)
+        val m = assertNotNull(Regex("""Darken to #([0-9A-F]{6}) or darker \((\d+\.\d):1\)\.""").matchEntire(i.fix), i.fix)
+        val suggested = m.groupValues[1].toInt(16)
+        assertTrue(wcagContrast(suggested, 0xFBFAF6) >= 4.5, i.fix)
+        assertTrue(m.groupValues[2].toDouble() >= 4.5, i.fix)
+    }
+
+    @Test
+    fun largeTextNeedsThree() {
+        // #8C8C8C on #FBFAF6 is 3.2:1; 40 dp / 1.4 is 28.6 sp.
+        assertNull(contrastIssue(shipping, pixels(0xFBFAF6, 0x8C8C8C, 0.3), heightPx = 40, densityDpi = 160))
+        assertNotNull(contrastIssue(shipping, pixels(0xFBFAF6, 0x8C8C8C, 0.3), heightPx = 16, densityDpi = 160))
+    }
+
+    @Test
+    fun lightTextOnDarkSaysLighten() {
+        val i = assertNotNull(contrastIssue(shipping, pixels(0x202020, 0x5A5A5A, 0.3), heightPx = 16, densityDpi = 160))
+        assertTrue(i.fix.startsWith("Lighten to #"), i.fix)
+    }
+
+    @Test
+    fun busyBackgroundIsSkipped() {
+        val colors = intArrayOf(0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00)
+        val p = Pixels(40, 40, IntArray(1600) { colors[it % 4] or 0xFF000000.toInt() })
+        assertNull(contrastIssue(shipping, p, heightPx = 16, densityDpi = 160))
+    }
+
+    @Test
+    fun offFrameNodeIsSkipped() {
+        assertNull(contrastIssue(shipping, pixels(0xFBFAF6, 0xB5B3AA, 0.3, w = 2, h = 2), 16, 160))
+        assertNull(contrastIssue(shipping, Pixels(0, 0, IntArray(0)), 16, 160))
+    }
+
+    @Test
+    fun nodesWithoutTextAreNotContrastChecked() {
+        assertNull(contrastIssue(node(), pixels(0xFBFAF6, 0xB5B3AA, 0.3), 16, 160))
+    }
+}
