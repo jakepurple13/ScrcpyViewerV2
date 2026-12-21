@@ -95,4 +95,28 @@ class ChangeLevelsTest {
         assertEquals(AgentTab.Network, AgentSwitch.NetworkConditions.group.tab)
         assertEquals("Network conditions", AgentSwitch.WholePhoneOffline.group.title)
     }
+
+    @Test
+    fun broadcastDefaults() {
+        kotlin.test.assertEquals(ChangeLevel.Ask, AgentSettings().level(AgentSwitch.SendBroadcasts))
+        kotlin.test.assertEquals(ChangeLevel.Ask, AgentSettings(newToolLevel = ChangeLevel.Allow).level(AgentSwitch.SendBroadcasts))
+        kotlin.test.assertEquals(ChangeLevel.Off, AgentSettings(newToolLevel = ChangeLevel.Off).level(AgentSwitch.SendBroadcasts))
+    }
+
+    @Test
+    fun notificationAndActivityFollowNewToolLevel() {
+        for (s in listOf(AgentSwitch.PostNotifications, AgentSwitch.StartActivities)) {
+            for (l in ChangeLevel.entries) kotlin.test.assertEquals(l, AgentSettings(newToolLevel = l).level(s), "$s at $l")
+        }
+    }
+
+    @Test
+    fun sendGroupOnPhoneTab() {
+        kotlin.test.assertEquals(AgentTab.Phone, AgentGroup.Send.tab)
+        kotlin.test.assertEquals(
+            listOf(AgentSwitch.PostNotifications, AgentSwitch.SendBroadcasts, AgentSwitch.StartActivities),
+            AgentSwitch.entries.filter { it.group == AgentGroup.Send },
+        )
+        kotlin.test.assertEquals("send a broadcast to", AgentSwitch.SendBroadcasts.promptPhrase)
+    }
 }
