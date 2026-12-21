@@ -72,6 +72,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.math.roundToInt
@@ -975,7 +976,7 @@ fun rememberQuickActions(
                         val s = currentSession
                         val e = s.values.entries
                         RecordSource(
-                            sent = s.sent,
+                            sent = s.sent.map { it.message },
                             signature = { s.frames.value?.let(::frameSignature) },
                             frameSize = { s.frameSize.value },
                             display = { macroRunner.displaySize(serial) },

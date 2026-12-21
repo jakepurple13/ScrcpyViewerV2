@@ -1,5 +1,8 @@
 package com.programmersbox.scrcpyviewer.repro
 
+import com.programmersbox.scrcpyviewer.scrcpy.InputSender
+import com.programmersbox.scrcpyviewer.scrcpy.SentInput
+
 import com.programmersbox.scrcpyviewer.scrcpy.AudioSink
 import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
 import com.programmersbox.scrcpyviewer.scrcpy.MediaPacket
@@ -25,7 +28,7 @@ class ReproKeeperTest {
     private class FakeSource : ReproSource {
         val videoSinks = mutableListOf<VideoSink>()
         val audioSinks = mutableListOf<AudioSink>()
-        override val sent = MutableSharedFlow<ControlMessage>(extraBufferCapacity = 64)
+        override val sent = MutableSharedFlow<SentInput>(extraBufferCapacity = 64)
         override fun addVideoSink(sink: VideoSink) {
             videoSinks += sink
             sink.onMeta(VideoCodecMeta(1, 1080, 2400))
@@ -56,7 +59,7 @@ class ReproKeeperTest {
         k.attach(src)
         src.video(0, key = true)
         src.audio(0)
-        assertTrue(src.sent.tryEmit(ControlMessage.InjectKeycode(0, 4, 0, 0)))
+        assertTrue(src.sent.tryEmit(SentInput(ControlMessage.InjectKeycode(0, 4, 0, 0), InputSender.You)))
         val s = k.snapshot()
         assertEquals(1, assertNotNull(s.video).packets.size)
         assertEquals(1, assertNotNull(s.audio).packets.size)
@@ -88,12 +91,12 @@ class ReproKeeperTest {
         val src = FakeSource()
         k.attach(src)
         src.video(0, key = true)
-        src.sent.tryEmit(ControlMessage.InjectKeycode(0, 4, 0, 0))
+        src.sent.tryEmit(SentInput(ControlMessage.InjectKeycode(0, 4, 0, 0), InputSender.You))
         settings.value = ReproSettings(window = KeepWindow.Off)
         val s = k.snapshot()
         assertNull(s.video)
         assertTrue(s.steps.isEmpty())
-        src.sent.tryEmit(ControlMessage.InjectKeycode(0, 4, 0, 0))
+        src.sent.tryEmit(SentInput(ControlMessage.InjectKeycode(0, 4, 0, 0), InputSender.You))
         assertTrue(k.snapshot().steps.isEmpty(), "no longer listening")
     }
 
@@ -106,7 +109,7 @@ class ReproKeeperTest {
         k.attach(new)
         assertTrue(old.videoSinks.isEmpty() && old.audioSinks.isEmpty())
         assertEquals(1, new.videoSinks.size)
-        old.sent.tryEmit(ControlMessage.InjectKeycode(0, 4, 0, 0))
+        old.sent.tryEmit(SentInput(ControlMessage.InjectKeycode(0, 4, 0, 0), InputSender.You))
         assertTrue(k.snapshot().steps.isEmpty(), "the old session's input isn't kept")
     }
 
@@ -117,7 +120,7 @@ class ReproKeeperTest {
         k.attach(old)
         old.video(0, key = true)
         old.audio(0)
-        old.sent.tryEmit(ControlMessage.InjectKeycode(0, 4, 0, 0))
+        old.sent.tryEmit(SentInput(ControlMessage.InjectKeycode(0, 4, 0, 0), InputSender.You))
         k.detach()
         val new = FakeSource()
         k.attach(new)
@@ -139,7 +142,7 @@ class ReproKeeperTest {
         val src = FakeSource()
         k.attach(src)
         src.video(0, key = true)
-        src.sent.tryEmit(ControlMessage.InjectKeycode(0, 4, 0, 0))
+        src.sent.tryEmit(SentInput(ControlMessage.InjectKeycode(0, 4, 0, 0), InputSender.You))
         k.detach()
         k.dispose()
         assertTrue(src.videoSinks.isEmpty())
@@ -170,5 +173,14 @@ class ReproKeeperTest {
         assertSame(second, keepers.keeper("SER"))
         keepers.close("SER", second)
         assertNull(keepers.keeper("SER"))
+    }
+
+    @Test
+    fun stepsKeepTheirSender() {
+        val k = keeper()
+        val src = FakeSource()
+        k.attach(src)
+        src.sent.tryEmit(SentInput(ControlMessage.InjectKeycode(0, 4, 0, 0), InputSender.Agent("X")))
+        assertEquals(InputSender.Agent("X"), k.snapshot().steps.single().by)
     }
 }

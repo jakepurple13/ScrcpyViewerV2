@@ -6,6 +6,7 @@ import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.media.RecordResult
 import com.programmersbox.scrcpyviewer.media.Screenshot
 import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
+import com.programmersbox.scrcpyviewer.scrcpy.InputSender
 import com.programmersbox.scrcpyviewer.scrcpy.Position
 import com.programmersbox.scrcpyviewer.scrcpy.RecordingInfo
 import com.programmersbox.scrcpyviewer.ui.devices.deviceTitle
@@ -41,9 +42,9 @@ interface AgentMirror {
 
     /**
      * Sends [msg] through [serial]'s mirror session, as the window's own input does. False when no session is open,
-     * it has no control (`no-control`), or it ended.
+     * it has no control (`no-control`), or it ended. [by] names the agent, for a repro's steps.
      */
-    fun send(serial: String, msg: ControlMessage): Boolean
+    fun send(serial: String, msg: ControlMessage, by: InputSender): Boolean
 
     /** The size of the video frame [serial]'s window shows (the coordinates touches are sent in); null before one. */
     fun frameSize(serial: String): IntSize?
@@ -62,7 +63,7 @@ class MirrorControllerAgentMirror(controller: Lazy<MirrorController>, following:
 
     private fun session(serial: String) = mirrors.open.value[serial]
 
-    override fun send(serial: String, msg: ControlMessage): Boolean = session(serial)?.offer(msg) == true
+    override fun send(serial: String, msg: ControlMessage, by: InputSender): Boolean = session(serial)?.offer(msg, by) == true
 
     override fun frameSize(serial: String): IntSize? = session(serial)?.frameSize?.value
 

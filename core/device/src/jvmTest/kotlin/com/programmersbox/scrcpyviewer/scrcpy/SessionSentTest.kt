@@ -10,6 +10,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -38,7 +40,18 @@ class SessionSentTest {
         val key = ControlMessage.InjectKeycode(0, 4, 0, 0)
         val seen = scope.async(start = CoroutineStart.UNDISPATCHED) { s.sent.first() }
         assertTrue(s.offer(key))
-        assertEquals(key, withTimeout(5_000) { seen.await() })
+        assertEquals(SentInput(key, InputSender.You), withTimeout(5_000) { seen.await() })
+    }
+
+    @Test
+    fun offerCarriesItsSender(): Unit = runBlocking {
+        val s = session()
+        val m1 = ControlMessage.InjectKeycode(0, 4, 0, 0)
+        val m2 = ControlMessage.InjectKeycode(1, 4, 0, 0)
+        val seen = scope.async(start = CoroutineStart.UNDISPATCHED) { s.sent.take(2).toList() }
+        assertTrue(s.offer(m1, InputSender.Agent("Claude Code")))
+        assertTrue(s.offer(m2))
+        assertEquals(listOf(SentInput(m1, InputSender.Agent("Claude Code")), SentInput(m2, InputSender.You)), withTimeout(5_000) { seen.await() })
     }
 
     @Test

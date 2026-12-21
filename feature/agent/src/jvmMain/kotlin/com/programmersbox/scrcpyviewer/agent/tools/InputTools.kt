@@ -13,6 +13,7 @@ import com.programmersbox.scrcpyviewer.agent.BadArgs
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
 import com.programmersbox.scrcpyviewer.agent.serialOr
 import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
+import com.programmersbox.scrcpyviewer.scrcpy.InputSender
 import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage.Companion.POINTER_ID_VIRTUAL_FINGER
 import com.programmersbox.scrcpyviewer.scrcpy.Position
 import com.programmersbox.scrcpyviewer.ui.mirror.InputMapper
@@ -118,9 +119,9 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
             center
         }
         val at = screen.position(px.toFloat(), py.toFloat())
-        if (!touch(serial, InputMapper.ACTION_DOWN, at, 1f)) return@tool notTaken(serial)
+        if (!touch(serial, InputMapper.ACTION_DOWN, at, 1f, InputSender.Agent(tool))) return@tool notTaken(serial)
         // Down went in: the finger always comes up.
-        if (!withContext(NonCancellable) { touch(serial, InputMapper.ACTION_UP, at, 0f) }) return@tool notTaken(serial)
+        if (!withContext(NonCancellable) { touch(serial, InputMapper.ACTION_UP, at, 0f, InputSender.Agent(tool)) }) return@tool notTaken(serial)
         phone.mirror.showTap(serial, Offset(at.x.toFloat(), at.y.toFloat()))
         actionWords = text?.let { "tapped “${it.take(CHIP_TEXT)}”" }
         Reply.Ok("Tapped at $px, $py$where.", "$serial · tapped $px, $py")
@@ -161,7 +162,7 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
         val swiped = liftedSwipe(points) { action, p ->
             if (action == InputMapper.ACTION_MOVE && stopped == null) stopped = interrupted(serial)
             if (stopped != null && action != InputMapper.ACTION_UP) false
-            else touch(serial, action, p, if (action == InputMapper.ACTION_UP) 0f else 1f)
+            else touch(serial, action, p, if (action == InputMapper.ACTION_UP) 0f else 1f, InputSender.Agent(tool))
         }
         stopped?.let { return@tool Reply.Error("Stopped the swipe: $it", "$serial · swipe stopped") }
         if (!swiped) return@tool notTaken(serial)
@@ -190,7 +191,7 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
         for (chunk in chunks(text)) {
             // Between pieces: stop if the window closed or the user took control back.
             interrupted(serial)?.let { why -> return@tool if (typed == 0) Reply.Error(why, "$serial · stopped") else partly(why) }
-            if (!phone.mirror.send(serial, ControlMessage.InjectText(chunk))) {
+            if (!phone.mirror.send(serial, ControlMessage.InjectText(chunk), InputSender.Agent(tool))) {
                 return@tool when {
                     typed == 0 -> notTaken(serial)
                     !phone.mirror.isOpen(serial) -> partly(PermissionGate.closed(serial))
@@ -216,8 +217,8 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
         val code = KEY_NAMES[name]
             ?: throw BadArgs("Unknown key \"${name.take(CHIP_TEXT)}\": use one of ${KEY_NAMES.keys.joinToString()}.")
         val serial = change(AgentSwitch.Input, "press $name").serialOr { return@tool it }
-        val sent = phone.mirror.send(serial, ControlMessage.InjectKeycode(InputMapper.KEY_ACTION_DOWN, code, 0, 0)) &&
-            phone.mirror.send(serial, ControlMessage.InjectKeycode(InputMapper.KEY_ACTION_UP, code, 0, 0))
+        val sent = phone.mirror.send(serial, ControlMessage.InjectKeycode(InputMapper.KEY_ACTION_DOWN, code, 0, 0), InputSender.Agent(tool)) &&
+            phone.mirror.send(serial, ControlMessage.InjectKeycode(InputMapper.KEY_ACTION_UP, code, 0, 0), InputSender.Agent(tool))
         if (!sent) return@tool notTaken(serial)
         actionWords = "pressed $name"
         Reply.Ok("Pressed $name.", "$serial · $name")
@@ -236,8 +237,8 @@ private fun AgentToolsImpl.notTaken(serial: String): Reply.Error = if (!phone.mi
     Reply.Error(VIEW_ONLY, "$serial · view-only")
 }
 
-private fun AgentToolsImpl.touch(serial: String, action: Int, at: Position, pressure: Float): Boolean =
-    phone.mirror.send(serial, ControlMessage.InjectTouch(action, POINTER_ID_VIRTUAL_FINGER, at, pressure, 0, 0))
+private fun AgentToolsImpl.touch(serial: String, action: Int, at: Position, pressure: Float, by: InputSender): Boolean =
+    phone.mirror.send(serial, ControlMessage.InjectTouch(action, POINTER_ID_VIRTUAL_FINGER, at, pressure, 0, 0), by)
 
 /**
  * The one element on screen with [text] (text or description; exact matches win over containing ones) or [id]

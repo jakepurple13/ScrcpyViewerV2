@@ -76,7 +76,7 @@ class FakeAgentMirror(
     @Volatile
     var accept: (ControlMessage) -> Boolean = { true }
 
-    override fun send(serial: String, msg: ControlMessage): Boolean {
+    override fun send(serial: String, msg: ControlMessage, by: com.programmersbox.scrcpyviewer.scrcpy.InputSender): Boolean {
         if (!isOpen(serial) || !control || !accept(msg)) return false
         sent += serial to msg
         return true

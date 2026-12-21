@@ -240,19 +240,19 @@ class ScrcpySession(
     }
 
     /** [send] that says whether [msg] was queued: false when control is disabled, the queue is full, or after teardown. */
-    fun offer(msg: ControlMessage): Boolean {
+    fun offer(msg: ControlMessage, by: InputSender = InputSender.You): Boolean {
         if (!controlEnabled) return false
         val queued = controlQueue.trySend(msg).isSuccess
         if (!queued && !tornDown.get()) log.log(System.Logger.Level.WARNING, "Control queue full, dropping $msg")
         val sentNow = queued && !tornDown.get()
-        if (sentNow) _sent.tryEmit(msg)
+        if (sentNow) _sent.tryEmit(SentInput(msg, by))
         return sentNow
     }
 
-    private val _sent = MutableSharedFlow<ControlMessage>(extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val _sent = MutableSharedFlow<SentInput>(extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** Every message [offer] queued, as it was queued: what a macro recording reads. */
-    val sent: SharedFlow<ControlMessage> = _sent.asSharedFlow()
+    val sent: SharedFlow<SentInput> = _sent.asSharedFlow()
 
     /** For the video sink: publishes the latest decoded frame. */
     fun publishFrame(frame: VideoFrame?) {

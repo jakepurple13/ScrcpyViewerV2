@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.options.OptionValues
 import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
+import com.programmersbox.scrcpyviewer.scrcpy.InputSender
 import com.programmersbox.scrcpyviewer.scrcpy.LocalPairLauncher
 import com.programmersbox.scrcpyviewer.scrcpy.ScrcpySession
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
@@ -43,18 +44,18 @@ class MirrorAgentInputTest {
 
     @Test
     fun sendsOnlyThroughAnOpenSessionWithControl() = runBlocking<Unit> {
-        assertFalse(mirror.send("A", ControlMessage.ExpandNotificationPanel), "no window open")
+        assertFalse(mirror.send("A", ControlMessage.ExpandNotificationPanel, InputSender.Agent("T")), "no window open")
         controller.open("A")
-        assertTrue(mirror.send("A", ControlMessage.ExpandNotificationPanel))
-        assertFalse(mirror.send("B", ControlMessage.ExpandNotificationPanel), "another phone's window isn't open")
+        assertTrue(mirror.send("A", ControlMessage.ExpandNotificationPanel, InputSender.Agent("T")))
+        assertFalse(mirror.send("B", ControlMessage.ExpandNotificationPanel, InputSender.Agent("T")), "another phone's window isn't open")
         controller.closeAll()
-        assertFalse(mirror.send("A", ControlMessage.ExpandNotificationPanel), "the window closed")
+        assertFalse(mirror.send("A", ControlMessage.ExpandNotificationPanel, InputSender.Agent("T")), "the window closed")
     }
 
     @Test
     fun noControlSendsNothing() = runBlocking<Unit> {
         options = OptionValues(mapOf("no-control" to null))
         controller.open("A")
-        assertFalse(mirror.send("A", ControlMessage.ExpandNotificationPanel))
+        assertFalse(mirror.send("A", ControlMessage.ExpandNotificationPanel, InputSender.Agent("T")))
     }
 }

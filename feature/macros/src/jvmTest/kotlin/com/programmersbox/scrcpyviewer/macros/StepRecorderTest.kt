@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.macros
 
+import com.programmersbox.scrcpyviewer.scrcpy.InputSender
+
 import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.actions.macros.Key
 import com.programmersbox.scrcpyviewer.actions.macros.LongPress
@@ -181,5 +183,16 @@ class StepRecorderTest {
         tap(540, 1000, 1000, 1, null)
         tap(540, 500, 2000, 1, null)
         assertEquals(3, rec.steps.value.size)
+    }
+
+    @Test
+    fun stepsKeepTheirStartAndSender() {
+        rec.onSent(touch(0, 540, 1170), 100, 0, null, InputSender.Macro)
+        rec.onSent(touch(1, 540, 1170), 150, 0, null, InputSender.Macro)
+        rec.onSent(ControlMessage.BackOrScreenOn(0), 400, 0, null, InputSender.You)
+        rec.finish(500)
+        assertEquals(listOf(StepInfo(100, InputSender.Macro), StepInfo(400, InputSender.You)), rec.info)
+        rec.undo()
+        assertEquals(1, rec.info.size)
     }
 }
