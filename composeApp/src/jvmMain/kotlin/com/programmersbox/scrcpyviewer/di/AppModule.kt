@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.di
 
+import com.programmersbox.scrcpyviewer.agent.ChangeLevel
+import com.programmersbox.scrcpyviewer.agent.withLevel
 import com.programmersbox.scrcpyviewer.skins.SkinInbox
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinImageMiddleAverage
@@ -293,6 +295,32 @@ class AdbModule {
     fun deviceTracker(client: AdbClient, scope: AppScope, telemetry: Telemetry): DeviceTracker =
         DeviceTracker(client, scope, telemetry = telemetry)
 
+    /**
+     * Radios a Whole phone Offline turned off and the app never turned back on (it died, or the phone left before
+     * the restore): each phone with an entry gets them back each time it comes online, unless a window in this run
+     * still holds them off on purpose. A failed try is tried again the next time the phone comes back.
+     */
+    @Singleton(createdAtStart = true)
+    fun radioRepair(@Provided dataDir: DataDir, tracker: DeviceTracker, client: AdbClient, scope: AppScope): com.programmersbox.scrcpyviewer.capture.RadioRepair {
+        val repair = com.programmersbox.scrcpyviewer.capture.RadioRepair(dataDir.path.resolve("network-radios.json"))
+        scope.launch {
+            // The serials online at the last update: a phone that comes back online is tried again.
+            var online = emptySet<String>()
+            tracker.devices.collect { devices ->
+                val now = devices.filter { it.state == com.programmersbox.scrcpyviewer.adb.DeviceState.Device }.map { it.serial }.toSet()
+                val arrived = now - online
+                online = now
+                for (d in devices.filter { it.serial in arrived }) {
+                    if (repair.pending(d.serial) == null) continue
+                    if (com.programmersbox.scrcpyviewer.capture.RadiosAtExit.holds(d.serial)) continue
+                    val shell = com.programmersbox.scrcpyviewer.adb.ShellRunner(client, d.serial)
+                    launch { runCatching { repair.repair(d.serial, com.programmersbox.scrcpyviewer.capture.AdbPhoneRadios { shell.run(it).output }) } }
+                }
+            }
+        }
+        return repair
+    }
+
     /** The device selected on the Devices screen; Presets applies to it. Never an emulator still booting. */
     @Singleton(binds = [SelectedDevice::class])
     fun deviceSelection(tracker: DeviceTracker, launcher: EmulatorLauncher, scope: AppScope): DeviceSelection =
@@ -533,10 +561,16 @@ class AgentModule {
         sessionOf = { serial -> mirrors.value.sessionKind(serial)?.wire },
     )
 
-    /** Off / Ask me / Allow for agent control; the mirror window's banner takes grants back through it. */
+    /**
+     * Each change tool's Off / Ask / Allow for agent control; the mirror window's banner takes grants back through it,
+     * and a prompt's "Always allow" sets the tool to Allow here.
+     */
     @Singleton
     fun permissionGate(windows: DeviceWindows, settings: AppSettings, notices: ControlNotices, board: AgentBoard): PermissionGate =
-        PermissionGate({ settings.settings.value.agent }, windows, events = notices + board)
+        PermissionGate(
+            { settings.settings.value.agent }, windows, events = notices + board,
+            alwaysAllow = { s -> settings.update { it.copy(agent = it.agent.withLevel(s, ChangeLevel.Allow)) } },
+        )
 
     /** The gate as the mirror window sees it (its banner's Take back). */
     @Singleton

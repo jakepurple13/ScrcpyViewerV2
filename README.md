@@ -120,6 +120,16 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
   - **Work with the list:** search and the filters fade and slide the rows into place. **Copy as cURL** repeats one
     request in a terminal. **Save all as HAR** exports the list for other tools. **Open in new window** gives each
     watched app its own window. **Clear** empties only the window you press it in.
+  - **Network conditions:** press **Conditions** in the bar to see how the app behaves on a bad network. Pick
+    **Slow 3G**, **Fast 3G**, **Lossy Wi-Fi**, **Offline**, or **Custom** (latency, download, upload and loss
+    sliders). The condition covers every app the window captures, and stays when you stop and restart capture. It
+    only shapes traffic while capture runs. Each row shows the time the condition added (**+544**), the
+    **Timing** tab shows the same time as a striped phase, and a lossy condition marks an app's retries. **Offline**
+    cuts only the captured apps by default. **Whole phone** also turns off Wi-Fi and mobile data. It needs a USB
+    connection, because turning off Wi-Fi would cut a Wi-Fi debugging connection. Turning the condition off brings
+    the radios back. So does closing the window or quitting the app, and the next launch repairs them after a crash.
+    While a condition is on, an amber strip (red for Offline) sits under the bar, and a chip names it in the mirror
+    window's title bar. Every mirror window starts at **Normal**.
   - **What the companion can reach:** only the apps you watch go through it, and it never connects to services on
     your computer (requests to `localhost` or the computer's own addresses are blocked and say so).
   - **Settings › Network capture:**
@@ -206,15 +216,23 @@ the running app.
   Restart the tool (or start a new session) after adding it.
 - **What agents can do** (Settings › AI):
   - **Read captures** is always allowed while agent access is on.
-  - **Start, stop and pick apps:** **Off** (agents only read), **Ask me** (the default: the first time a tool wants
-    control, the mirror window asks you; **Allow** lasts until you close the window or press Stop, **Don't allow** keeps it from
-    asking again for a minute) or **Allow** (no question).
-  - **Watch every app (All apps)** (off by default): lets an agent switch the capture to the whole phone. Under Ask me
+  - **Each tool that changes something is Off, Ask or Allow.** **Off**: agents can't use it. **Ask**: the first
+    time a tool wants to change something, the mirror window (or a notification, for a background session) asks you;
+    **Allow** lasts until you close the window or press Stop, **Always allow** also sets that tool to Allow, and
+    **Don't allow** keeps it from asking again for a minute. **Allow**: no question.
+    New installs start with every change tool at Allow, except **Open, stop and reset apps** (Ask), **Watch every
+    app** (Off) and **Offline for the whole phone** (Off). An install from before keeps its settings: tools that were on take its old Ask me or Allow.
+    **All ask** and **All allow** on the Overview tab set every tool that isn't Off at once, with Undo.
+  - **Watch every app (All apps)** (Off by default): lets an agent switch the capture to the whole phone. At Ask
     you confirm it. An agent that has no control yet and asks for All apps gets one prompt, not two: allowing it
     gives control and the whole phone together.
-    Under Allow it switches without asking, for hands-off test runs.
+    At Allow it switches without asking, for hands-off test runs.
   - **Clear and save captures** (on by default): lets an agent clear its list and save a HAR file to Downloads.
     Clearing only hides rows from that agent; your Network tab keeps them.
+  - **Set network conditions** (Allow by default): lets an agent put Slow 3G, Fast 3G, Lossy Wi-Fi, Offline or
+    custom numbers on a phone while it captures. The strip in the Network tab names the agent that set it. The
+    condition ends when the agent's session ends, unless you changed it since. **Offline for the whole phone**
+    (Off by default) also lets it turn off the phone's Wi-Fi and mobile data, over USB only.
 
   Letting go is always allowed, even with control Off or right after you pressed Don't allow: an agent can always
   stop, drop apps from its list or switch back to Picked apps, and **Take back** always works.

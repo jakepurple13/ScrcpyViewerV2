@@ -45,11 +45,12 @@ class UdpRelayTest {
 
     // ---- helpers ----
 
-    private fun proxy(policy: UpstreamPolicy) = CaptureProxy(
+    private fun proxy(policy: UpstreamPolicy, shaper: Shaper = Shaper()) = CaptureProxy(
         ca = CertAuthority(Files.createTempDirectory("udp-ca")),
         scope = scope,
         onExchange = { latest[it.id] = it },
         upstreamPolicy = policy,
+        shaper = shaper,
     ).also { p -> closers += AutoCloseable { p.close() } }
 
     private fun router(
@@ -59,8 +60,9 @@ class UdpRelayTest {
         resolver: () -> InetAddress? = ::computerResolver,
         lookup: (String) -> Array<InetAddress> = InetAddress::getAllByName,
         names: NameMap = NameMap(),
+        shaper: Shaper = Shaper(),
     ): FlowRouter {
-        val p = proxy(policy)
+        val p = proxy(policy, shaper)
         return FlowRouter(
             p, serial = serial, resolver = resolver, names = names,
             udp = UdpRelay(p, serial, emulatorHostAccess = false, resolver = resolver, names = names, limits = limits, lookup = lookup),
@@ -378,5 +380,39 @@ class UdpRelayTest {
         assertEquals(EmulatorMapping.Blocked, specialMapping("R5CX", false, tunDns, 853) { resolver })
         assertEquals(EmulatorMapping.NoResolver, specialMapping("R5CX", false, tunDns, 53) { null })
         assertEquals(EmulatorMapping.None, specialMapping("R5CX", false, InetAddress.getByName("198.18.0.3"), 53) { resolver })
+    }
+
+    @Test
+    fun lossAndOfflineDropDatagrams() {
+        val (port, got) = udpServer()
+        val shaper = Shaper(random = { 0.0 })
+        val app = open(router(shaper = shaper))
+        app.send(dst(port), "one".toByteArray())
+        assertContentEquals("one".toByteArray(), app.receive()!!.data)
+        shaper.condition = NetworkCondition(ConditionPreset.Custom, lossPercent = 50)
+        app.send(dst(port), "lost".toByteArray())
+        Thread.sleep(300)
+        assertEquals(1, got.get(), "the lost datagram never left")
+        shaper.condition = NetworkCondition.of(ConditionPreset.Offline)
+        app.send(dst(port), "offline".toByteArray())
+        Thread.sleep(300)
+        assertEquals(1, got.get())
+        shaper.condition = NetworkCondition.Normal
+        app.send(dst(port), "back".toByteArray())
+        assertContentEquals("back".toByteArray(), app.receive()!!.data)
+    }
+
+    @Test
+    fun aBurstOfDatagramsWaitsTogether() {
+        val (port, got) = udpServer()
+        val shaper = Shaper().apply { condition = NetworkCondition.custom(400, 20000, 20000, 0) }
+        val app = open(router(shaper = shaper))
+        val start = System.nanoTime()
+        repeat(10) { app.send(dst(port), "b$it".toByteArray()) }
+        repeat(10) { assertNotNull(app.receive()) }
+        val ms = (System.nanoTime() - start) / 1_000_000
+        // 200 ms up and 200 ms down each; one after another would be 4 s.
+        assertTrue(ms < 2_000, "10 datagrams took $ms ms")
+        assertEquals(10, got.get())
     }
 }

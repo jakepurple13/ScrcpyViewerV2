@@ -139,6 +139,7 @@ class AgentCaptures(
                 companion = companionName(st.companion), tunnelAvailable = st.tunnelAvailable, countsByKind = counts,
                 stored = rows.size, refusedFromOtherApps = st.unattributed, bodiesDropped = st.droppedBodies,
                 notices = notices(st),
+                conditions = ConditionDto.of(c.conditionState.value),
             ),
         )
     }
@@ -345,6 +346,7 @@ class AgentCaptures(
             bytesDown = e.bytesDown,
             error = e.error,
             pending = e.timing.totalMs == null,
+            addedMs = e.timing.addedMs,
         )
     }
 
@@ -396,7 +398,7 @@ class AgentCaptures(
             responseHeaders = if (Part.Headers in parts) mask.headers(e.responseHeaders).map { HeaderDto(it.first, it.second) } else null,
             requestBody = reqBody,
             responseBody = resBody,
-            timing = if (Part.Timing in parts) e.timing.let { TimingDto(it.connectMs, it.tlsMs, it.ttfbMs, it.totalMs) } else null,
+            timing = if (Part.Timing in parts) e.timing.let { TimingDto(it.connectMs, it.tlsMs, it.ttfbMs, it.totalMs, it.addedMs) } else null,
             wsMessages = ws,
             mqttPackets = mqtt,
             mqttDropped = e.mqttDropped.takeIf { mqtt != null && it > 0 },

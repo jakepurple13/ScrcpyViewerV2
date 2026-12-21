@@ -223,4 +223,38 @@ class NetworkNarrowTest {
             }
         }
     }
+
+    @Test
+    fun `the conditions button, picker and strip fit at every width`() {
+        for (w in windows) onEdt {
+            val r = NetRig().watching()
+            try {
+                r.controller.setCondition(
+                    com.programmersbox.scrcpyviewer.capture.NetworkCondition.of(com.programmersbox.scrcpyviewer.capture.ConditionPreset.Slow3G),
+                )
+                val d = netScene(r, w)
+                d.settle(r)
+                d.assertShown("Network conditions: Slow 3G", w, "button at $w")
+                d.assertShown("Turn off", w, "strip at $w")
+                d.assertShown("Change", w, "strip at $w")
+                d.assertNoShortTexts("strip at $w")
+                d.click("Change")
+                d.settle(r)
+                d.assertShown("Done", w, "picker at $w")
+                d.assertShown("Normal", w, "picker at $w")
+                d.assertShown("Slow 3G", w, "picker at $w")
+                assertTrue(
+                    d.placed().any { it.config.contains(SemanticsProperties.HorizontalScrollAxisRange) },
+                    "the tiles scroll sideways at $w",
+                )
+                d.assertNoShortTexts("picker at $w")
+                d.key(Key.Escape)
+                d.settle(r)
+                assertTrue(!d.shown("Done", w), "Esc closes the picker at $w")
+                d.scene.close()
+            } finally {
+                r.close()
+            }
+        }
+    }
 }

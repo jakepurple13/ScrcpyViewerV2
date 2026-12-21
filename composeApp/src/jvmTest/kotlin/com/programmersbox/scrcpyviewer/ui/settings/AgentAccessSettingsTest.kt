@@ -30,7 +30,10 @@ import com.programmersbox.scrcpyviewer.agent.AgentSwitch
 import com.programmersbox.scrcpyviewer.agent.SwitchKind
 import com.programmersbox.scrcpyviewer.agent.withGroup
 import com.programmersbox.scrcpyviewer.agent.withSwitch
-import com.programmersbox.scrcpyviewer.agent.ChangeMode
+import com.programmersbox.scrcpyviewer.agent.ChangeLevel
+import com.programmersbox.scrcpyviewer.agent.level
+import com.programmersbox.scrcpyviewer.agent.withAllChanges
+import com.programmersbox.scrcpyviewer.agent.withLevel
 import com.programmersbox.scrcpyviewer.agent.AgentSession
 import com.programmersbox.scrcpyviewer.agent.AgentSettings
 import com.programmersbox.scrcpyviewer.agent.AgentToolConfigs
@@ -141,7 +144,7 @@ class AgentAccessSettingsTest {
     @Test
     fun theOtherSwitchesPersist() {
         val vm = vm()
-        vm.setAgentChangeMode(ChangeMode.Allow)
+        vm.setAllAgentChanges(ChangeLevel.Allow)
         vm.setAgentSwitch(AgentSwitch.AllApps, true)
         vm.setAgentSwitch(AgentSwitch.ClearSave, false)
         vm.setAgentHideSecrets(false)
@@ -150,10 +153,8 @@ class AgentAccessSettingsTest {
         vm.setAgentPortFallback(false)
         vm.setAgentNotifyControl(false)
         assertEquals(
-            AgentSettings(
-                changeMode = ChangeMode.Allow, switches = mapOf("all_apps" to true, "clear_save" to false), hideSecrets = false,
-                bodyLimitKb = 256, portFallback = false, notifyControl = false,
-            ),
+            AgentSettings(hideSecrets = false, bodyLimitKb = 256, portFallback = false, notifyControl = false)
+                .withAllChanges(ChangeLevel.Allow).withSwitch(AgentSwitch.AllApps, true).withSwitch(AgentSwitch.ClearSave, false),
             settings.settings.value.agent,
         )
     }
@@ -428,6 +429,20 @@ class AgentAccessSettingsTest {
         "no switch row for ${s.title}",
     )
 
+    /** The [l] segment of [s]'s Off / Ask / Allow. */
+    private fun SceneDriver.segment(s: AgentSwitch, l: ChangeLevel): SemanticsNode = assertNotNull(
+        nodes().firstOrNull { it.described("${s.title}: ${l.name}") && SemanticsActions.OnClick in it.config },
+        "no ${l.name} for ${s.title}",
+    )
+
+    /** The level [s]'s row shows selected. */
+    private fun SceneDriver.level(s: AgentSwitch): ChangeLevel = assertNotNull(
+        ChangeLevel.entries.firstOrNull { l ->
+            nodes().any { it.described("${s.title}: ${l.name}") && it.config.getOrNull(SemanticsProperties.Selected) == true }
+        },
+        "no level selected for ${s.title}",
+    )
+
     private fun SceneDriver.click(label: String) {
         val node = assertNotNull(nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.has(label) }, "no $label to click")
         node.config[SemanticsActions.OnClick].action?.invoke()
@@ -459,8 +474,8 @@ class AgentAccessSettingsTest {
         assertTrue(shown("Listening on 127.0.0.1:47321 · 2 tools connected"))
         // Overview.
         for (label in listOf(
-            "Tools on", "21 of 22", "Server", "Listening", "AI tools", "2 connected", "When an agent wants to change something",
-            "Ask me", "Allow", "Preview the prompt", "Claude Code", "Gemini CLI", "Codex", "Grok CLI", "Add to an AI tool…",
+            "Tools on", "22 of 24", "Server", "Listening", "AI tools", "2 connected", "Set every change tool at once",
+            "All ask", "All allow", "Preview the prompt", "Claude Code", "Gemini CLI", "Codex", "Grok CLI", "Add to an AI tool…",
             "Copy settings", "Recent activity", "Disconnect all",
         )) {
             assertTrue(shown(label), "Overview: $label")
@@ -468,9 +483,10 @@ class AgentAccessSettingsTest {
         for (label in listOf("Read captures", "Access key", "Hide secrets")) assertFalse(shown(label), "not on Overview: $label")
         tab("Network")
         for (label in listOf(
-            "Network capture", "4 of 5 on", "Read captures", "Start, stop and pick apps", "Watch every app", "Clear and save captures",
-            "Copy as curl or mosquitto_pub", "Reads", "Private data", "Asks first", "What agents see in captures", "Hide secrets",
+            "Network capture", "1 allowed · 3 on · 1 off", "Read captures", "Start, stop and pick apps", "Watch every app",
+            "Clear and save captures", "Copy as curl or mosquitto_pub", "Reads", "Private data", "Changes", "What agents see in captures", "Hide secrets",
             "Authorization", "?api_key", "Largest body an agent reads", "64 KB",
+            "Network conditions",
         )) {
             assertTrue(shown(label), "Network: $label")
         }
@@ -489,7 +505,7 @@ class AgentAccessSettingsTest {
             tab("Network")
             assertEquals(ToggleableState.Indeterminate, groupSwitch().config[SemanticsProperties.ToggleableState])
             // Watch every app starts off, and Copy as curl is off here.
-            assertTrue(shown("3 of 5 on"))
+            assertTrue(shown("1 allowed · 2 on · 2 off"))
             assertEquals(ToggleableState.Off, toolSwitch(AgentSwitch.Export).config[SemanticsProperties.ToggleableState])
             assertEquals(ToggleableState.On, toolSwitch(AgentSwitch.CaptureRead).config[SemanticsProperties.ToggleableState])
         }
@@ -500,7 +516,7 @@ class AgentAccessSettingsTest {
         val allOn = on.copy(agent = on.agent.withGroup(AgentGroup.Capture, true))
         scene({ SettingsUiState(settings = allOn, agent = listening) }) {
             tab("Network")
-            assertTrue(shown("All 5 on"))
+            assertTrue(shown("1 allowed · 1 asks · 3 on"), "Watch every app comes on at Ask, never past it")
             assertEquals(ToggleableState.On, groupSwitch().config[SemanticsProperties.ToggleableState])
         }
         val allOff = on.copy(agent = on.agent.withGroup(AgentGroup.Capture, false))
@@ -509,9 +525,12 @@ class AgentAccessSettingsTest {
             assertTrue(shown("All off"))
             assertEquals(ToggleableState.Off, groupSwitch().config[SemanticsProperties.ToggleableState])
         }
-        assertEquals("All 4 on", groupCountText(4, 4))
-        assertEquals("2 of 3 on", groupCountText(2, 3))
-        assertEquals("All off", groupCountText(0, 3))
+        assertEquals("All 4 on", groupCountText(emptyList(), 4, 0))
+        assertEquals("2 of 3 on", groupCountText(emptyList(), 2, 1))
+        assertEquals("All off", groupCountText(emptyList(), 0, 3))
+        assertEquals("2 allowed · 2 on · 1 off", groupCountText(listOf(ChangeLevel.Allow, ChangeLevel.Allow, ChangeLevel.Off), 2, 0))
+        assertEquals("1 asks · 1 on", groupCountText(listOf(ChangeLevel.Ask), 1, 0))
+        assertEquals("All off", groupCountText(listOf(ChangeLevel.Off), 0, 2))
     }
 
     @Test
@@ -537,10 +556,45 @@ class AgentAccessSettingsTest {
         val calls = mutableListOf<Pair<AgentSwitch, Boolean>>()
         scene({ SettingsUiState(settings = on, agent = listening) }, SettingsActions(onAgentSwitch = { s, v -> calls += s to v })) {
             tab("Network")
-            toolSwitch(AgentSwitch.AllApps).config[SemanticsActions.OnClick].action?.invoke()
             toolSwitch(AgentSwitch.ClearSave).config[SemanticsActions.OnClick].action?.invoke()
-            assertEquals(listOf(AgentSwitch.AllApps to true, AgentSwitch.ClearSave to false), calls)
+            assertEquals(listOf(AgentSwitch.ClearSave to false), calls)
         }
+    }
+
+    @Test
+    fun `a change row is Off, Ask or Allow`() {
+        val calls = mutableListOf<Pair<AgentSwitch, ChangeLevel>>()
+        var state by mutableStateOf(SettingsUiState(settings = on, agent = listening))
+        scene({ state }, SettingsActions(onAgentLevel = { s, l -> calls += s to l })) {
+            tab("Network")
+            assertEquals(ChangeLevel.Allow, level(AgentSwitch.CaptureControl))
+            assertEquals(ChangeLevel.Off, level(AgentSwitch.AllApps))
+            segment(AgentSwitch.AllApps, ChangeLevel.Ask).config[SemanticsActions.OnClick].action?.invoke()
+            assertEquals(listOf(AgentSwitch.AllApps to ChangeLevel.Ask), calls)
+            state = state.copy(settings = on.copy(agent = on.agent.withLevel(AgentSwitch.CaptureControl, ChangeLevel.Ask)))
+            frames(60)
+            assertEquals(ChangeLevel.Ask, level(AgentSwitch.CaptureControl))
+        }
+    }
+
+    @Test
+    fun `All allow sets every change tool that isn't Off, and Undo puts the levels back`() {
+        val calls = mutableListOf<ChangeLevel>()
+        scene({ SettingsUiState(settings = on, agent = listening) }, SettingsActions(onAgentAllChanges = { calls += it })) {
+            click("All allow")
+            click("All ask")
+            assertEquals(listOf(ChangeLevel.Allow, ChangeLevel.Ask), calls)
+        }
+        val vm = vm()
+        vm.setAgentLevel(AgentSwitch.Input, ChangeLevel.Off)
+        vm.setAgentLevel(AgentSwitch.LogcatClear, ChangeLevel.Ask)
+        val before = settings.settings.value.agent.changeLevels
+        val previous = vm.setAllAgentChanges(ChangeLevel.Allow)
+        assertEquals(before, previous)
+        assertEquals(ChangeLevel.Off, settings.settings.value.agent.level(AgentSwitch.Input))
+        assertEquals(ChangeLevel.Allow, settings.settings.value.agent.level(AgentSwitch.LogcatClear))
+        vm.restoreAgentLevels(previous)
+        assertEquals(before, settings.settings.value.agent.changeLevels)
     }
 
     @Test
@@ -548,28 +602,17 @@ class AgentAccessSettingsTest {
         val migrated = AgentSettings(enabled = true, key = "sv_x", control = com.programmersbox.scrcpyviewer.agent.AgentControl.Off).normalized()
         scene({ SettingsUiState(settings = Settings(agent = migrated), agent = listening) }) {
             tab("Network")
-            assertEquals(ToggleableState.Off, toolSwitch(AgentSwitch.CaptureControl).config[SemanticsProperties.ToggleableState])
-            assertEquals(ToggleableState.Off, toolSwitch(AgentSwitch.AllApps).config[SemanticsProperties.ToggleableState])
+            assertEquals(ChangeLevel.Off, level(AgentSwitch.CaptureControl))
+            assertEquals(ChangeLevel.Off, level(AgentSwitch.AllApps))
             assertEquals(ToggleableState.On, toolSwitch(AgentSwitch.CaptureRead).config[SemanticsProperties.ToggleableState])
         }
     }
 
     @Test
-    fun `changes tag follows the change mode`() {
-        assertEquals("Reads", kindTag(SwitchKind.Reads, ChangeMode.Ask))
-        assertEquals("Private data", kindTag(SwitchKind.PrivateData, ChangeMode.Allow))
-        assertEquals("Asks first", kindTag(SwitchKind.Changes, ChangeMode.Ask))
-        assertEquals("Changes the phone", kindTag(SwitchKind.Changes, ChangeMode.Allow))
-        var state by mutableStateOf(SettingsUiState(settings = on, agent = listening))
-        scene({ state }) {
-            tab("Network")
-            assertTrue(shown("Asks first"))
-            assertFalse(shown("Changes the phone"))
-            state = state.copy(settings = on.copy(agent = on.agent.copy(changeMode = ChangeMode.Allow)))
-            frames(60)
-            assertTrue(shown("Changes the phone"))
-            assertFalse(shown("Asks first"))
-        }
+    fun `a change tool's tag says Changes`() {
+        assertEquals("Reads", kindTag(SwitchKind.Reads))
+        assertEquals("Private data", kindTag(SwitchKind.PrivateData))
+        assertEquals("Changes", kindTag(SwitchKind.Changes))
     }
 
     @Test
@@ -601,38 +644,21 @@ class AgentAccessSettingsTest {
         scene({ SettingsUiState(settings = on, agent = listening) }) {
             tab("Phone")
             for (label in listOf(
-                "Reads", "only looks.", "Private data", "can show private things.", "Asks first",
-                "changes the phone, after you allow it.",
+                "Reads", "only looks.", "Private data", "can show private things.", "Changes",
+                "changes the phone. Each one is Off, Ask or Allow.",
             )) {
                 assertTrue(shown(label), "legend: $label")
             }
             for (g in listOf(AgentGroup.Logs, AgentGroup.Screen, AgentGroup.Apps, AgentGroup.Files, AgentGroup.Device, AgentGroup.QuickActions)) {
                 assertTrue(shown(g.title), "group ${g.title}")
             }
-            assertTrue(shown("All 2 on"), "the Logs count")
+            assertTrue(shown("1 allowed · 2 on"), "the Logs count")
             assertTrue(shown("Read logcat"), "the first group starts open")
             assertTrue(shown("Bug reports"))
             assertFalse(shown("Screen layout"), "the other groups start closed")
             assertFalse(shown("See your quick actions"))
             assertFalse(shown("Read captures"), "Network's tools stay on Network")
         }
-
-    @Test
-    fun `the legend's change tag and line follow the change mode`() {
-        var state by mutableStateOf(SettingsUiState(settings = on, agent = listening))
-        scene({ state }) {
-            tab("Phone")
-            assertTrue(shown("Asks first"))
-            assertTrue(shown("changes the phone, after you allow it."))
-            assertFalse(shown("Changes the phone"))
-            state = state.copy(settings = on.copy(agent = on.agent.copy(changeMode = ChangeMode.Allow)))
-            frames(60)
-            assertTrue(shown("Changes the phone"))
-            assertTrue(shown("goes ahead without asking."))
-            assertFalse(shown("Asks first"))
-            assertFalse(shown("changes the phone, after you allow it."))
-        }
-    }
 
     @Test
     fun `the Phone group switch flips its tools`() {
@@ -648,7 +674,7 @@ class AgentAccessSettingsTest {
         val some = on.copy(agent = on.agent.withSwitch(AgentSwitch.BugReports, false))
         scene({ SettingsUiState(settings = some, agent = listening) }, actions) {
             tab("Phone")
-            assertTrue(shown("2 of 3 on"))
+            assertTrue(shown("1 allowed · 1 on · 1 off"))
             assertEquals(ToggleableState.Indeterminate, groupSwitch(AgentGroup.Logs).config[SemanticsProperties.ToggleableState])
             assertEquals(ToggleableState.Off, toolSwitch(AgentSwitch.BugReports).config[SemanticsProperties.ToggleableState])
             groupSwitch(AgentGroup.Logs).config[SemanticsActions.OnClick].action?.invoke()
@@ -669,10 +695,10 @@ class AgentAccessSettingsTest {
             repeat(12) {
                 frame()
                 assertTrue(text("Access key").isEmpty(), "frame ${it + 1}: Connection is not composed")
-                assertTrue(text("When an agent wants to change something").isNotEmpty(), "frame ${it + 1}: Overview")
+                assertTrue(text("Set every change tool at once").isNotEmpty(), "frame ${it + 1}: Overview")
             }
             frames(90)
-            assertTrue(shown("When an agent wants to change something"))
+            assertTrue(shown("Set every change tool at once"))
             assertFalse(shown("Access key"))
         }
     }
@@ -701,8 +727,8 @@ class AgentAccessSettingsTest {
 
     @Test
     fun `preview the prompt shows the real prompt and changes nothing`() {
-        val modes = mutableListOf<ChangeMode>()
-        scene({ SettingsUiState(settings = on, agent = listening) }, SettingsActions(onAgentChangeMode = { modes += it })) {
+        val modes = mutableListOf<ChangeLevel>()
+        scene({ SettingsUiState(settings = on, agent = listening) }, SettingsActions(onAgentAllChanges = { modes += it })) {
             click("Preview the prompt")
             val prompt = agentPromptPreview()
             assertTrue(shown(prompt.title), prompt.title)
@@ -760,10 +786,14 @@ class AgentAccessSettingsTest {
     }
 
     @Test
-    fun controlDefaultsToAskMe() = scene({ SettingsUiState(settings = on, agent = listening) }) {
-        val selected = nodes().filter { it.config.getOrNull(SemanticsProperties.Selected) == true }
-        assertTrue(selected.any { it.has("Ask me") }, "Ask me is selected")
-        assertFalse(selected.any { it.has("Allow") && !it.has("Ask me") }, "Allow is not")
+    fun `change tools start at Allow, apps at Ask and Watch every app Off`() = scene({ SettingsUiState(settings = on, agent = listening) }) {
+        tab("Network")
+        assertEquals(ChangeLevel.Allow, level(AgentSwitch.CaptureControl))
+        assertEquals(ChangeLevel.Off, level(AgentSwitch.AllApps))
+        tab("Phone")
+        assertNotNull(nodes().firstOrNull { it.described("Show Apps tools") }).config[SemanticsActions.OnClick].action?.invoke()
+        frames(60)
+        assertEquals(ChangeLevel.Ask, level(AgentSwitch.AppControl))
     }
 
     @Test

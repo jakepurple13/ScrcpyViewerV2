@@ -529,6 +529,7 @@ fun MirrorWindow(
     // The chip's Stop is the window's own stop: AgentRecordings sees the recording end and clears the chip.
     val stopAgentRecording = remember(session) { { if (session.recording.value != null) session.stopRecording() } }
     val agentStrip = rememberAgentStrip(quickActions.network, reduceMotion, stopAgentRecording)
+    val conditionChip = rememberConditionChip(quickActions.network, reduceMotion)
     val followRings = remember(session) { ClickIndicator(mapper::displayedRect) }
     FollowedTouchRings(serial, following, followRings, mapper::toView)
 
@@ -678,7 +679,7 @@ fun MirrorWindow(
         },
         titleBar = {
             // The overflow menu's Copy command shows its "Copied" message in the window's snackbar.
-            CompositionLocalProvider(LocalSnackbarHostState provides snackbar) { TopStrip(state, followStrip, arrangeStrip, agentStrip, applyZoom) }
+            CompositionLocalProvider(LocalSnackbarHostState provides snackbar) { TopStrip(state, followStrip, arrangeStrip, agentStrip, conditionChip, applyZoom) }
         },
     ) {
         // Every move, resize, focus and native call on the window goes through this.

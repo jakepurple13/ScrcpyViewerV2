@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import com.programmersbox.scrcpyviewer.agent.mode
 import com.programmersbox.scrcpyviewer.actions.ActionSource
 import com.programmersbox.scrcpyviewer.actions.CustomAction
 import com.programmersbox.scrcpyviewer.actions.OutputTarget
@@ -58,7 +59,7 @@ class ActionRunToolsTest {
         val h = AgentHarness(
             PhoneDeps(adb, { listOf(device) }, null, { Path.of("") }, { Path.of("") }, { actions }, LogcatBuffers { null }, mirror = mirror),
         ).also { harness = it }
-        h.settings = configure(h.settings.copy(changeMode = mode))
+        h.settings = configure(h.settings.mode(mode))
         val port = h.start()
         h.openWindow()
         return h.connect(port, "claude-code")
@@ -216,7 +217,7 @@ class ActionRunToolsTest {
         assertTrue(adb.commands.isEmpty())
         assertEquals(null, h.controller.confirm, "refused before the gate")
         // With its defaults only, it runs as written.
-        h.settings = h.settings.copy(changeMode = ChangeMode.Allow)
+        h.settings = h.settings.mode(ChangeMode.Allow)
         c.call("run_action", "id" to "here").ok()
         assertEquals(listOf(wrapped("cat <<EOF\nhi\nEOF")), adb.commands)
     }
@@ -280,11 +281,11 @@ class ActionRunToolsTest {
         val adb = FakeAgentAdb()
         val c = client(adb) { it.withSwitch(AgentSwitch.RunActions, false) }
         assertEquals(
-            "\"Run quick actions\" is off in Scrcpy Vwr Settings › AI › Phone. Ask the user to turn it on.",
+            "\"Run quick actions\" is Off in Scrcpy Vwr Settings › AI › Phone. Ask the user to set it to Ask or Allow.",
             c.call("run_action", "id" to "wifi", "on" to true).text,
         )
         assertEquals(
-            "\"Run quick actions\" is off in Scrcpy Vwr Settings › AI › Phone. Ask the user to turn it on.",
+            "\"Run quick actions\" is Off in Scrcpy Vwr Settings › AI › Phone. Ask the user to set it to Ask or Allow.",
             c.call("run_action", "id" to "wipe").text,
         )
         assertTrue(adb.commands.isEmpty())

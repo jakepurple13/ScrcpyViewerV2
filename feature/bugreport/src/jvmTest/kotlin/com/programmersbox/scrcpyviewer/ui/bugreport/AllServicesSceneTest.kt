@@ -313,7 +313,11 @@ class AllServicesSceneTest {
             frames(60)
             assertTrue(text("text of dumpstate_log.txt").isEmpty(), "the first pick is not shown")
             assertTrue(text("text of FS/data/anr/anr_1").any { it.shown(1000) }, "the second still shown")
-            // Both picks made their reader: the first was let finish and closed, not left running.
+            // Both picks made their reader: the first was let finish and closed, not left running. The first reader is
+            // made after a 400 ms read that a slow runner stretches, so wait for it rather than a fixed sleep.
+            waitFor("the first pick's reader, closed") {
+                synchronized(made) { made["dumpstate_log.txt"]?.isClosed == true }
+            }
             val readers = synchronized(made) { made.toMap() }
             assertEquals(setOf("dumpstate_log.txt", "FS/data/anr/anr_1"), readers.keys)
             assertTrue(readers.getValue("dumpstate_log.txt").isClosed, "the cancelled pick's reader is closed")

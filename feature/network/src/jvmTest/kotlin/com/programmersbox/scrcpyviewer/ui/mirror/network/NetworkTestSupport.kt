@@ -45,6 +45,9 @@ class NetRig(
     bodyBudget: Long = NetworkController.BODY_BUDGET,
     apps: List<DeviceApp> = listOf(NOTES, CHROME),
     agentTakeBack: (String) -> Unit = {},
+    radios: com.programmersbox.scrcpyviewer.capture.PhoneRadios? = null,
+    onUsb: () -> Boolean = { true },
+    repair: com.programmersbox.scrcpyviewer.capture.RadioRepair? = null,
 ) {
     val scheduler = TestCoroutineScheduler()
     val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(scheduler))
@@ -70,6 +73,9 @@ class NetRig(
         computerName = { "Studio" },
         bodyBudget = bodyBudget,
         agentTakeBack = agentTakeBack,
+        radios = radios,
+        onUsb = onUsb,
+        radioRepair = repair,
     )
 
     init {

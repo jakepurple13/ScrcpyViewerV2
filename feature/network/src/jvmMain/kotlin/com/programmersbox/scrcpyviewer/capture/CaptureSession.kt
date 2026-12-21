@@ -167,6 +167,8 @@ class CaptureSession(
     private val ipv6Upstream: () -> Boolean = { false },
     /** Where refusal log lines go (coalesced by [RefusalLog]); tests read them. */
     refusalSink: (String) -> Unit = { log.log(System.Logger.Level.INFO, it) },
+    /** The phone's network condition, kept by its mirror window across runs; every run's relay shapes through it. */
+    private val shaper: Shaper = Shaper(),
 ) : CaptureControl {
     @Volatile
     private var caLoaded: CertAuthority? = null
@@ -307,7 +309,7 @@ class CaptureSession(
             // Without it capture still works: HTTPS is decrypted only for apps that trust user CAs.
             _rootCaInstalled.value = attempt { setup.installRootCa(ca.caPem(), ca.caHashName(), su) } != null
         }
-        val proxy = CaptureProxy(ca, r.scope, onExchange, ids = exchangeIds, upstreamPolicy = upstreamPolicy).also { r.proxy = it }
+        val proxy = CaptureProxy(ca, r.scope, onExchange, ids = exchangeIds, upstreamPolicy = upstreamPolicy, shaper = shaper).also { r.proxy = it }
         val relay = withContext(Dispatchers.IO) { ServerSocket(0, 50, LOOPBACK) }.also { r.relay = it }
         val router = FlowRouter(proxy, serial, emulatorHostAccessFor(serial, emulatorHostAccess()))
         thread(isDaemon = true, name = "capture-relay-$serial") { acceptLoop(r, relay, proxy, router) }
