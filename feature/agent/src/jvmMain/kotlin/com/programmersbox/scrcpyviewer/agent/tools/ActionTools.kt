@@ -33,7 +33,7 @@ internal fun AgentToolsImpl.actionTools(reg: AgentToolsImpl.Registrar) {
         schema(),
         readOnly = true, switch = AgentSwitch.ActionsList,
     ) {
-        // Macros aren't commands; agents get them with their own tools later.
+        // Macros aren't commands: list_macros lists them.
         val actions = phone.actions().filterNot { it is StepsAction }.map {
             when (it) {
                 is ToggleAction -> ActionDto(it.id, it.name, "toggle", null, it.on, it.off, it.read, emptyList())

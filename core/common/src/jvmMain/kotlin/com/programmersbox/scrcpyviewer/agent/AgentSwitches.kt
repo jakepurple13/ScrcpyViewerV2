@@ -27,6 +27,7 @@ enum class AgentGroup(val title: String, val tab: AgentTab) {
     Files("Files", AgentTab.Phone),
     Device("Device", AgentTab.Phone),
     QuickActions("Quick actions", AgentTab.Phone),
+    Macros("Macros", AgentTab.Phone),
 }
 
 /**
@@ -66,6 +67,8 @@ enum class AgentSwitch(
     DeviceSettings("device_settings", "Change device settings", "Dark mode, font size, animations, stay awake, show taps", SwitchKind.Changes, AgentGroup.Device, true, "change settings on"),
     ActionsList("actions_list", "See your quick actions", "List the quick actions you've made", SwitchKind.Reads, AgentGroup.QuickActions, true),
     RunActions("actions_run", "Run quick actions", "Run the quick actions you've made, toggles included", SwitchKind.Changes, AgentGroup.QuickActions, true, "run quick actions on"),
+    MacrosList("macros_list", "See macros", "List the macros you've recorded and their steps", SwitchKind.Reads, AgentGroup.Macros, true),
+    MacrosPlay("macros_play", "Play macros", "Play the macros you've recorded on a phone", SwitchKind.Changes, AgentGroup.Macros, true, "play macros on"),
 }
 
 /** The old global "Ask me / Allow" for every change; read only to migrate old settings files ([AgentSettings.changeMode]). */

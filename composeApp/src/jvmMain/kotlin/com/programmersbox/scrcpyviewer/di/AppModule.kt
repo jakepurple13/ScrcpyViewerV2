@@ -671,6 +671,7 @@ class AgentModule {
         scope: AppScope,
         windows: DeviceWindows,
         background: BackgroundSessions,
+        macroRunner: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner,
     ): AgentTools {
         val dbCache = dataDir.path.resolve(PhoneDeps.DB_CACHE)
         // db_query's private copies from the last run go at start, off the UI thread, as the Data tab's do.
@@ -698,6 +699,7 @@ class AgentModule {
                 grantedRoot = databaseRoots::granted,
                 dbCacheDir = { dbCache },
                 pushCacheDir = { pushCache },
+                macros = macroRunner,
             ),
             windows = windows,
             sessions = MirrorAgentSessions(mirrors, background) { serial -> deviceName(tracker, serial) },

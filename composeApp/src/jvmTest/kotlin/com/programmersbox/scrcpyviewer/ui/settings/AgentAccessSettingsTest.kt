@@ -649,7 +649,7 @@ class AgentAccessSettingsTest {
             )) {
                 assertTrue(shown(label), "legend: $label")
             }
-            for (g in listOf(AgentGroup.Logs, AgentGroup.Screen, AgentGroup.Apps, AgentGroup.Files, AgentGroup.Device, AgentGroup.QuickActions)) {
+            for (g in listOf(AgentGroup.Logs, AgentGroup.Screen, AgentGroup.Apps, AgentGroup.Files, AgentGroup.Device, AgentGroup.QuickActions, AgentGroup.Macros)) {
                 assertTrue(shown(g.title), "group ${g.title}")
             }
             assertTrue(shown("1 allowed · 2 on"), "the Logs count")
