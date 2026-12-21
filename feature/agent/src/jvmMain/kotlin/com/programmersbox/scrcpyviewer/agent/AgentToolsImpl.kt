@@ -1,12 +1,14 @@
 package com.programmersbox.scrcpyviewer.agent
 
 import androidx.compose.ui.unit.IntSize
+import com.programmersbox.scrcpyviewer.agent.tools.conditionTools
 import com.programmersbox.scrcpyviewer.agent.tools.AgentRecordings
 import com.programmersbox.scrcpyviewer.agent.tools.AgentSessions
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.tools.actionRunTools
 import com.programmersbox.scrcpyviewer.agent.tools.actionTools
 import com.programmersbox.scrcpyviewer.agent.tools.appControlTools
+import com.programmersbox.scrcpyviewer.agent.tools.sendTools
 import com.programmersbox.scrcpyviewer.agent.tools.appTools
 import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
 import com.programmersbox.scrcpyviewer.agent.tools.databaseTools
@@ -175,6 +177,7 @@ class AgentToolsImpl(
         sessionTools(reg)
         appTools(reg)
         appControlTools(reg)
+        sendTools(reg)
         databaseTools(reg)
         fileTools(reg)
         pushTools(reg)
@@ -183,6 +186,7 @@ class AgentToolsImpl(
         actionTools(reg)
         actionRunTools(reg)
         reg.controlTools()
+        conditionTools(reg)
         reg.clearAndSaveTools()
     }
 
@@ -248,6 +252,16 @@ class AgentToolsImpl(
             else -> throw BadArgs("$name must list strings.")
         }
 
+        /** [name] as a list of objects (each field read as text), or null when left out. */
+        fun objects(name: String): List<Map<String, String?>>? = when (val v = args[name]) {
+            null, JsonNull -> null
+            is JsonArray -> v.map { e ->
+                (e as? JsonObject)?.mapValues { (_, f) -> (f as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull }
+                    ?: throw BadArgs("$name must list objects.")
+            }
+            else -> throw BadArgs("$name must list objects.")
+        }
+
         /** The device: [SERIAL], or the only one with a mirror window open when it is left out. */
         fun serial(): String {
             val s = string(SERIAL) ?: return registry.controllers.value.keys.singleOrNull()?.also { device = it }
@@ -278,8 +292,9 @@ class AgentToolsImpl(
             val phrase = changePhrase(switch)
             if (!settings().isOn(switch)) return Gated.Stop(Reply.Refused(switchOff(switch)))
             val phone = serial ?: phoneSerial()
-            return when (val g = gate.allowChange(tool, phone, action, null, phrase = phrase)) {
-                Gate.Allowed -> Gated.Go(phone)
+            return when (val g = gate.allowChange(tool, phone, action, null, switch = switch, phrase = phrase)) {
+                // The user may have turned the switch off while the prompt waited, then pressed Allow.
+                Gate.Allowed -> if (settings().isOn(switch)) Gated.Go(phone) else Gated.Stop(Reply.Refused(switchOff(switch)))
                 is Gate.Refused -> Gated.Stop(Reply.Refused(sessionRefusal(switch, phone, g.message)))
             }
         }
@@ -294,7 +309,8 @@ class AgentToolsImpl(
             if (!settings().isOn(switch)) return Gated.Stop(Reply.Refused(switchOff(switch)))
             val phone = serial ?: phoneSerial()
             return when (val g = gate.askEveryTime(tool, phone, action, phrase)) {
-                Gate.Allowed -> Gated.Go(phone)
+                // The user may have turned the switch off while the prompt waited, then pressed Allow.
+                Gate.Allowed -> if (settings().isOn(switch)) Gated.Go(phone) else Gated.Stop(Reply.Refused(switchOff(switch)))
                 is Gate.Refused -> Gated.Stop(Reply.Refused(sessionRefusal(switch, phone, g.message)))
             }
         }
@@ -308,7 +324,7 @@ class AgentToolsImpl(
 
         /** The refusal [change] would give for [switch] on [serial] in this tool's Don't allow minute, else null; never asks. */
         fun denied(switch: AgentSwitch, serial: String): Reply? =
-            gate.deniedChange(tool, serial, changePhrase(switch))?.let { Reply.Refused(it.message) }
+            gate.deniedChange(tool, serial, switch, changePhrase(switch))?.let { Reply.Refused(it.message) }
 
         /** This tool's Don't allow minute on [serial] outlives the session about to end ([PermissionGate.keepDenial]). */
         fun keepDenial(serial: String) = gate.keepDenial(tool, serial)
@@ -320,12 +336,12 @@ class AgentToolsImpl(
 
         /**
          * Why a change already under way on [serial] must stop, or null to go on: its session ended (its mirror window
-         * closed, or its background session ended), or (under Ask me) the user took back this tool's grant. Checked
-         * between the pieces of a long input.
+         * closed, or its background session ended), or (with [switch] at Ask) the user took back this tool's grant.
+         * Checked between the pieces of a long input.
          */
-        fun interrupted(serial: String): String? = when {
+        fun interrupted(serial: String, switch: AgentSwitch = AgentSwitch.Input): String? = when {
             !phone.mirror.isOpen(serial) || windows.window(serial) == null -> PermissionGate.closed(serial)
-            settings().changeMode == ChangeMode.Ask && !gate.granted(serial, tool) -> PermissionGate.takenBackChange(serial)
+            settings().level(switch) == ChangeLevel.Ask && !gate.granted(serial, tool) -> PermissionGate.takenBackChange(serial)
             else -> null
         }
 
@@ -760,7 +776,7 @@ class AgentToolsImpl(
         }
     }
 
-    private fun missing(serial: String): Reply {
+    internal fun missing(serial: String): Reply {
         val e = captures.missing(serial)
         return Reply.Error(e.message, "$serial · ${e.message.substringBefore('.').take(SUMMARY_CHARS)}")
     }
@@ -806,6 +822,8 @@ class AgentToolsImpl(
             "stop_capture" to "stopped watching",
             "set_apps" to "changed apps",
             "set_mode" to "changed mode",
+            "set_network_conditions" to "set network conditions",
+            "clear_network_conditions" to "cleared network conditions",
             "clear_capture" to "cleared requests",
             "save_har" to "saved a HAR",
             "logcat_query" to "read logcat",
@@ -834,6 +852,9 @@ class AgentToolsImpl(
             "clear_app_data" to "cleared app data",
             "set_permission" to "changed a permission",
             "open_link" to "opened a link",
+            "post_notification" to "posted a notification",
+            "send_broadcast" to "sent a broadcast",
+            "start_activity" to "started an activity",
             "push_file" to "copied a file to the phone",
             "set_device_setting" to "changed a setting",
             "run_action" to "ran a quick action",
@@ -846,14 +867,17 @@ class AgentToolsImpl(
         fun switchLine(s: AgentSwitch): String = "Switch: ${s.title} (Settings › AI › ${s.group.tab.title})."
 
         /** The refusal for a call whose switch [s] is off: names the switch and the tab to find it on. */
-        fun switchOff(s: AgentSwitch): String =
+        fun switchOff(s: AgentSwitch): String = if (s.kind == SwitchKind.Changes) {
+            "\"${s.title}\" is Off in Scrcpy Vwr Settings › AI › ${s.group.tab.title}. Ask the user to set it to Ask or Allow."
+        } else {
             "\"${s.title}\" is off in Scrcpy Vwr Settings › AI › ${s.group.tab.title}. Ask the user to turn it on."
+        }
 
         /** The tool names: the contract with agents and the AI skill. */
         val TOOL_NAMES = listOf(
             "list_devices", "capture_status", "apps_seen", "list_requests", "get_request", "wait_for_request",
             "export_curl", "export_mosquitto_pub", "start_capture", "stop_capture", "set_apps", "set_mode",
-            "clear_capture", "save_har",
+            "clear_capture", "save_har", "set_network_conditions", "clear_network_conditions",
             "logcat_query", "logcat_wait_for",
             "bugreport_start", "bugreport_status", "bugreport_summary",
             "ui_tree", "screenshot", "recording_start", "recording_stop",
@@ -861,6 +885,7 @@ class AgentToolsImpl(
             "list_dir", "pull_file", "device_state", "list_actions",
             "tap", "swipe", "type_text", "press_key",
             "launch_app", "stop_app", "clear_app_data", "set_permission", "open_link",
+            "post_notification", "send_broadcast", "start_activity",
             "push_file", "set_device_setting", "run_action", "logcat_clear",
             "start_session", "stop_session",
         )

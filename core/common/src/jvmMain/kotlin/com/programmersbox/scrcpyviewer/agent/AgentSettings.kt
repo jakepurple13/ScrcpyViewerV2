@@ -12,9 +12,12 @@ enum class AgentControl { Off, Ask, Allow }
 @Serializable
 data class AgentSettings(
     val enabled: Boolean = false,
-    /** Per-tool switches by [AgentSwitch.id]; a missing id means the switch's default. */
+    /** Read and private-data switches by [AgentSwitch.id]; a missing id means the switch's default. */
     val switches: Map<String, Boolean> = emptyMap(),
-    val changeMode: ChangeMode = ChangeMode.Ask,
+    /** Change tools' levels by [AgentSwitch.id]; a missing id means its [defaultLevel], Allow read as [newToolLevel]. */
+    val changeLevels: Map<String, ChangeLevel> = emptyMap(),
+    /** Where a change tool added later starts when its default is Allow: Allow on new installs, the old mode on migrated ones. */
+    val newToolLevel: ChangeLevel = ChangeLevel.Allow,
     /** Where an agent's session runs: asked in its chat, or set here ([SessionMode]). */
     val sessionMode: SessionMode = SessionMode.Ask,
     /** A system notification when an agent takes control of a phone or loses it ([ControlNotices]). */
@@ -26,6 +29,8 @@ data class AgentSettings(
     @EncodeDefault(EncodeDefault.Mode.NEVER) val control: AgentControl? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val allApps: Boolean? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val clearAndSave: Boolean? = null,
+    /** The old global Ask me / Allow, read only to migrate ([migrateLevels]); null afterwards and never written. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val changeMode: ChangeMode? = null,
     val hideSecrets: Boolean = true,
     val extraSecretNames: List<String> = emptyList(),
     val bodyLimitKb: Int = DEFAULT_BODY_LIMIT_KB,
@@ -35,7 +40,7 @@ data class AgentSettings(
     val key: String? = null,
 ) {
     /** Port and body limit back to defaults when a hand-edited file holds an unsupported value. */
-    fun normalized(): AgentSettings = migrateLegacy().copy(
+    fun normalized(): AgentSettings = migrateLegacy().migrateLevels().copy(
         port = if (validPort(port)) port else DEFAULT_PORT,
         bodyLimitKb = if (bodyLimitKb in BODY_LIMITS_KB) bodyLimitKb else DEFAULT_BODY_LIMIT_KB,
     )
@@ -44,7 +49,7 @@ data class AgentSettings(
     private fun migrateLegacy(): AgentSettings {
         if (control == null && allApps == null && clearAndSave == null) return this
         val next = switches.toMutableMap()
-        var mode = changeMode
+        var mode = changeMode ?: ChangeMode.Ask
         when (control) {
             AgentControl.Off -> {
                 mode = ChangeMode.Ask
@@ -58,9 +63,24 @@ data class AgentSettings(
         return copy(switches = next, changeMode = mode, control = null, allApps = null, clearAndSave = null)
     }
 
+    /**
+     * Once, for a file from before levels, which always holds [changeMode] (older builds wrote every default): the
+     * install keeps its settings, so each change tool that was on takes the old mode and one that was off is Off, and
+     * tools added later start at the old mode. A file without it (a new install, or one saved by this build, whose
+     * [changeLevels] may be empty) keeps the new defaults.
+     */
+    private fun migrateLevels(): AgentSettings {
+        if (changeMode == null) return this
+        if (changeLevels.isNotEmpty()) return copy(changeMode = null)
+        val mode = if (changeMode == ChangeMode.Allow) ChangeLevel.Allow else ChangeLevel.Ask
+        val changes = AgentSwitch.entries.filter { it.kind == SwitchKind.Changes }
+        val levels = changes.associate { s -> s.id to if (switches[s.id] ?: s.default) mode else ChangeLevel.Off }
+        return copy(switches = switches - changes.map { it.id }.toSet(), changeLevels = levels, newToolLevel = mode, changeMode = null)
+    }
+
     /** Never includes [key]. */
     override fun toString(): String =
-        "AgentSettings(enabled=$enabled, switches=$switches, changeMode=$changeMode, sessionMode=$sessionMode, notifyControl=$notifyControl, " +
+        "AgentSettings(enabled=$enabled, switches=$switches, changeLevels=$changeLevels, newToolLevel=$newToolLevel, sessionMode=$sessionMode, notifyControl=$notifyControl, " +
             "hideSecrets=$hideSecrets, extraSecretNames=$extraSecretNames, bodyLimitKb=$bodyLimitKb, " +
             "port=$port, portFallback=$portFallback, key=${if (key == null) "null" else "***"})"
 }

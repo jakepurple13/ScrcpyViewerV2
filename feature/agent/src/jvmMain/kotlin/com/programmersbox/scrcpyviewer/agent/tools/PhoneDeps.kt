@@ -91,6 +91,8 @@ class PhoneDeps(
     val home: () -> Path = { Path.of(System.getProperty("user.home")) },
     /** How long `db_query` lets one statement run before stopping it. */
     val dbQueryTimeoutMs: Long = 10_000,
+    /** The Send tab's recent sends: what agents send lands there too, marked with the agent. */
+    val sends: com.programmersbox.scrcpyviewer.send.SendStore? = null,
 ) {
     companion object {
         internal const val UNAVAILABLE = "Phone tools aren't available"

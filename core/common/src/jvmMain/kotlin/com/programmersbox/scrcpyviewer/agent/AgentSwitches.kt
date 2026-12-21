@@ -3,6 +3,9 @@ package com.programmersbox.scrcpyviewer.agent
 /** The title phrase of capture's changes: "Let <tool> control capture?" ([NetConfirm.AgentControl.CAPTURE_PHRASE]). */
 const val AGENT_CAPTURE_PHRASE = "control capture"
 
+/** The title phrase of network conditions: "Let <tool> throttle <device>?" (the device is its object, no "on"). */
+const val AGENT_THROTTLE_PHRASE = "throttle"
+
 /** What a switch lets an agent do. */
 enum class SwitchKind { Reads, PrivateData, Changes }
 
@@ -18,11 +21,13 @@ enum class AgentTab(val title: String) {
 enum class AgentGroup(val title: String, val tab: AgentTab) {
     Logs("Logs and bug reports", AgentTab.Phone),
     Capture("Network capture", AgentTab.Network),
+    Conditions("Network conditions", AgentTab.Network),
     Screen("Screen", AgentTab.Phone),
     Apps("Apps", AgentTab.Phone),
     Files("Files", AgentTab.Phone),
     Device("Device", AgentTab.Phone),
     QuickActions("Quick actions", AgentTab.Phone),
+    Send("Send", AgentTab.Phone),
 }
 
 /**
@@ -41,6 +46,8 @@ enum class AgentSwitch(
     CaptureRead("capture_read", "Read captures", "List, search and open requests; wait for one", SwitchKind.Reads, AgentGroup.Capture, true),
     CaptureControl("capture_control", "Start, stop and pick apps", "Agents watch their own list of apps; yours never changes", SwitchKind.Changes, AgentGroup.Capture, true, AGENT_CAPTURE_PHRASE),
     AllApps("all_apps", "Watch every app", "Capture may switch to the whole phone", SwitchKind.Changes, AgentGroup.Capture, false, AGENT_CAPTURE_PHRASE),
+    NetworkConditions("network_conditions", "Set network conditions", "Slow the captured apps' traffic down, make it lossy or cut it off", SwitchKind.Changes, AgentGroup.Conditions, true, AGENT_THROTTLE_PHRASE),
+    WholePhoneOffline("whole_phone_offline", "Offline for the whole phone", "Turn off the phone's Wi-Fi and mobile data (USB only)", SwitchKind.Changes, AgentGroup.Conditions, false, AGENT_THROTTLE_PHRASE),
     ClearSave("clear_save", "Clear and save captures", "Clear a window’s list or save it as a HAR file", SwitchKind.PrivateData, AgentGroup.Capture, true),
     Export("export", "Copy as curl or mosquitto_pub", "Turn a request into a command", SwitchKind.Reads, AgentGroup.Capture, true),
     LogcatRead("logcat_read", "Read logcat", "Search the phone's log and wait for a line. Logs can hold tokens.", SwitchKind.Reads, AgentGroup.Logs, true),
@@ -59,11 +66,58 @@ enum class AgentSwitch(
     DeviceState("device_state", "Read device state", "Battery, network, language, display and animation settings", SwitchKind.Reads, AgentGroup.Device, true),
     DeviceSettings("device_settings", "Change device settings", "Dark mode, font size, animations, stay awake, show taps", SwitchKind.Changes, AgentGroup.Device, true, "change settings on"),
     ActionsList("actions_list", "See your quick actions", "List the quick actions you've made", SwitchKind.Reads, AgentGroup.QuickActions, true),
+    PostNotifications("post_notification", "Post notifications", "Post a test notification on the phone (it shows as Shell)", SwitchKind.Changes, AgentGroup.Send, true, "post a notification on"),
+    SendBroadcasts("send_broadcast", "Send broadcasts", "Send a broadcast to an app's receiver, with extras. The shell can reach system receivers too.", SwitchKind.Changes, AgentGroup.Send, true, "send a broadcast to"),
+    StartActivities("start_activity", "Start activities", "Start an app's activity with an action, data, flags and extras", SwitchKind.Changes, AgentGroup.Send, true, "start an activity on"),
     RunActions("actions_run", "Run quick actions", "Run the quick actions you've made, toggles included", SwitchKind.Changes, AgentGroup.QuickActions, true, "run quick actions on"),
 }
 
-/** Whether changes ask the user first or go through. */
+/** The old global "Ask me / Allow" for every change; read only to migrate old settings files ([AgentSettings.changeMode]). */
 enum class ChangeMode { Ask, Allow }
+
+/** What an agent may do with one change tool: nothing, ask the user first, or go ahead. */
+enum class ChangeLevel { Off, Ask, Allow }
+
+/**
+ * A Changes switch's level on a new install (null for the other kinds): Allow, but Ask for apps (it can erase an app's
+ * data) and for broadcasts (the shell reaches system receivers), and Off for Watch every app (it reaches past the apps the user picked) and for Offline on the whole phone (it
+ * turns off the phone's radios).
+ */
+val AgentSwitch.defaultLevel: ChangeLevel?
+    get() = when {
+        kind != SwitchKind.Changes -> null
+        this == AgentSwitch.AllApps || this == AgentSwitch.WholePhoneOffline -> ChangeLevel.Off
+        this == AgentSwitch.AppControl || this == AgentSwitch.SendBroadcasts -> ChangeLevel.Ask
+        else -> ChangeLevel.Allow
+    }
+
+private val AgentSwitch.isChange: Boolean get() = kind == SwitchKind.Changes
+
+/** A change tool's level: its stored one, else its default with Allow meaning [AgentSettings.newToolLevel]. */
+fun AgentSettings.level(s: AgentSwitch): ChangeLevel {
+    require(s.isChange) { "${s.id} isn't a Changes switch" }
+    changeLevels[s.id]?.let { return it }
+    val d = requireNotNull(s.defaultLevel)
+    return when {
+        d == ChangeLevel.Allow -> newToolLevel
+        // An install whose new tools start Off gets broadcasts Off too: Ask would be more than it gives any new tool.
+        s == AgentSwitch.SendBroadcasts && newToolLevel == ChangeLevel.Off -> ChangeLevel.Off
+        else -> d
+    }
+}
+
+fun AgentSettings.withLevel(s: AgentSwitch, l: ChangeLevel): AgentSettings {
+    require(s.isChange) { "${s.id} isn't a Changes switch" }
+    return copy(changeLevels = changeLevels + (s.id to l))
+}
+
+/** Every change tool that isn't Off goes to [l] (Overview's All ask and All allow); [AgentSettings.newToolLevel] stays. */
+fun AgentSettings.withAllChanges(l: ChangeLevel): AgentSettings =
+    copy(changeLevels = changeLevels + AgentSwitch.entries.filter { it.isChange && level(it) != ChangeLevel.Off }.associate { it.id to l })
+
+/** Every change tool, Off ones included, at [l]. */
+fun AgentSettings.allLevels(l: ChangeLevel): AgentSettings =
+    copy(changeLevels = changeLevels + AgentSwitch.entries.filter { it.isChange }.associate { it.id to l })
 
 /**
  * Where `start_session` runs a phone: [Ask] has the agent ask the user in its chat; [Window] and [Background] decide
@@ -71,9 +125,25 @@ enum class ChangeMode { Ask, Allow }
  */
 enum class SessionMode(val wire: String) { Ask("ask"), Window("window"), Background("background") }
 
-fun AgentSettings.isOn(s: AgentSwitch): Boolean = switches[s.id] ?: s.default
+/** A read switch is on, or a change tool isn't Off. */
+fun AgentSettings.isOn(s: AgentSwitch): Boolean = if (s.isChange) level(s) != ChangeLevel.Off else switches[s.id] ?: s.default
 
-fun AgentSettings.withSwitch(s: AgentSwitch, on: Boolean): AgentSettings = copy(switches = switches + (s.id to on))
+/**
+ * On for a change tool that is Off gives it its default ([AgentSettings.newToolLevel] for an Allow default, Ask for an
+ * Off one), never more; Ask or Allow stay as they are. Off is Off.
+ */
+fun AgentSettings.withSwitch(s: AgentSwitch, on: Boolean): AgentSettings = when {
+    !s.isChange -> copy(switches = switches + (s.id to on))
+    !on -> withLevel(s, ChangeLevel.Off)
+    level(s) != ChangeLevel.Off -> this
+    else -> withLevel(
+        s,
+        when (s.defaultLevel) {
+            ChangeLevel.Allow -> newToolLevel
+            else -> ChangeLevel.Ask
+        },
+    )
+}
 
 fun AgentSettings.withGroup(g: AgentGroup, on: Boolean): AgentSettings =
-    copy(switches = switches + AgentSwitch.entries.filter { it.group == g }.associate { it.id to on })
+    AgentSwitch.entries.filter { it.group == g }.fold(this) { a, s -> a.withSwitch(s, on) }

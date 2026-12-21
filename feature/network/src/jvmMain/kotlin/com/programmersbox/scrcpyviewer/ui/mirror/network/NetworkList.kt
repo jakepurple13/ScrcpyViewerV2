@@ -325,6 +325,8 @@ internal fun NetworkList(
     appLabels: Boolean = true,
     /** The app the App column names for a row. */
     appOf: (Exchange) -> AppSeen? = { null },
+    /** Rows that retry a failed request under a lossy condition ([retriedIds]). */
+    retried: Set<Long> = emptySet(),
 ) {
     val colors = MaterialTheme.colorScheme
     // Ids seen before, per app; an id that first shows up after the list first composed is fresh and animates in.
@@ -357,7 +359,7 @@ internal fun NetworkList(
             }
         } else {
             ListHeader(columns, compact, app)
-            RowsList(rows, fresh, selected, columns, compact, app, motion, filterKey, onPick, Modifier.weight(1f))
+            RowsList(rows, fresh, selected, columns, compact, app, motion, filterKey, onPick, Modifier.weight(1f), retried)
         }
         if (unattributed > 0) {
             HorizontalDivider(color = colors.outlineVariant)
@@ -445,6 +447,7 @@ private fun RowsList(
     filterKey: Any?,
     onPick: (Exchange) -> Unit,
     modifier: Modifier,
+    retried: Set<Long> = emptySet(),
 ) {
     val filtering = flipGliding(filterKey ?: Unit)
     val resizing = resizing(with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() })
@@ -474,6 +477,7 @@ private fun RowsList(
                 RequestRow(
                     e, e.id == selected, columns, compact, app, animate = motion && isFresh,
                     Modifier.selectionHighlightTarget(highlight, e.id == selected), onPick,
+                    retried = e.id in retried,
                 )
             }
         }
@@ -490,6 +494,7 @@ private fun RequestRow(
     animate: Boolean,
     modifier: Modifier,
     onPick: (Exchange) -> Unit,
+    retried: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     // 0 → 1: the slide in (first 450 ms) and the accent's fade (all of it).
@@ -520,7 +525,7 @@ private fun RequestRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (app.shown) AppSlot(app) { AppCellContent(app.appOf(e), app.labels, selected, onSelected) }
-        RowCells(e, selected, columns, compact, onSelected)
+        RowCells(e, selected, columns, compact, onSelected, retried)
     }
     HorizontalDivider(color = colors.surfaceContainerHigh)
 }
@@ -556,25 +561,34 @@ private fun AppCellContent(a: AppSeen?, labels: Boolean, selected: Boolean, onSe
 }
 
 @Composable
-private fun RowScope.RowCells(e: Exchange, selected: Boolean, columns: NetColumns, compact: Boolean, onSelected: Color) {
+private fun RowScope.RowCells(e: Exchange, selected: Boolean, columns: NetColumns, compact: Boolean, onSelected: Color, retried: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.width(if (compact) METHOD_COL_COMPACT else METHOD_COL)) { MethodBadge(e, Modifier.fillMaxWidth()) }
-        PathCell(e, selected, onSelected)
+        PathCell(e, selected, onSelected, retried)
         StatusCell(e, selected, onSelected)
         val muted = if (selected) onSelected.copy(alpha = 0.8f) else colors.onSurfaceVariant
         if (columns.size) Text(sizeCell(e), Modifier.width(SIZE_COL), style = MaterialTheme.typography.labelSmall, color = muted, textAlign = TextAlign.End, maxLines = 1)
         if (columns.time) {
-            Text(
-                e.timing.totalMs?.let { "$it ms" } ?: "", Modifier.width(TIME_COL), style = MaterialTheme.typography.labelSmall,
-                color = muted, textAlign = TextAlign.End, maxLines = 1,
-            )
+            Column(Modifier.width(TIME_COL), horizontalAlignment = Alignment.End) {
+                Text(
+                    e.timing.totalMs?.let { "$it ms" } ?: "", style = MaterialTheme.typography.labelSmall,
+                    color = muted, textAlign = TextAlign.End, maxLines = 1,
+                )
+                // The part a network condition added, in amber under the total.
+                e.timing.addedMs?.let { added ->
+                    Text(
+                        "+$added", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = if (selected) onSelected else netPalette().string, textAlign = TextAlign.End, maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun RowScope.PathCell(e: Exchange, selected: Boolean, onSelected: Color) {
+private fun RowScope.PathCell(e: Exchange, selected: Boolean, onSelected: Color, retried: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.weight(1f)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -584,7 +598,7 @@ private fun RowScope.PathCell(e: Exchange, selected: Boolean, onSelected: Color)
             Text(pathOf(e), style = NetMono, color = if (selected) onSelected else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(
-            hostLine(e), style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+            if (retried) "${hostLine(e)} · Retried" else hostLine(e), style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
             color = if (selected) onSelected.copy(alpha = 0.8f) else colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }

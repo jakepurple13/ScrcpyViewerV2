@@ -337,6 +337,8 @@ private fun entryJson(e: Exchange): JsonObject = buildJsonObject {
         put("wait", t.ttfbMs ?: -1L)
         put("receive", if (t.totalMs != null && t.ttfbMs != null) (t.totalMs - t.ttfbMs).coerceAtLeast(0L) else -1L)
         put("ssl", t.tlsMs ?: -1L)
+        // Time the network condition added (HAR custom fields start with an underscore).
+        t.addedMs?.let { put("_throttled", it) }
     })
     val comment = listOfNotNull(e.error, kindComment(e)).joinToString(" ")
     if (comment.isNotEmpty()) put("comment", comment)

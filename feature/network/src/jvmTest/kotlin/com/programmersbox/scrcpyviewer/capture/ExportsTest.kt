@@ -260,4 +260,13 @@ class ExportsTest {
         assertNull(responseText(ex(kind = Kind.Encrypted, res = tap("x".toByteArray()))))
         assertNull(responseText(ex()))
     }
+
+    @Test
+    fun harCarriesTheThrottledTime() {
+        val shaped = ex().copy(timing = Timing(5, 7, 40, 90, addedMs = 544))
+        val plain = ex().copy(id = 2)
+        val entries = Json.parseToJsonElement(harJson(listOf(shaped, plain), "1.2.3")).jsonObject["log"]!!.jsonObject["entries"]!!.jsonArray
+        assertEquals("544", entries[0].jsonObject["timings"]!!.jsonObject["_throttled"]!!.jsonPrimitive.content)
+        assertNull(entries[1].jsonObject["timings"]!!.jsonObject["_throttled"])
+    }
 }

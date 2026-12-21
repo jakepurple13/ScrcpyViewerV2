@@ -117,6 +117,29 @@ class NetworkScreenshotTest {
     }
 
     @Test
+    fun `network conditions`() {
+        val nc = com.programmersbox.scrcpyviewer.capture.NetworkCondition
+        for (w in widths) {
+            val r = NetRig().watching()
+            try {
+                r.controller.setCondition(nc.of(com.programmersbox.scrcpyviewer.capture.ConditionPreset.Slow3G))
+                r.advance()
+                shot("conditions-strip", w) { NetworkSheetTab(r.controller, w.dp, motion = false) }
+                val est = LoadEstimate("Notes", 600, 3_300)
+                shot("conditions-picker", w) { ConditionsPicker(r.controller, true, est, motion = false) {} }
+                r.controller.setCondition(nc.custom(250, 1000, 500, 2))
+                shot("conditions-custom", w) { ConditionsPicker(r.controller, true, est, motion = false) {} }
+                r.controller.setCondition(nc.of(com.programmersbox.scrcpyviewer.capture.ConditionPreset.Offline))
+                shot("conditions-offline", w) { ConditionsPicker(r.controller, true, null, motion = false) {} }
+                r.advance()
+                shot("conditions-offline-strip", w) { NetworkSheetTab(r.controller, w.dp, motion = false) }
+            } finally {
+                r.close()
+            }
+        }
+    }
+
+    @Test
     fun `agent prompt, banner and chips`() {
         for (w in widths) {
             val r = NetRig().watching()

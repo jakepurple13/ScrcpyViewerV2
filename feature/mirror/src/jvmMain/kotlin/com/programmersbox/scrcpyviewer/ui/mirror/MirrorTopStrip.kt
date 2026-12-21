@@ -116,11 +116,16 @@ fun AppTitleBarScope.TopStrip(
     follow: FollowStrip? = null,
     arrange: ArrangeStrip? = null,
     agent: AgentStrip? = null,
+    /** The phone's network condition while one is on (its chip sits before the agent's). */
+    condition: ConditionChipState? = null,
     onZoom: (ZoomCommand) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val custom = chrome == WindowChrome.Custom
-    val reduce = (follow?.reduceMotion ?: arrange?.reduceMotion ?: agent?.reduceMotion) == true
+    val reduce = (follow?.reduceMotion ?: arrange?.reduceMotion ?: agent?.reduceMotion ?: condition?.reduceMotion) == true
+    // The condition last shown, so the chip keeps its name while it shrinks away (Normal again). A plain holder.
+    val lastCondition = remember { arrayOfNulls<ConditionChipState>(1) }
+    if (condition != null) lastCondition[0] = condition
     val modelStyle = stripModelStyle()
     val chip = rememberChipWidths(state.model, modelStyle, follow)
     // The chip's widths while it leaves (following stopped, chip already null), so its width cap does not jump. A
@@ -142,7 +147,8 @@ fun AppTitleBarScope.TopStrip(
         )
         val room = stripRoom(
             w, STRIP_MINS, state.details.isNotEmpty(), follow, chip, arrange = arrange != null,
-            agent = if (agentShown) agentWidth + STRIP_GAP else 0.dp,
+            agent = (if (agentShown) agentWidth + STRIP_GAP else 0.dp) +
+                (if (condition != null) conditionChipWidth(agentCompact) + STRIP_GAP else 0.dp),
         )
         val following = follow?.role is FollowRole.Follower
         Row(
@@ -186,6 +192,9 @@ fun AppTitleBarScope.TopStrip(
                         softWrap = false,
                     )
                 }
+            }
+            StripSlot(condition != null, reduce) {
+                (condition ?: lastCondition[0])?.let { ConditionTitleChip(it, agentCompact) }
             }
             StripSlot(agentShown, reduce) {
                 (agent?.takeIf { it.agents.isNotEmpty() } ?: lastAgent[0])?.let { AgentChip(it, agentCompact, Modifier.interactive("agent")) }

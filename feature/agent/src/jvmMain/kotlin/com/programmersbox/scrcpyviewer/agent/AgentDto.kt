@@ -59,7 +59,53 @@ data class CaptureStatusDto(
     val refusedFromOtherApps: Int,
     val bodiesDropped: Int,
     val notices: List<String>,
+    /** The phone's network condition, Normal when none is on. */
+    val conditions: ConditionDto? = null,
 )
+
+/**
+ * A phone's network condition: [preset] (normal, slow_3g, fast_3g, lossy_wifi, offline, custom), its numbers (null
+ * rates are unlimited), [scope] for offline (captured_apps or whole_phone), and [setBy] ("user" or "agent:<tool>").
+ */
+@Serializable
+data class ConditionDto(
+    val preset: String,
+    val latencyMs: Int,
+    val downKbps: Int?,
+    val upKbps: Int?,
+    val lossPercent: Int,
+    val scope: String,
+    val setBy: String,
+) {
+    companion object {
+        fun of(s: com.programmersbox.scrcpyviewer.capture.ConditionState): ConditionDto {
+            val c = s.condition
+            return ConditionDto(
+                preset = presetName(c.preset), latencyMs = c.latencyMs, downKbps = c.downKbps, upKbps = c.upKbps,
+                lossPercent = c.lossPercent,
+                scope = if (c.scope == com.programmersbox.scrcpyviewer.capture.OfflineScope.WholePhone) "whole_phone" else "captured_apps",
+                setBy = when (val by = s.setBy) {
+                    com.programmersbox.scrcpyviewer.capture.SetBy.User -> "user"
+                    is com.programmersbox.scrcpyviewer.capture.SetBy.Agent -> "agent:${by.tool}"
+                },
+            )
+        }
+    }
+}
+
+/** The tools' name for [p]: slow_3g, lossy_wifi, … */
+fun presetName(p: com.programmersbox.scrcpyviewer.capture.ConditionPreset): String = when (p) {
+    com.programmersbox.scrcpyviewer.capture.ConditionPreset.Normal -> "normal"
+    com.programmersbox.scrcpyviewer.capture.ConditionPreset.Slow3G -> "slow_3g"
+    com.programmersbox.scrcpyviewer.capture.ConditionPreset.Fast3G -> "fast_3g"
+    com.programmersbox.scrcpyviewer.capture.ConditionPreset.LossyWifi -> "lossy_wifi"
+    com.programmersbox.scrcpyviewer.capture.ConditionPreset.Offline -> "offline"
+    com.programmersbox.scrcpyviewer.capture.ConditionPreset.Custom -> "custom"
+}
+
+/** The preset a tool [name] means; null for an unknown name. */
+fun presetOf(name: String): com.programmersbox.scrcpyviewer.capture.ConditionPreset? =
+    com.programmersbox.scrcpyviewer.capture.ConditionPreset.entries.firstOrNull { presetName(it) == name }
 
 @Serializable
 data class AppSeenDto(val pkg: String, val label: String, val count: Int, val system: Boolean)
@@ -82,6 +128,8 @@ data class RequestRowDto(
     val bytesDown: Long,
     val error: String?,
     val pending: Boolean,
+    /** Time the phone's network condition added; null when none did. */
+    val addedMs: Long? = null,
 )
 
 /** A page of rows, newest first; pass [nextCursor] back for the next (older) page, null on the last. */
@@ -113,7 +161,7 @@ data class BodyDto(
 )
 
 @Serializable
-data class TimingDto(val connectMs: Long?, val tlsMs: Long?, val ttfbMs: Long?, val totalMs: Long?)
+data class TimingDto(val connectMs: Long?, val tlsMs: Long?, val ttfbMs: Long?, val totalMs: Long?, val addedMs: Long? = null)
 
 @Serializable
 data class WsMessageDto(

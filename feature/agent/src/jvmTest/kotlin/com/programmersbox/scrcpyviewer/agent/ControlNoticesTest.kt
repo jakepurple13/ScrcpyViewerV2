@@ -59,7 +59,7 @@ class ControlNoticesTest {
     private fun gate(mode: () -> ChangeMode, events: ControlEvents, vararg serials: String): Triple<PermissionGate, Windows, List<Window>> {
         val ws = serials.map(::Window)
         val windows = Windows(*ws.toTypedArray())
-        return Triple(PermissionGate({ AgentSettings(enabled = true, changeMode = mode()) }, windows, events = events), windows, ws)
+        return Triple(PermissionGate({ AgentSettings(enabled = true, changeMode = mode()).normalized() }, windows, events = events), windows, ws)
     }
 
     @Test

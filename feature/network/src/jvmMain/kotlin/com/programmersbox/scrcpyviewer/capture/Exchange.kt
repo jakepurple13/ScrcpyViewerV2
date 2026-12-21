@@ -48,7 +48,8 @@ data class DnsInfo(val question: DnsQuestion, val answers: List<DnsRecord>, val 
  * [connectMs] and [tlsMs] are the proxy's own TCP connect and TLS handshake toward the origin. [ttfbMs] runs from the
  * start of the exchange to the first response byte, [totalMs] to its end; [totalMs] is set once the exchange is over.
  */
-data class Timing(val connectMs: Long?, val tlsMs: Long?, val ttfbMs: Long?, val totalMs: Long?)
+/** [addedMs]: time the phone's network condition held this exchange (connect delay and waits); null at Normal. */
+data class Timing(val connectMs: Long?, val tlsMs: Long?, val ttfbMs: Long?, val totalMs: Long?, val addedMs: Long? = null)
 
 /**
  * One captured request and response, websocket, or encrypted tunnel, as a snapshot.
@@ -223,13 +224,34 @@ internal class ExchangeRecorder(
         report()
     }
 
+    @Volatile private var shape: Shaper.FlowShape? = null
+    @Volatile private var shapeBase = 0L
+
+    /** The flow whose shaping this exchange counts from now on ([Timing.addedMs]). */
+    @Synchronized fun attach(flow: Shaper.FlowShape) {
+        if (shape === flow) return
+        // A reconnect mid-exchange keeps what the old flow already added.
+        shape?.let { old -> extraHeld.addAndGet((old.addedMs - shapeBase).coerceAtLeast(0)) }
+        shapeBase = flow.claimBase()
+        shape = flow
+    }
+
+    /** Adds [ms] the condition held this exchange outside a flow (a datagram's wait). */
+    fun addHeld(ms: Long) {
+        if (ms > 0) extraHeld.addAndGet(ms)
+    }
+
+    private val extraHeld = java.util.concurrent.atomic.AtomicLong()
+
+    private fun addedMs(): Long? = ((shape?.let { it.addedMs - shapeBase } ?: 0L) + extraHeld.get()).takeIf { it > 0 }
+
     /** Sets [Timing.totalMs] (and [error], unless one is already set) and reports for the last time. */
     fun finish(error: String? = null, change: (Exchange) -> Exchange = { it }) = synchronized(this) {
         if (finished) return
         val changed = change(snapshot)
         snapshot = changed.copy(
             error = changed.error ?: error,
-            timing = changed.timing.copy(totalMs = sinceStartMs()),
+            timing = changed.timing.copy(totalMs = sinceStartMs(), addedMs = addedMs()),
         )
         finished = true
         report()

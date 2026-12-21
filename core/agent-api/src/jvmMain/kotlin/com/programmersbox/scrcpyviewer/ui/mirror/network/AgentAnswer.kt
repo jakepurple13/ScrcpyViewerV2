@@ -4,6 +4,9 @@ package com.programmersbox.scrcpyviewer.ui.mirror.network
 enum class AgentAnswer {
     Allowed,
 
+    /** Always allow: [Allowed], and the tool's level in Settings › AI becomes Allow so it never asks again. */
+    AlwaysAllowed,
+
     /** Don't allow: the tool is refused for a minute. */
     Denied,
 
