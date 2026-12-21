@@ -39,11 +39,6 @@ private const val TICK_MS = 500L
 private const val APP_EVERY = 4
 private const val MEMORY_MS = 5_000L
 private const val FPS_TICKS = 4
-private const val SPLIT = "@@SVWR@@"
-private const val HOME_CMD = "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
-private const val APP_CMD = "dumpsys activity activities | grep ResumedActivity; echo $SPLIT; ps -A -o PID,NAME"
-
-private val PACKAGE = Regex("""[A-Za-z0-9_.]+""")
 
 /**
  * The Performance tool of one window. While on, every 500 ms it reads the app in front's new frames and CPU in one shell
@@ -66,7 +61,7 @@ class PerfState internal constructor(
 
     internal fun start() {
         if (loop?.isActive == true) return
-        loop = scope.launch { Reader().run() }
+        loop = scope.launch { Reader(PerfProbe(shell)).run() }
     }
 
     fun stop() {
@@ -83,18 +78,16 @@ class PerfState internal constructor(
     }
 
     /** One run of the loop: what it has seen so far of the app in front. */
-    private inner class Reader {
-        private var home: String? = null
-        private var app: String? = null
-        private var pids = emptyList<Int>()
+    private inner class Reader(private val probe: PerfProbe) {
+        @Volatile private var app: String? = null
+        private var front: Front? = null
         private var tick = 0
         private var lastVsync = 0L
         private var framesSeen = false
         private val frames = ArrayDeque<Frame>()
         private val counts = ArrayDeque<Window>()
         private var lastTickAt = 0L
-        private var lastTotal: Long? = null
-        private var lastPid: Map<Int, Long> = emptyMap()
+        private var lastSample: Sample? = null
         @Volatile private var memMb: Int? = null
 
         /** Bumped on each app change, so a memory read that started before it is dropped. */
@@ -110,7 +103,7 @@ class PerfState internal constructor(
                     _reading.value = if (pkg == null) {
                         PerfReading(null, null, null, null, null, emptyList(), intervalMs, noFrameData = false)
                     } else {
-                        readFramesAndCpu(pkg)
+                        readFramesAndCpu(checkNotNull(front))
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -134,7 +127,7 @@ class PerfState internal constructor(
                     readGen = gen
                     nextAt = clock() + MEMORY_MS
                     try {
-                        val mb = parsePssKb(shell("dumpsys meminfo $pkg"))?.let { (it / 1024).toInt() }
+                        val mb = probe.pssMb(pkg)
                         if (appGen == gen && mb != null) memMb = mb
                     } catch (e: CancellationException) {
                         throw e
@@ -147,29 +140,24 @@ class PerfState internal constructor(
         }
 
         private suspend fun readApp() {
-            if (home == null) home = runCatching { shell(HOME_CMD).trim().lines().last().substringBefore('/') }.getOrDefault("")
-            val parts = shell(APP_CMD).split(SPLIT)
-            val front = parseResumedPackage(parts[0])?.takeIf { it != home && PACKAGE.matches(it) }
-            pids = front?.let { parsePids(parts.getOrElse(1) { "" }, it) }.orEmpty()
-            if (front != app) {
-                app = front
+            val now = probe.front()
+            front = now
+            if (now?.pkg != app) {
+                app = now?.pkg
                 lastVsync = 0
                 framesSeen = false
                 frames.clear()
                 counts.clear()
-                lastTotal = null
-                lastPid = emptyMap()
+                lastSample = null
                 memMb = null
                 appGen++
             }
         }
 
-        private suspend fun readFramesAndCpu(pkg: String): PerfReading {
-            // With no pids, no cat at all: a bare cat would wait on the shell's stdin, which adb never closes.
-            val stats = if (pids.isEmpty()) "" else "; cat ${pids.joinToString(" ") { "/proc/$it/stat" }} 2>/dev/null"
-            val parts = shell("dumpsys gfxinfo $pkg framestats; echo $SPLIT; head -n 1 /proc/stat$stats").split(SPLIT)
+        private suspend fun readFramesAndCpu(front: Front): PerfReading {
+            val sample = probe.sample(front, lastVsync)
             val now = clock()
-            val batch = parseFramestats(parts[0], lastVsync)
+            val batch = sample.batch
             intervalMs = batch.intervalMs
             batch.frames.lastOrNull()?.let { lastVsync = it.vsyncNs }
             frames.addAll(batch.frames)
@@ -188,25 +176,9 @@ class PerfState internal constructor(
             val fps = if (known) Math.round(drawn * 1000.0 / elapsed).toInt() else null
             // Over the same 2 s as fps: an app that stopped drawing has no jank, whatever the chart still shows.
             val jank = if (!known) null else if (drawn == 0) 0.0 else counts.sumOf { it.janky } * 100.0 / drawn
-            return PerfReading(pkg, fps, jank, cpu(parts.getOrElse(1) { "" }), memMb, frames.toList(), intervalMs, noFrameData)
-        }
-
-        /** The app's share of the whole phone since the last read, from /proc/stat and its processes' stat lines. */
-        private fun cpu(text: String): Double? {
-            val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-            val total = lines.firstOrNull { it.startsWith("cpu") }?.let(::parseTotalJiffies) ?: return null
-            val now = lines.filter { !it.startsWith("cpu") }.mapNotNull { line ->
-                val pid = line.substringBefore(' ').toIntOrNull() ?: return@mapNotNull null
-                parsePidJiffies(line)?.let { pid to it }
-            }.toMap()
-            val before = lastTotal
-            val beforePid = lastPid
-            lastTotal = total
-            lastPid = now
-            if (before == null || total <= before || now.isEmpty()) return null
-            // Only processes seen both times: one that died or started doesn't count for this half second.
-            val used = now.filterKeys { it in beforePid }.entries.sumOf { (pid, j) -> (j - beforePid.getValue(pid)).coerceAtLeast(0) }
-            return (used * 100.0 / (total - before)).coerceIn(0.0, 100.0)
+            val cpu = lastSample?.let { cpuShare(it, sample) }
+            lastSample = sample
+            return PerfReading(front.pkg, fps, jank, cpu, memMb, frames.toList(), intervalMs, noFrameData)
         }
     }
 
