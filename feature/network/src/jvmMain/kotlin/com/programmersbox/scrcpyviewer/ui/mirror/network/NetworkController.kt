@@ -1187,10 +1187,11 @@ class NetworkController(
 
     /**
      * An agent's [setCondition], on this controller's thread: answers the condition before it, or null when the
-     * window closed meanwhile or Whole phone isn't possible (see [wholePhoneNote]).
+     * window closed meanwhile, capture isn't running (when [needsCapture]) or Whole phone isn't possible (see
+     * [wholePhoneNote]).
      */
-    suspend fun agentSetCondition(c: NetworkCondition, by: SetBy): ConditionState? = withContext(home) {
-        if (closed) return@withContext null
+    suspend fun agentSetCondition(c: NetworkCondition, by: SetBy, needsCapture: Boolean = true): ConditionState? = withContext(home) {
+        if (closed || (needsCapture && !shaping)) return@withContext null
         if (c.isOffline && c.scope == OfflineScope.WholePhone && !canWholePhone) return@withContext null
         val before = _conditionState.value
         setCondition(c, by)

@@ -174,4 +174,67 @@ class ConditionToolsTest {
         val rows = client.call("list_requests", "serial" to "serial").ok().obj["rows"]!!.toString()
         assertTrue("\"addedMs\":544" in rows, rows)
     }
+
+    /** Answers the prompt the window shows, after waiting for it. */
+    private suspend fun allowPrompt(): NetConfirm.AgentControl {
+        h.until { controller.confirm is NetConfirm.AgentControl }
+        val prompt = h.onUi { controller.confirm as NetConfirm.AgentControl }
+        h.onUi { controller.allowAgentControl(prompt) }
+        return prompt
+    }
+
+    @Test
+    fun wholePhoneAsksEveryTimeEvenAfterAGrant(): Unit = runBlocking {
+        val radios = FakeRadios()
+        val client = ready(
+            settings = h.settings.mode(ChangeMode.Allow)
+                .withLevel(AgentSwitch.NetworkConditions, ChangeLevel.Ask).withLevel(AgentSwitch.WholePhoneOffline, ChangeLevel.Ask),
+            radios = radios,
+        )
+        val first = h.bg().async { client.call("set_network_conditions", "serial" to "serial", "preset" to "slow_3g") }
+        allowPrompt()
+        first.await().ok()
+        val whole = h.bg().async { client.call("set_network_conditions", "serial" to "serial", "preset" to "offline", "scope" to "whole_phone") }
+        val prompt = allowPrompt()
+        assertTrue("Offline (whole phone)" in prompt.message, prompt.message)
+        whole.await().ok()
+        h.until { radios.calls.isNotEmpty() }
+    }
+
+    @Test
+    fun wholePhoneAsksWhenConditionsAsk(): Unit = runBlocking {
+        val client = ready(
+            settings = h.settings.mode(ChangeMode.Allow)
+                .withLevel(AgentSwitch.NetworkConditions, ChangeLevel.Ask).withLevel(AgentSwitch.WholePhoneOffline, ChangeLevel.Allow),
+            radios = FakeRadios(),
+        )
+        val whole = h.bg().async { client.call("set_network_conditions", "serial" to "serial", "preset" to "offline", "scope" to "whole_phone") }
+        allowPrompt()
+        whole.await().ok()
+        assertTrue(condition().condition.isOffline)
+    }
+
+    @Test
+    fun clearingTheUsersConditionFollowsTheSwitch(): Unit = runBlocking {
+        val client = ready()
+        h.onUi { controller.setCondition(NetworkCondition.of(ConditionPreset.Fast3G)) }
+        h.settings = h.settings.withLevel(AgentSwitch.NetworkConditions, ChangeLevel.Off)
+        val e = client.call("clear_network_conditions", "serial" to "serial").error()
+        assertTrue("\"Set network conditions\" is Off" in e, e)
+        assertEquals(ConditionPreset.Fast3G, condition().condition.preset)
+    }
+
+    @Test
+    fun captureStoppedWhileAskingSetsNothing(): Unit = runBlocking {
+        val client = ready(settings = h.settings.mode(ChangeMode.Allow).withLevel(AgentSwitch.NetworkConditions, ChangeLevel.Ask))
+        val pending = h.bg().async { client.call("set_network_conditions", "serial" to "serial", "preset" to "slow_3g") }
+        h.until { controller.confirm is NetConfirm.AgentControl }
+        h.onUi { controller.stop() }
+        h.until { !controller.shaping }
+        val prompt = h.onUi { controller.confirm as NetConfirm.AgentControl }
+        h.onUi { controller.allowAgentControl(prompt) }
+        val e = pending.await().error()
+        assertTrue("Capture stopped" in e, e)
+        assertTrue(condition().condition.isNormal)
+    }
 }

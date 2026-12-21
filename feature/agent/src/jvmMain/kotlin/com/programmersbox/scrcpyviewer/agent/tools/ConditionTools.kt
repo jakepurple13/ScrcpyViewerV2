@@ -9,6 +9,8 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.switchOff
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Reply
 import com.programmersbox.scrcpyviewer.agent.BadArgs
+import com.programmersbox.scrcpyviewer.agent.ChangeLevel
+import com.programmersbox.scrcpyviewer.agent.level
 import com.programmersbox.scrcpyviewer.agent.isOn
 import com.programmersbox.scrcpyviewer.agent.serialOr
 import com.programmersbox.scrcpyviewer.agent.ConditionDto
@@ -95,13 +97,20 @@ internal fun AgentToolsImpl.conditionTools(reg: AgentToolsImpl.Registrar) {
         if (!c.shaping) return@tool Reply.Error(NEEDS_CAPTURE, "$serial · capture not running")
         if (whole) c.wholePhoneNote?.let { return@tool Reply.Error(it, "$serial · whole phone not possible") }
         val label = conditionLabel(condition)
+        // The whole phone turns the radios off: it asks every time when either switch is at Ask (a grant from another
+        // change never covers it), and goes without asking only when both are at Allow.
+        val asks = whole && (settings().level(AgentSwitch.NetworkConditions) == ChangeLevel.Ask ||
+            settings().level(AgentSwitch.WholePhoneOffline) == ChangeLevel.Ask)
         val gateSwitch = if (whole) AgentSwitch.WholePhoneOffline else AgentSwitch.NetworkConditions
-        // The whole phone needs both switches: the gate asks under the whole phone's level, after checking this one.
-        val phone = change(gateSwitch, "set $label", serial).serialOr { return@tool it }
+        val gated = if (asks) confirmEveryTime(gateSwitch, "set $label", serial) else change(gateSwitch, "set $label", serial)
+        val phone = gated.serialOr { return@tool it }
         if (!settings().isOn(AgentSwitch.NetworkConditions)) return@tool Reply.Refused(switchOff(AgentSwitch.NetworkConditions))
         actionWords = "set $label"
         val before = c.agentSetCondition(condition, SetBy.Agent(session.sessionId.orEmpty(), tool))
-            ?: return@tool Reply.Error("The mirror window closed, or the phone left USB, while this call waited.", "$phone · not set")
+            ?: return@tool Reply.Error(
+                "Capture stopped, the mirror window closed, or the phone left USB while this call waited. Nothing was set.",
+                "$phone · not set",
+            )
         val now = c.conditionState.value
         ok(ConditionChange("$label on $phone.", ConditionDto.of(before), ConditionDto.of(now)), "$phone · ${condition.preset.title}")
     }
@@ -111,13 +120,19 @@ internal fun AgentToolsImpl.conditionTools(reg: AgentToolsImpl.Registrar) {
         schema(AgentToolsImpl.SERIAL to serialProp),
         readOnly = false, switch = null, describesSwitch = AgentSwitch.NetworkConditions,
     ) {
-        // Letting go never asks and is never refused, like stop_capture.
+        // Letting go of an agent's condition never asks and is never refused, like stop_capture; the user's own
+        // condition is theirs, so clearing it follows the switch like setting one.
         val serial = serial()
         val c = registry.controller(serial) ?: return@tool missing(serial)
-        val before = if (c.conditionState.value.condition.isNormal) {
-            c.conditionState.value
+        val current = c.conditionState.value
+        if (!current.condition.isNormal && current.setBy == SetBy.User) {
+            change(AgentSwitch.NetworkConditions, "clear network conditions", serial).serialOr { return@tool it }
+        }
+        val before = if (current.condition.isNormal) {
+            current
         } else {
-            c.agentSetCondition(NetworkCondition.Normal, SetBy.Agent(session.sessionId.orEmpty(), tool)) ?: c.conditionState.value
+            c.agentSetCondition(NetworkCondition.Normal, SetBy.Agent(session.sessionId.orEmpty(), tool), needsCapture = false)
+                ?: c.conditionState.value
         }
         ok(ConditionChange("Normal network on $serial.", ConditionDto.of(before), ConditionDto.of(c.conditionState.value)), "$serial · normal")
     }
