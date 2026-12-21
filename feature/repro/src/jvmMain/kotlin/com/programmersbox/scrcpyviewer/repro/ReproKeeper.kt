@@ -42,12 +42,18 @@ class ReproSnapshot(
     val audioCodec: Int?,
     val steps: List<KeptMessage>,
     val takenAtMs: Long,
+    /** The session before the last Reconnect, while any of it is inside the window. */
+    val previous: ReproSegment? = null,
 )
+
+/** One session's streams, kept when a Reconnect replaced it. */
+class ReproSegment(val video: KeptStream?, val audio: KeptStream?, val videoMeta: VideoCodecMeta?, val audioCodec: Int?)
 
 /**
  * One mirror window's last minute: video and audio packets and the input it sent, as [settings] say. [attach] moves
- * it to a session (a Reconnect gives the window a new one); settings changes apply at once, and a source turned off
- * frees what it held. [dispose] when the window closes.
+ * it to a session (a Reconnect gives the window a new one); the steps carry over, and the old session's streams stay
+ * as [ReproSnapshot.previous] until they leave the window, so a repro saved after a Reconnect still shows the bug.
+ * Settings changes apply at once, and a source turned off frees what it held. [dispose] when the window closes.
  */
 class ReproKeeper(
     val serial: String,
@@ -67,11 +73,16 @@ class ReproKeeper(
     private var stepsJob: Job? = null
     @Volatile private var videoMeta: VideoCodecMeta? = null
     @Volatile private var audioCodec: Int? = null
+    @Volatile private var previous: ReproSegment? = null
 
     private val settingsJob = scope.launch { settings.collect { apply(it) } }
 
-    /** Bytes held by the video and audio rings. */
-    val bytes: Long get() = videoRing.bytes + audioRing.bytes
+    /** Bytes held by the video and audio rings, and the session before a Reconnect. */
+    val bytes: Long get() = videoRing.bytes + audioRing.bytes + previousBytes()
+
+    private fun previousBytes(): Long = previous?.let { seg ->
+        listOfNotNull(seg.video, seg.audio).sumOf { st -> st.packets.sumOf { it.packet.data.size.toLong() } + (st.config?.data?.size ?: 0) }
+    } ?: 0L
 
     fun attach(source: ReproSource) = synchronized(lock) {
         detachLocked()
@@ -81,15 +92,32 @@ class ReproKeeper(
 
     fun detach() = synchronized(lock) { detachLocked() }
 
-    /** Stops for good: the window closed. */
+    /** Stops for good: the window closed. Frees everything. */
     fun dispose() {
         settingsJob.cancel()
-        detach()
+        synchronized(lock) {
+            detachLocked()
+            previous = null
+            stepRing.clear()
+        }
     }
 
     fun snapshot(): ReproSnapshot = ReproSnapshot(
         serial, videoRing.snapshot(), audioRing.snapshot(), videoMeta, audioCodec, stepRing.snapshot(), nowMs(),
+        currentPrevious(),
     )
+
+    /** The previous session, or null once all of it has left the window (which also frees it). */
+    private fun currentPrevious(): ReproSegment? = synchronized(lock) {
+        val seg = previous ?: return@synchronized null
+        val end = listOfNotNull(seg.video?.endMs, seg.audio?.endMs).maxOrNull()
+        if (end == null || end < nowMs() - windowMs) {
+            previous = null
+            null
+        } else {
+            seg
+        }
+    }
 
     private fun apply(s: ReproSettings) = synchronized(lock) {
         val ms = s.window.seconds * 1_000L
@@ -100,27 +128,34 @@ class ReproKeeper(
         if (src != null && s.keepsVideo()) {
             if (videoSink == null) KeeperVideoSink().also { videoSink = it; src.addVideoSink(it) }
             if (audioSink == null) KeeperAudioSink().also { audioSink = it; src.addAudioSink(it) }
-        } else {
+        } else if (!s.keepsVideo()) {
             dropVideo()
+            previous = null
         }
         if (src != null && s.keepsSteps()) {
             if (stepsJob == null) stepsJob = scope.launch { src.sent.collect { stepRing.push(it, nowMs()) } }
         } else {
             stepsJob?.cancel()
             stepsJob = null
-            stepRing.clear()
+            if (!s.keepsSteps()) stepRing.clear()
         }
     }
 
+    /** Leaves the session: its streams become [previous], and the steps stay for the next one. */
     private fun detachLocked() {
+        val video = videoRing.snapshot()
+        val audio = audioRing.snapshot()
+        if (video != null || audio != null) previous = ReproSegment(video, audio, videoMeta, audioCodec)
         dropVideo()
         stepsJob?.cancel()
         stepsJob = null
-        stepRing.clear()
         source = null
     }
 
     private fun dropVideo() {
+        // Stop first: a packet already on its way must not land after the clear.
+        videoSink?.active = false
+        audioSink?.active = false
         videoSink?.let { source?.removeVideoSink(it) }
         audioSink?.let { source?.removeAudioSink(it) }
         videoSink = null
@@ -143,24 +178,31 @@ class ReproKeeper(
     }
 
     private inner class KeeperVideoSink : VideoSink {
+        @Volatile var active = true
         private val clock = Clock(nowMs)
         override fun onMeta(meta: VideoCodecMeta) {
-            videoMeta = meta
+            if (active) videoMeta = meta
         }
         override fun onSession(width: Int, height: Int) {
+            if (!active) return
             videoMeta = videoMeta?.copy(width = width, height = height)
             videoRing.sizeChanged()
         }
-        override fun onPacket(p: MediaPacket) = videoRing.push(p, clock.at(p))
+        override fun onPacket(p: MediaPacket) {
+            if (active) videoRing.push(p, clock.at(p))
+        }
         override fun close() {}
     }
 
     private inner class KeeperAudioSink : AudioSink {
+        @Volatile var active = true
         private val clock = Clock(nowMs)
         override fun onCodec(codecId: Int) {
-            audioCodec = codecId
+            if (active) audioCodec = codecId
         }
-        override fun onPacket(p: MediaPacket) = audioRing.push(p, clock.at(p))
+        override fun onPacket(p: MediaPacket) {
+            if (active) audioRing.push(p, clock.at(p))
+        }
         override fun close() {}
     }
 }

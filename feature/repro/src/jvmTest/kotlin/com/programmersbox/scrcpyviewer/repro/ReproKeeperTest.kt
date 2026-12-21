@@ -111,15 +111,54 @@ class ReproKeeperTest {
     }
 
     @Test
-    fun detachFreesAll() {
+    fun aReconnectKeepsTheLastMinute() {
+        val k = keeper()
+        val old = FakeSource()
+        k.attach(old)
+        old.video(0, key = true)
+        old.audio(0)
+        old.sent.tryEmit(ControlMessage.InjectKeycode(0, 4, 0, 0))
+        k.detach()
+        val new = FakeSource()
+        k.attach(new)
+        new.video(500, key = true)
+        val s = k.snapshot()
+        assertEquals(1, s.steps.size, "taps from before the Reconnect stay")
+        val before = assertNotNull(s.previous, "the old session's video stays")
+        assertEquals(1, assertNotNull(before.video).packets.size)
+        assertEquals(1, assertNotNull(before.audio).packets.size)
+        assertEquals(VideoCodecMeta(1, 1080, 2400), before.videoMeta)
+        assertEquals(1, assertNotNull(s.video).packets.size, "the new session keeps its own stream")
+        now += 61_000
+        assertNull(k.snapshot().previous, "it leaves the window like any packet")
+    }
+
+    @Test
+    fun disposeFreesAll() {
         val k = keeper()
         val src = FakeSource()
         k.attach(src)
         src.video(0, key = true)
+        src.sent.tryEmit(ControlMessage.InjectKeycode(0, 4, 0, 0))
         k.detach()
+        k.dispose()
         assertTrue(src.videoSinks.isEmpty())
         assertEquals(0, k.bytes)
-        assertNull(k.snapshot().video)
+        val s = k.snapshot()
+        assertNull(s.video)
+        assertNull(s.previous)
+        assertTrue(s.steps.isEmpty())
+    }
+
+    @Test
+    fun aPacketDeliveredAfterDetachIsDropped() {
+        val k = keeper()
+        val src = FakeSource()
+        k.attach(src)
+        val late = src.videoSinks.single()
+        settings.value = ReproSettings(video = false)
+        late.onPacket(MediaPacket(0, false, true, ByteArray(1_000)))
+        assertEquals(0, k.bytes, "a packet already on its way when the sink left")
     }
 
     @Test

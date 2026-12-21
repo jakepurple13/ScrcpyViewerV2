@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.repro
 
 import com.programmersbox.scrcpyviewer.scrcpy.MediaPacket
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -103,5 +104,19 @@ class PacketRingTest {
         ring.clear()
         assertEquals(0, ring.bytes)
         assertNull(ring.snapshot())
+    }
+
+    @Test
+    fun aSnapshotBetweenSizeChangeAndKeyFrameHasOneSize() {
+        val ring = PacketRing(60_000, video = true)
+        ring.push(MediaPacket(0, true, false, byteArrayOf(1)), 0)
+        ring.push(MediaPacket(0, false, true, ByteArray(10)), 0)
+        ring.push(MediaPacket(0, false, false, ByteArray(10)), 10)
+        ring.sizeChanged()
+        ring.push(MediaPacket(0, true, false, byteArrayOf(2)), 20)
+        ring.push(MediaPacket(0, false, false, ByteArray(10)), 30)
+        val s = assertNotNull(ring.snapshot())
+        assertEquals(listOf(0L, 10L), s.packets.map { it.atMs }, "the new size's delta frames wait for its key frame")
+        assertContentEquals(byteArrayOf(1), s.config!!.data)
     }
 }

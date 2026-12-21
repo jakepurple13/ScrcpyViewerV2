@@ -51,7 +51,9 @@ class PacketRing(windowMs: Long, private val video: Boolean) {
             }
             return@synchronized
         }
-        if (video && restartAtKey && p.isKeyFrame) {
+        if (video && restartAtKey) {
+            // Until the new size's key frame, its delta frames can't decode after the old size's: leave them out.
+            if (!p.isKeyFrame) return@synchronized
             packets.clear()
             packetBytes = 0
             nextConfig?.let { config = it }
