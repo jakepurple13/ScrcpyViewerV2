@@ -119,6 +119,12 @@ class AgentToolsTest {
         val start = tools.first { it.name == "start_capture" }
         assertTrue("apps" in start.inputSchema.properties!!.keys && "mode" in start.inputSchema.properties!!.keys)
         assertTrue("Never install" in client.serverInstructions.orEmpty())
+        assertTrue("Off, Ask or Allow" in client.serverInstructions.orEmpty())
+        assertFalse("Ask me" in client.serverInstructions.orEmpty())
+        assertEquals(
+            "\"Tap, swipe and type\" is Off in Scrcpy Vwr Settings › AI › Phone. Ask the user to set it to Ask or Allow.",
+            AgentToolsImpl.switchOff(AgentSwitch.Input),
+        )
     }
 
     @Test
@@ -256,7 +262,7 @@ class AgentToolsTest {
         settings = settings.withSwitch(AgentSwitch.CaptureControl, false)
         onUi { controller.allowAgentControl(controller.confirm!!) }
         val refused = pending.await().error()
-        assertTrue("\"Start, stop and pick apps\" is off" in refused || "is off in Scrcpy Vwr Settings" in refused, refused)
+        assertTrue("\"Start, stop and pick apps\" is Off" in refused || "in Scrcpy Vwr Settings" in refused, refused)
         assertTrue(onUi { controller.agentApps.value.isEmpty() })
     }
 
@@ -270,7 +276,7 @@ class AgentToolsTest {
         settings = settings.withSwitch(AgentSwitch.AllApps, false)
         onUi { controller.allowAgentControl(controller.confirm!!) }
         val refused = pending.await().error()
-        assertTrue("is off in Scrcpy Vwr Settings" in refused, refused)
+        assertTrue("in Scrcpy Vwr Settings" in refused, refused)
         assertTrue(onUi { controller.agentsHoldingAll.isEmpty() })
     }
 

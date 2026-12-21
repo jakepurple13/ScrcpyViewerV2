@@ -231,7 +231,7 @@ class DeviceSettingToolsTest {
         val adb = FakeAgentAdb()
         val c = client(adb, switchOn = false)
         val t = c.call("set_device_setting", "name" to "dark_mode", "value" to true).text
-        assertEquals("\"Change device settings\" is off in Scrcpy Vwr Settings › AI › Phone. Ask the user to turn it on.", t)
+        assertEquals("\"Change device settings\" is Off in Scrcpy Vwr Settings › AI › Phone. Ask the user to set it to Ask or Allow.", t)
         assertTrue(adb.commands.isEmpty())
     }
 }

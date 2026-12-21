@@ -199,13 +199,17 @@ the running app.
   Restart the tool (or start a new session) after adding it.
 - **What agents can do** (Settings › AI):
   - **Read captures** is always allowed while agent access is on.
-  - **Start, stop and pick apps:** **Off** (agents only read), **Ask me** (the default: the first time a tool wants
-    control, the mirror window asks you; **Allow** lasts until you close the window or press Stop, **Don't allow** keeps it from
-    asking again for a minute) or **Allow** (no question).
-  - **Watch every app (All apps)** (off by default): lets an agent switch the capture to the whole phone. Under Ask me
+  - **Each tool that changes something is Off, Ask or Allow.** **Off**: agents can't use it. **Ask**: the first
+    time a tool wants to change something, the mirror window (or a notification, for a background session) asks you;
+    **Allow** lasts until you close the window or press Stop, **Always allow** also sets that tool to Allow, and
+    **Don't allow** keeps it from asking again for a minute. **Allow**: no question.
+    New installs start with every change tool at Allow, except **Open, stop and reset apps** (Ask) and **Watch every
+    app** (Off). An install from before keeps its settings: tools that were on take its old Ask me or Allow.
+    **All ask** and **All allow** on the Overview tab set every tool that isn't Off at once, with Undo.
+  - **Watch every app (All apps)** (Off by default): lets an agent switch the capture to the whole phone. At Ask
     you confirm it. An agent that has no control yet and asks for All apps gets one prompt, not two: allowing it
     gives control and the whole phone together.
-    Under Allow it switches without asking, for hands-off test runs.
+    At Allow it switches without asking, for hands-off test runs.
   - **Clear and save captures** (on by default): lets an agent clear its list and save a HAR file to Downloads.
     Clearing only hides rows from that agent; your Network tab keeps them.
 

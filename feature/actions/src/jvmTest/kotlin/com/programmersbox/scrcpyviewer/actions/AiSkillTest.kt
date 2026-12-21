@@ -45,7 +45,7 @@ class AiSkillTest {
             "export_curl", "export_mosquitto_pub", "start_capture", "stop_capture", "set_apps", "set_mode",
             "clear_capture", "save_har",
         ).forEach { assertTrue("`$it`" in section, it) }
-        listOf("a switch turned off refuses them", "Ask me", "Allow", "mirror window", "Never install", "masked").forEach { assertTrue(it in section, it) }
+        listOf("**Off**, **Ask** or **Allow**", "Ask", "Allow", "mirror window", "Never install", "masked").forEach { assertTrue(it in section, it) }
     }
 
     @Test
@@ -60,7 +60,7 @@ class AiSkillTest {
             "push_file", "set_device_setting", "run_action", "logcat_clear",
         ).forEach { assertTrue("`$it`" in section, it) }
         assertFalse("None of these tools change the phone" in section)
-        assertTrue("### Change the phone" in section && "Ask me" in section && "ui_tree" in section.substringAfter("### Change the phone"))
+        assertTrue("### Change the phone" in section && "At **Ask**" in section && "ui_tree" in section.substringAfter("### Change the phone"))
         assertTrue(section.indexOf("`recording_start`") < section.indexOf("`recording_stop`", section.indexOf("Record a test")))
         assertTrue("**Data** tab" in section)
     }

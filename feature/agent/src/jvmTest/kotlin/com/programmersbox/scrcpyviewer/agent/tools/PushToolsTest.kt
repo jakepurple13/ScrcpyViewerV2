@@ -364,7 +364,7 @@ class PushToolsTest {
     fun switchOffRefuses(): Unit = runBlocking {
         val adb = FakeAgentAdb()
         val r = client(adb, switchOn = false).call("push_file", "name" to "a.txt", "content" to "x")
-        assertEquals("\"Copy files to the phone\" is off in Scrcpy Vwr Settings › AI › Phone. Ask the user to turn it on.", r.text)
+        assertEquals("\"Copy files to the phone\" is Off in Scrcpy Vwr Settings › AI › Phone. Ask the user to set it to Ask or Allow.", r.text)
         assertTrue(adb.pushes.isEmpty())
     }
 

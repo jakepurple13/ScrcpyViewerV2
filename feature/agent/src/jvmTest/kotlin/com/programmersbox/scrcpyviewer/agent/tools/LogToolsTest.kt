@@ -295,7 +295,7 @@ class LogToolsTest {
         val h = harness(adb, settings = base.withSwitch(AgentSwitch.LogcatClear, false))
         val client = h.connect(h.start(), "claude-code")
         assertEquals(
-            "\"Clear logcat\" is off in Scrcpy Vwr Settings › AI › Phone. Ask the user to turn it on.",
+            "\"Clear logcat\" is Off in Scrcpy Vwr Settings › AI › Phone. Ask the user to set it to Ask or Allow.",
             client.call("logcat_clear", "serial" to "serial").text,
         )
         assertTrue(adb.commands.isEmpty())

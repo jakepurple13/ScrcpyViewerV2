@@ -245,7 +245,7 @@ class InputToolsTest {
     fun switchOffRefuses(): Unit = runBlocking {
         val c = client { it.withSwitch(AgentSwitch.Input, false) }
         val e = c.call("tap", "x" to 10, "y" to 10).text
-        assertEquals("\"Tap, swipe and type\" is off in Scrcpy Vwr Settings › AI › Phone. Ask the user to turn it on.", e)
+        assertEquals("\"Tap, swipe and type\" is Off in Scrcpy Vwr Settings › AI › Phone. Ask the user to set it to Ask or Allow.", e)
         assertTrue(mirror.sent.isEmpty())
     }
 

@@ -244,7 +244,7 @@ class AppControlToolsTest {
     fun switchOffRefusesEveryTool(): Unit = runBlocking {
         val adb = FakeAgentAdb()
         val c = client(adb) { it.withSwitch(AgentSwitch.AppControl, false) }
-        val msg = "\"Open, stop and reset apps\" is off in Scrcpy Vwr Settings › AI › Phone. Ask the user to turn it on."
+        val msg = "\"Open, stop and reset apps\" is Off in Scrcpy Vwr Settings › AI › Phone. Ask the user to set it to Ask or Allow."
         assertEquals(msg, c.call("launch_app", "package" to "com.example.shop").text)
         assertEquals(msg, c.call("stop_app", "package" to "com.example.shop").text)
         assertEquals(msg, c.call("clear_app_data", "package" to "com.example.shop").text)

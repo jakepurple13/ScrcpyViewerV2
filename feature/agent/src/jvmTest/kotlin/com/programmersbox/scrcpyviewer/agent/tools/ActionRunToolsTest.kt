@@ -281,11 +281,11 @@ class ActionRunToolsTest {
         val adb = FakeAgentAdb()
         val c = client(adb) { it.withSwitch(AgentSwitch.RunActions, false) }
         assertEquals(
-            "\"Run quick actions\" is off in Scrcpy Vwr Settings › AI › Phone. Ask the user to turn it on.",
+            "\"Run quick actions\" is Off in Scrcpy Vwr Settings › AI › Phone. Ask the user to set it to Ask or Allow.",
             c.call("run_action", "id" to "wifi", "on" to true).text,
         )
         assertEquals(
-            "\"Run quick actions\" is off in Scrcpy Vwr Settings › AI › Phone. Ask the user to turn it on.",
+            "\"Run quick actions\" is Off in Scrcpy Vwr Settings › AI › Phone. Ask the user to set it to Ask or Allow.",
             c.call("run_action", "id" to "wipe").text,
         )
         assertTrue(adb.commands.isEmpty())

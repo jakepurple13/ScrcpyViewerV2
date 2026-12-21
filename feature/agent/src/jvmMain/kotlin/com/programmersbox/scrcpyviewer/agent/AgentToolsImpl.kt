@@ -848,8 +848,11 @@ class AgentToolsImpl(
         fun switchLine(s: AgentSwitch): String = "Switch: ${s.title} (Settings › AI › ${s.group.tab.title})."
 
         /** The refusal for a call whose switch [s] is off: names the switch and the tab to find it on. */
-        fun switchOff(s: AgentSwitch): String =
+        fun switchOff(s: AgentSwitch): String = if (s.kind == SwitchKind.Changes) {
+            "\"${s.title}\" is Off in Scrcpy Vwr Settings › AI › ${s.group.tab.title}. Ask the user to set it to Ask or Allow."
+        } else {
             "\"${s.title}\" is off in Scrcpy Vwr Settings › AI › ${s.group.tab.title}. Ask the user to turn it on."
+        }
 
         /** The tool names: the contract with agents and the AI skill. */
         val TOOL_NAMES = listOf(
