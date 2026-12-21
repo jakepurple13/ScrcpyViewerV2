@@ -143,7 +143,7 @@ internal fun skinTokens(
         is PartFill.Solid -> f.color to f.color
         is PartFill.Gradient -> f.colors.first() to f.colors.last()
         is PartFill.Pattern -> (f.on ?: scheme.surfaceContainer) to (f.on ?: scheme.surfaceContainer)
-        null -> scheme.surfaceContainer to scheme.surfaceContainer
+        is PartFill.Image, null -> scheme.surfaceContainer to scheme.surfaceContainer
     }
     return StyleTokens(
         style = ThemeStyle.Custom,

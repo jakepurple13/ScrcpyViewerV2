@@ -273,7 +273,7 @@ class ColorsAndTypePageTest {
         Files.writeString(dir.resolve("mine.json"), text)
         val skins = SkinRepository(dir, backgroundScope, installedFonts = { emptySet() })
         skins.rescan()
-        return SkinEditorViewModel(skins, backgroundScope).also {
+        return SkinEditorViewModel(skins, com.programmersbox.scrcpyviewer.state.AppSettings(java.nio.file.Files.createTempDirectory("skin-vm-settings").resolve("settings.json")), backgroundScope).also {
             it.open(SkinId("mine.json"))
             runCurrent()
         }

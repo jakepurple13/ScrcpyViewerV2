@@ -1,5 +1,18 @@
 package com.programmersbox.scrcpyviewer.ui.skins.editor.inspector
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.runtime.LaunchedEffect
+import com.programmersbox.scrcpyviewer.ui.common.collapseSpring
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,13 +50,17 @@ import com.programmersbox.scrcpyviewer.skins.editor.inheritedRecipe
 import com.programmersbox.scrcpyviewer.skins.editor.recipeAt
 import com.programmersbox.scrcpyviewer.skins.editor.resetField
 import com.programmersbox.scrcpyviewer.skins.editor.withRecipe
+import com.programmersbox.scrcpyviewer.skins.editor.imageAt
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveSegmentedButtons
 import com.programmersbox.scrcpyviewer.ui.common.SegmentOption
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import com.programmersbox.scrcpyviewer.ui.theme.Switch
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
+import java.nio.file.Path
 import kotlin.math.roundToInt
 
 private const val PillCorner = 999f
@@ -104,6 +121,8 @@ internal fun SlotInspector(
     onPickState: (SkinState?) -> Unit,
     onToggleForce: () -> Unit,
     modifier: Modifier = Modifier,
+    images: ImageActions? = null,
+    imageFile: (String) -> Path? = { null },
 ) {
     val part = state.picked as? SkinPart.Slot
     val file = state.file
@@ -129,14 +148,89 @@ internal fun SlotInspector(
         }
         UnknownEntriesNote(state.notes.size)
 
-        FillRows(e)
-        TextRow(e)
-        BorderRows(e)
+        val own = file.imageAt(part.slot, part.state)
+        // A state that sets no fill draws Normal's image: it stays in the image section, dimmed.
+        val inheritsImage = own == null && part.state != null && e.own.fill == null && file.imageAt(part.slot, null) != null
+        val image = own ?: if (inheritsImage) file.imageAt(part.slot, null) else null
+        if (images != null) DrawWithRow(image != null, inheritsImage, e.enabled, images) { e.put(e.own.copy(fill = SkinFill.Solid(SkinColor.Token("surface")))) }
+        FillOrImage(image, inheritsImage, part, file, imageFile, e, images, state.notes)
+        Column {
+            TextRow(e)
+            val reduce = LocalReduceMotion.current
+            AnimatedVisibility(
+                visible = image == null,
+                enter = if (reduce) EnterTransition.None else expandVertically(layoutSpring()) + fadeIn(tween(150)),
+                exit = if (reduce) ExitTransition.None else shrinkVertically(collapseSpring()) + fadeOut(tween(100)),
+            ) {
+                Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { BorderRows(e) }
+            }
+        }
         CornerRow(e)
         ShadowRows(e)
         NudgeRow(e)
         BrightnessRow(e)
         FontRow(e, fonts)
+    }
+}
+
+private enum class DrawKind(val label: String) { Recipe("Recipe"), Image("Image") }
+
+private val DrawOptions = DrawKind.entries.map { SegmentOption<DrawKind?>(it, it.label) }
+
+/** `Draw with`: a recipe or an image. Choosing Image with no image yet asks for a file; cancelling leaves Recipe. */
+@Composable
+private fun DrawWithRow(isImage: Boolean, inherited: Boolean, enabled: Boolean, images: ImageActions, ownFill: () -> Unit) {
+    ChoiceRow(
+        "Draw with", DrawOptions, if (isImage) DrawKind.Image else DrawKind.Recipe,
+        { kind ->
+            when {
+                kind == DrawKind.Image && !isImage -> images.replace()
+                // A state that inherits Normal's image opts out with its own plain fill.
+                kind == DrawKind.Recipe && inherited -> ownFill()
+                kind == DrawKind.Recipe && isImage -> images.recipe()
+            }
+        },
+        enabled, inherited = inherited,
+    )
+}
+
+/** The fill rows, or the image section; they fade into each other and the height glides (a snap under reduced motion). */
+@Composable
+private fun FillOrImage(
+    image: SkinFill.Image?,
+    inherited: Boolean,
+    part: SkinPart.Slot,
+    file: SkinFile,
+    imageFile: (String) -> Path?,
+    e: Editing,
+    images: ImageActions?,
+    notes: List<String>,
+) {
+    if (images == null) {
+        FillRows(e)
+        return
+    }
+    val reduce = LocalReduceMotion.current
+    // The section fades out after the part went back to Recipe: it keeps the image it last drew.
+    var held by remember(part) { mutableStateOf(image) }
+    LaunchedEffect(image) { if (image != null) held = image }
+    AnimatedContent(
+        targetState = image != null,
+        transitionSpec = {
+            if (reduce) {
+                (EnterTransition.None togetherWith ExitTransition.None).using(null)
+            } else {
+                (fadeIn(tween(150)) togetherWith fadeOut(tween(100))).using(SizeTransform(clip = false) { _, _ -> layoutSpring() })
+            }
+        },
+        label = "image or recipe",
+    ) { isImage ->
+        val shown = image ?: held
+        if (isImage && shown != null) {
+            ImageSection(shown, part.slot, part.state, file, imageFile, e.enabled, images, notes = notes, inherited = inherited)
+        } else {
+            FillRows(e)
+        }
     }
 }
 
@@ -200,7 +294,7 @@ private fun ResetButton(enabled: Boolean, onClick: () -> Unit) = TextButton(onCl
 
 /** A label beside a segmented choice, which becomes an icon-less menu as the pane narrows. [onReset] adds `Reset`. */
 @Composable
-private fun <T> ChoiceRow(
+internal fun <T> ChoiceRow(
     label: String,
     options: List<SegmentOption<T>>,
     selected: T,
@@ -268,6 +362,7 @@ private fun SkinFill?.kind(): FillKind? = when (this) {
     is SkinFill.Solid -> if (color == SkinColor.Transparent) FillKind.None else FillKind.Color
     is SkinFill.Gradient -> FillKind.Gradient
     is SkinFill.Pattern -> FillKind.Pattern
+    is SkinFill.Image -> null
 }
 
 private fun SkinFill?.firstColor(): SkinColor? = when (this) {
@@ -275,6 +370,7 @@ private fun SkinFill?.firstColor(): SkinColor? = when (this) {
     is SkinFill.Solid -> color.takeIf { it != SkinColor.Transparent }
     is SkinFill.Gradient -> colors.firstOrNull()
     is SkinFill.Pattern -> color
+    is SkinFill.Image -> null
 }
 
 private fun newFill(kind: FillKind, from: SkinFill?): SkinFill {
@@ -340,7 +436,7 @@ private fun FillRows(e: Editing) {
                 )
             }
         }
-        null -> Unit
+        is SkinFill.Image, null -> Unit
     }
 }
 

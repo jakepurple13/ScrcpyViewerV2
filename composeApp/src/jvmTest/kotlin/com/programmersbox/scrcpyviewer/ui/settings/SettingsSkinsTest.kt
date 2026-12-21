@@ -39,7 +39,7 @@ class SettingsSkinsTest {
     private var exportChoice: Path? = null
     private val dialogs = object : SettingsFileDialogs by NoSettingsDialogs {
         override suspend fun chooseSkinFile() = importChoice
-        override suspend fun chooseSkinExport(suggestedName: String) = exportChoice
+        override suspend fun chooseSkinExport(suggestedName: String, extension: String) = exportChoice
     }
 
     private fun vm() = SettingsViewModel(
@@ -80,6 +80,45 @@ class SettingsSkinsTest {
         waitFor { settings.settings.value.customSkin == "pixel-noir.json" }
         val text = skinsDir.resolve("pixel-noir.json").toFile().readText()
         assertTrue(Regex(""""extends"\s*:\s*"Equalizer"""").containsMatchIn(text), text)
+    }
+
+    private fun packageWith(name: String, skipped: List<String>): Path {
+        val out = Files.createDirectories(dir.resolve("in")).resolve("$name.vwrskin")
+        java.util.zip.ZipOutputStream(Files.newOutputStream(out)).use { z ->
+            z.putNextEntry(java.util.zip.ZipEntry("skin.json")); z.write("""{"format":2,"name":"$name"}""".toByteArray()); z.closeEntry()
+            for (f in skipped) { z.putNextEntry(java.util.zip.ZipEntry(f)); z.write(byteArrayOf(1)); z.closeEntry() }
+        }
+        return out
+    }
+
+    private fun collectMessages(vm: SettingsViewModel): MutableList<String> =
+        mutableListOf<String>().also { got -> scope.launch { vm.messages.collect { got += it } } }
+
+    @Test
+    fun importedPackageSaysWhatItSkipped() {
+        val vm = vm()
+        val got = collectMessages(vm)
+        vm.importSkin(packageWith("Oak", listOf("readme.txt", "notes/a.md")))
+        waitFor { got.isNotEmpty() }
+        assertEquals(listOf("Imported Oak; skipped: readme.txt, notes/a.md"), got)
+    }
+
+    @Test
+    fun skippedListEndsWithHowManyMore() {
+        val vm = vm()
+        val got = collectMessages(vm)
+        vm.importSkin(packageWith("Pine", listOf("a.txt", "b.txt", "c.txt", "d.txt", "e.txt")))
+        waitFor { got.isNotEmpty() }
+        assertEquals(listOf("Imported Pine; skipped: a.txt, b.txt, c.txt and 2 more"), got)
+    }
+
+    @Test
+    fun importWithNothingSkippedSaysNothing() {
+        val vm = vm()
+        val got = collectMessages(vm)
+        vm.importSkin(packageWith("Clean", emptyList()))
+        waitFor { userEntries().isNotEmpty() }
+        assertEquals(emptyList(), got)
     }
 
     @Test

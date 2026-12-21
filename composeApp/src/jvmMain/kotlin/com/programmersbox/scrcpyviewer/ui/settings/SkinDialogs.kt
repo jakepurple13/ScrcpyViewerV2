@@ -39,6 +39,9 @@ internal fun SkinDialogs(dialog: SkinDialog?, actions: SettingsActions) {
                 }
             },
         )
+        is SkinDialog.Winamp -> WinampImportDialog(
+            dialog, actions.onUseImportedSkin, actions.onOpenImportedSkin, actions.onDismissSkinDialog,
+        )
         is SkinDialog.Refused -> AlertDialog(
             onDismissRequest = actions.onDismissSkinDialog,
             title = { Text("Can't import ${dialog.fileName}") },

@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.di
 
 import com.programmersbox.scrcpyviewer.skins.SkinInbox
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinImageMiddleAverage
 import com.programmersbox.scrcpyviewer.ui.settings.NativeSettingsFileDialogs
 import com.programmersbox.scrcpyviewer.ui.settings.SettingsFileDialogs
 import com.programmersbox.scrcpyviewer.APP_VERSION
@@ -165,7 +166,7 @@ class StorageModule {
     /** The user's skins folder and the sample skins; Main starts its watcher. */
     @Singleton
     fun skinRepository(@Provided dataDir: DataDir, scope: AppScope): SkinRepository =
-        SkinRepository(dataDir.path.resolve("skins"), scope)
+        SkinRepository(dataDir.path.resolve("skins"), scope, imageColor = ::skinImageMiddleAverage)
 
     /** The pickers the Settings view model opens (skin import and export). */
     @Singleton

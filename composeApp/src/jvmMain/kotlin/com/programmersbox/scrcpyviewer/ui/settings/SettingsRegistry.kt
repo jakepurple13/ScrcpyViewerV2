@@ -68,6 +68,9 @@ class SettingsActions(
     val onConfirmDeleteSkin: () -> Unit = {},
     val onResolveSkinClash: (com.programmersbox.scrcpyviewer.skins.ClashChoice?) -> Unit = {},
     val onDismissSkinDialog: () -> Unit = {},
+    /** The Winamp summary's Use it, Open in editor and close. */
+    val onUseImportedSkin: () -> Unit = {},
+    val onOpenImportedSkin: () -> Unit = {},
     /** Opens a user skin's editor (by file name). */
     val onEditSkin: (String) -> Unit = {},
     /** Shows a user skin's file (by file name) in the file manager. */

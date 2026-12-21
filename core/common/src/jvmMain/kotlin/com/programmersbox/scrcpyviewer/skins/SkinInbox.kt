@@ -21,8 +21,8 @@ import kotlin.io.path.name
 import kotlin.io.path.writeText
 
 /**
- * Watches [dir] (`<data dir>/skins-inbox`) for `*.json` skins that AI tools drop in. A clean skin (see
- * [SkinRepository.check]) is written through [skins] and becomes the current look; each one is announced on
+ * Watches [dir] (`<data dir>/skins-inbox`) for `*.json` skins and `*.vwrskin` packages that AI tools drop in. A clean
+ * skin (see [SkinRepository.check] and [SkinRepository.checkPackage]) is written through [skins] and becomes the current look; each one is announced on
  * [messages]. A skin with any problem goes to `rejected/` with a `.error.txt` the AI reads and fixes.
  */
 class SkinInbox(
@@ -64,7 +64,7 @@ class SkinInbox(
     fun processOnce() {
         val files = try {
             Files.list(dir).use { s ->
-                s.filter { it.isRegularFile() && it.extension == "json" }
+                s.filter { it.isRegularFile() && (it.extension == "json" || it.extension == "vwrskin") }
                     .map { it to it.getLastModifiedTime().toMillis() }
                     .toList()
             }
@@ -73,7 +73,7 @@ class SkinInbox(
         }
         files.sortedWith(compareBy({ it.second }, { it.first.name })).forEach { (file, modified) ->
             try {
-                processFile(file, modified)
+                if (file.extension == "vwrskin") processPackage(file, modified) else processFile(file, modified)
             } catch (e: Exception) {
                 System.err.println("Skins inbox couldn't process ${file.name}: $e")
             }
@@ -90,11 +90,34 @@ class SkinInbox(
             return reject(file, check.problems)
         }
         if (check.problems.isNotEmpty()) return reject(file, check.problems)
+        // A loose file carries no pictures: it may only point at those of the folder skin it replaces.
+        skins.inboxImageProblems(skin).takeIf { it.isNotEmpty() }?.let { return reject(file, it) }
         val (id, replaced) = skins.putFromInbox(skin).getOrElse {
             return reject(file, listOf("Could not save the skin: ${it.message}"))
         }
         settings.update { it.copy(themeStyle = ThemeStyle.Custom.name, customSkin = id.value) }
         Files.deleteIfExists(file)
+        announce(skin, id, replaced)
+    }
+
+    private fun processPackage(file: Path, modified: Long) {
+        val check = skins.checkPackage(file)
+        val skin = check.file
+        if (skin == null) {
+            // A writer may still be mid-write; give it a moment before calling the package bad.
+            if (clock() - modified < RETRY_WINDOW_MS) return
+            return reject(file, check.problems)
+        }
+        if (check.problems.isNotEmpty()) return reject(file, check.problems)
+        val (id, replaced) = skins.putPackageFromInbox(file).getOrElse {
+            return reject(file, listOf("Could not save the skin: ${it.message}"))
+        }
+        settings.update { it.copy(themeStyle = ThemeStyle.Custom.name, customSkin = id.value) }
+        Files.deleteIfExists(file)
+        announce(skin, id, replaced)
+    }
+
+    private fun announce(skin: SkinFile, id: SkinId, replaced: Boolean) {
         val name = skins.entries.value.firstOrNull { it.id == id }?.name ?: skin.name
         val author = skin.author?.takeIf { it.isNotBlank() } ?: "AI"
         _messages.tryEmit(if (replaced) "✦ $author updated the skin $name" else "✦ $author made the skin $name")

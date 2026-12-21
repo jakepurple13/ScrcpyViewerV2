@@ -1,7 +1,7 @@
 package com.programmersbox.scrcpyviewer.skins
 
 /**
- * A skin file (format 1) as parsed, before its `extends` chain is resolved. Colors stay unresolved ([SkinColor]) and
+ * A skin file (format 1, or 2 with image fills) as parsed, before its `extends` chain is resolved. Colors stay unresolved ([SkinColor]) and
  * sizes are in dp. See `docs/superpowers/specs/2026-12-19-custom-style-skins-design.md`.
  */
 data class SkinFile(
@@ -46,6 +46,29 @@ sealed interface SkinFill {
     /** [color] draws the pattern over [on] (the part's own fill when null); [sizeDp] is the pattern's cell. */
     data class Pattern(val kind: PatternKind, val color: SkinColor, val on: SkinColor? = null, val sizeDp: Float = 2f) :
         SkinFill
+
+    /**
+     * A picture from the skin's `images/` folder, [slice] being the 9-slice insets [top, right, bottom, left] in image
+     * pixels. [base] (the skin folder) and [stamp] (newest mtime of its files) are set by the repository; they are
+     * never read from or written to JSON.
+     */
+    data class Image(
+        val path: String,
+        val slice: List<Int> = listOf(0, 0, 0, 0),
+        val repeat: SliceRepeat = SliceRepeat.Tile,
+        val pixelated: Boolean = false,
+        val dark: String? = null,
+        val base: String? = null,
+        val stamp: Long = 0L,
+    ) : SkinFill
+}
+
+enum class SliceRepeat(val json: String) {
+    Tile("tile"), Stretch("stretch");
+
+    companion object {
+        fun fromJson(value: String): SliceRepeat? = entries.firstOrNull { it.json == value }
+    }
 }
 
 enum class BorderKind(val json: String) {
@@ -202,3 +225,21 @@ data class SkinType(
     val titleWeight: Int? = null,
     val scale: Float? = null,
 )
+
+private fun Recipe.imageFills(): List<SkinFill.Image> =
+    listOfNotNull(fill as? SkinFill.Image) + states.values.flatMap { it.imageFills() }
+
+/** Every image fill in the file, in slot order, state fills after their recipe's. */
+fun SkinFile.imageFills(): List<SkinFill.Image> =
+    SkinSlot.entries.flatMap { slot -> components[slot]?.imageFills().orEmpty() }
+
+fun SkinFile.usesImages(): Boolean = components.values.any { it.imageFills().isNotEmpty() }
+
+private fun Recipe.mapImageFills(f: (SkinFill.Image) -> SkinFill?): Recipe = copy(
+    fill = (fill as? SkinFill.Image)?.let(f) ?: fill.takeIf { it !is SkinFill.Image },
+    states = states.mapValues { (_, r) -> r.mapImageFills(f) },
+)
+
+/** This file with each image fill replaced by [f]'s result; null removes the fill. */
+fun SkinFile.mapImageFills(f: (SkinFill.Image) -> SkinFill?): SkinFile =
+    copy(components = components.mapValues { (_, r) -> r.mapImageFills(f) })

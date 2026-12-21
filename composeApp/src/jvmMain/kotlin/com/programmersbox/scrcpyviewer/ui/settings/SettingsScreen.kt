@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.ui.common.itemSwitchTransform
 import com.programmersbox.scrcpyviewer.ui.common.rememberPickerGuard
 import com.programmersbox.scrcpyviewer.ui.common.switchDirection
@@ -62,6 +64,8 @@ fun SettingsScreen(
         showLicenses = true
     }
     val dialogScope = rememberCoroutineScope()
+    val snackbar = LocalSnackbarHostState.current
+    LaunchedEffect(viewModel, snackbar) { viewModel.messages.collect { snackbar?.showSnackbar(it) } }
     // Pickers run through onPickerThread (off the UI thread on Windows / Linux), so they are suspending.
     // One at a time (PickerGuard): off macOS the UI stays live while a picker is open.
     val pickerScope = rememberCoroutineScope()
@@ -89,6 +93,8 @@ fun SettingsScreen(
         onConfirmDeleteSkin = viewModel::confirmDeleteSkin,
         onResolveSkinClash = viewModel::resolveClash,
         onDismissSkinDialog = viewModel::dismissSkinDialog,
+        onUseImportedSkin = viewModel::useImportedSkin,
+        onOpenImportedSkin = viewModel::openImportedSkin,
         onEditSkin = { viewModel.editSkin(SkinId(it)) },
         onRevealSkin = { revealInFolder(viewModel.skinsDir.resolve(it)) },
         onOpenSkinsFolder = { openExternally(viewModel.skinsDir.toString()) },

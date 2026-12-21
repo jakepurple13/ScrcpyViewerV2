@@ -67,7 +67,7 @@ class EditorToolbarTest {
         Files.writeString(dir.resolve("long.json"), """{"format":1,"name":"$longName"}""")
         val skins = SkinRepository(dir, scope, installedFonts = { emptySet() })
         skins.rescan()
-        return Rig(skins, SkinEditorViewModel(skins, scope).also { it.open(SkinId(id)) })
+        return Rig(skins, SkinEditorViewModel(skins, com.programmersbox.scrcpyviewer.state.AppSettings(java.nio.file.Files.createTempDirectory("skin-vm-settings").resolve("settings.json")), scope).also { it.open(SkinId(id)) })
     }
 
     private class Ctx(val driver: SceneDriver, val width: Int, val picked: List<SkinId>) {

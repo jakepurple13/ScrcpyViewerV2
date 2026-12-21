@@ -10,6 +10,7 @@ import com.programmersbox.scrcpyviewer.skins.SkinId
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorWindows
 import com.programmersbox.scrcpyviewer.skins.skinSwatches
+import com.programmersbox.scrcpyviewer.skins.winamp.WinampRow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
@@ -63,7 +64,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
@@ -77,6 +80,7 @@ import kotlinx.coroutines.sync.withLock
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import kotlin.io.path.nameWithoutExtension
 import org.koin.core.annotation.KoinViewModel
 import org.koin.core.annotation.Singleton
 
@@ -146,14 +150,20 @@ internal fun skinRows(entries: List<SkinEntry>, picked: String?, resolve: (SkinI
     if (picked == null || picked.startsWith(SkinId.BUILTIN_PREFIX) || entries.any { it.id.value == picked }) return rows
     val id = SkinId(picked)
     return rows + SkinRow(
-        SkinEntry(id, picked.removeSuffix(".json"), picked, "", null, SkinError.Missing, emptyList()),
+        SkinEntry(id, picked.removeSuffix("/").removeSuffix(".json"), picked, "", null, SkinError.Missing, emptyList()),
         emptyList(), null, emptyList(), hasLastGood = resolve(id, false) != null,
     )
 }
 
+/** A finished Winamp import: the installed skin's [id] and [name], what became of each part, and a PNG [preview]. */
+data class WinampDone(val id: SkinId, val name: String, val rows: List<WinampRow>, val preview: ByteArray?)
+
 sealed interface SkinDialog {
     /** Importing [source] would replace the user skin named [name]. */
     data class Clash(val source: Path, val name: String) : SkinDialog
+
+    /** A Winamp skin is converting ([progress] 0..1), then [result] says what came of it. */
+    data class Winamp(val fileName: String, val progress: Float, val result: WinampDone?, val token: Long = 0) : SkinDialog
 
     /** The import was refused: [error] says why, or [message] when it was only a failed copy. */
     data class Refused(val fileName: String, val error: SkinError?, val message: String?) : SkinDialog
@@ -260,6 +270,14 @@ class AppSettingsAdb(
     override fun restartTracker() = tracker.restart()
 }
 
+/** `Imported Oak; skipped: a, b, c and 2 more`: the files a package import left out, three named at most. */
+internal fun skippedMessage(name: String, notes: List<String>): String {
+    val names = notes.map { it.removePrefix("Skipped ") }
+    val shown = names.take(3).joinToString(", ")
+    val more = names.size - 3
+    return "Imported $name; skipped: $shown" + if (more > 0) " and $more more" else ""
+}
+
 @KoinViewModel
 class SettingsViewModel(
     private val appSettings: AppSettings,
@@ -296,6 +314,10 @@ class SettingsViewModel(
     private val aiResult = MutableStateFlow<List<Pair<String, String?>>?>(null)
     private val installId = MutableStateFlow("")
     private val skinDialog = MutableStateFlow<SkinDialog?>(null)
+    private val messageFlow = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    /** One-line notices for the app's snackbar, such as what a skin import left out. */
+    val messages: SharedFlow<String> = messageFlow
     private val skinRows: Flow<List<SkinRow>> =
         skins.entries.combine(appSettings.settings.map { it.customSkin }.distinctUntilChanged()) { list, picked ->
             skinRows(list, picked, skins::resolve)
@@ -584,15 +606,63 @@ class SettingsViewModel(
 
     private fun importWith(source: Path, onClash: ClashChoice?) {
         viewModelScope.launch {
-            when (val result = withContext(Dispatchers.IO) { skins.import(source, onClash) }) {
-                is ImportResult.Imported -> { skinDialog.value = null; pickSkin(result.id) }
+            val fileName = source.fileName.toString()
+            // A Winamp skin still converting owns the dialog: a second request waits for the user to try again.
+            fun converting() = (skinDialog.value as? SkinDialog.Winamp)?.let { it.result == null } == true
+            if (converting()) return@launch
+            val winamp = withContext(Dispatchers.IO) { skins.isWinamp(source) }
+            if (converting()) return@launch
+            val token = importToken.incrementAndGet()
+            if (winamp) skinDialog.value = SkinDialog.Winamp(fileName, 0f, null, token)
+            // The progress callback runs on the IO thread; the flow takes it from there.
+            val report: (Float) -> Unit = { p ->
+                skinDialog.update { if (it is SkinDialog.Winamp && it.token == token) it.copy(progress = p) else it }
+            }
+            when (val result = withContext(Dispatchers.IO) { skins.import(source, onClash, report) }) {
+                is ImportResult.Imported -> {
+                    val name = skins.entries.value.firstOrNull { it.id == result.id }?.name
+                    val summary = result.winamp
+                    if (summary != null) {
+                        // The skin is installed but not picked: the summary asks. A dialog the user closed meanwhile
+                        // stays closed, and so does any other dialog that took its place.
+                        val done = WinampDone(result.id, name ?: source.nameWithoutExtension, summary.rows, summary.preview)
+                        skinDialog.update { cur ->
+                            if (cur is SkinDialog.Winamp && cur.token == token && cur.result == null) cur.copy(progress = 1f, result = done) else cur
+                        }
+                        return@launch
+                    }
+                    skinDialog.value = null
+                    pickSkin(result.id)
+                    if (result.notes.isNotEmpty()) {
+                        messageFlow.tryEmit(skippedMessage(name ?: fileName, result.notes))
+                    }
+                }
                 is ImportResult.Clash -> skinDialog.value = SkinDialog.Clash(source, result.existing)
-                is ImportResult.Invalid -> skinDialog.value =
-                    SkinDialog.Refused(source.fileName.toString(), result.error, null)
-                is ImportResult.Failed -> skinDialog.value =
-                    SkinDialog.Refused(source.fileName.toString(), null, result.message)
+                is ImportResult.Invalid -> skinDialog.value = SkinDialog.Refused(fileName, result.error, null)
+                is ImportResult.Failed -> skinDialog.value = SkinDialog.Refused(fileName, null, result.message)
             }
         }
+    }
+
+    private val importToken = java.util.concurrent.atomic.AtomicLong()
+
+    /** The summary's Use it: picks the imported skin and closes the dialog. */
+    fun useImportedSkin() {
+        val done = (skinDialog.value as? SkinDialog.Winamp)?.result ?: return
+        skinDialog.value = null
+        pickSkin(done.id)
+    }
+
+    /** The summary's Open in editor: opens the imported skin's editor without picking it. */
+    fun openImportedSkin() {
+        val done = (skinDialog.value as? SkinDialog.Winamp)?.result ?: return
+        skinDialog.value = null
+        editSkin(done.id)
+    }
+
+    /** Closes the summary and keeps the skin, unpicked. */
+    fun closeImport() {
+        if (skinDialog.value is SkinDialog.Winamp) skinDialog.value = null
     }
 
     /** Asks for a skin file, then imports it. Cancelling changes nothing. */
@@ -604,7 +674,8 @@ class SettingsViewModel(
     fun exportSkin(id: SkinId, dialogs: SettingsFileDialogs = files) {
         val entry = skins.entries.value.firstOrNull { it.id == id } ?: return
         viewModelScope.launch {
-            val target = dialogs.chooseSkinExport("${skins.slug(entry.name)}.json") ?: return@launch
+            val extension = skins.exportExtension(id)
+            val target = dialogs.chooseSkinExport("${skins.slug(entry.name)}.$extension", extension) ?: return@launch
             withContext(Dispatchers.IO) { skins.export(id, target) }
                 .onFailure { skinDialog.value = SkinDialog.Failed("Export", it.message ?: "Could not write the file") }
         }

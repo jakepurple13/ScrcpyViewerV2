@@ -41,10 +41,20 @@ class SkinFileDropTest {
 
     @Test
     fun ignoresNonJson() {
-        val zip = listOf(Paths.get("/tmp/a.zip").toAbsolutePath())
-        assertFalse(drop.track(zip, null))
-        assertFalse(drop.drop(zip, null))
+        val txt = listOf(Paths.get("/tmp/a.txt").toAbsolutePath())
+        assertFalse(drop.track(txt, null))
+        assertFalse(drop.drop(txt, null))
         assertTrue(dropped.isEmpty())
+    }
+
+    @Test
+    fun takesWinampFiles() {
+        listOf("a.wsz", "b.ZIP").forEach {
+            val file = listOf(Paths.get("/tmp/$it").toAbsolutePath())
+            assertTrue(drop.track(file, null), it)
+            assertTrue(drop.drop(file, null), it)
+        }
+        assertEquals(2, dropped.size)
     }
 
     private class Fake(val takes: Boolean) : OtherFilesDrop {

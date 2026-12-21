@@ -1,11 +1,12 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
 import androidx.compose.ui.geometry.Offset
+import com.programmersbox.scrcpyviewer.skins.SkinPackage
 import com.programmersbox.scrcpyviewer.ui.bugreport.OtherFilesDrop
 import java.nio.file.Path
 
 /**
- * One `.json` file dropped on the main window while [active] (the Settings screen is shown): [onDrop] imports it as a
+ * One `.json`, `.vwrskin`, `.wsz` or `.zip` file dropped on the main window while [active] (the Settings screen is shown): [onDrop] imports it as a
  * skin. It shows no overlay of its own; Settings shows the import dialogs.
  */
 class SkinFileDrop(
@@ -15,7 +16,7 @@ class SkinFileDrop(
     private fun takes(paths: List<Path>): Path? {
         if (!active()) return null
         val file = paths.singleOrNull() ?: return null
-        return file.takeIf { it.fileName?.toString()?.endsWith(".json", ignoreCase = true) == true }
+        return file.takeIf { f -> listOf(".json", ".${SkinPackage.EXTENSION}", ".wsz", ".zip").any { f.fileName?.toString()?.endsWith(it, ignoreCase = true) == true } }
     }
 
     override fun track(paths: List<Path>, position: Offset?): Boolean = takes(paths) != null
