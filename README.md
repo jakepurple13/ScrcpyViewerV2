@@ -173,6 +173,13 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
   first for a cold start, and see the launch time. History is kept per device, and starred links are shared by all
   devices. **Save as quick action** turns a link into a custom action.
 - **Shell.** An `adb shell` console with live output, Stop and Ctrl+C, a filter, Pause, Copy and command history.
+- **Inspect.** Look at how the screen on the device is built. Every tool is off until you turn it on in this
+  window, and the tab says what each one costs the phone first.
+  - **Layout:** point at the mirrored screen to see each element's box, class, ID and size in dp; click to pick one.
+    Dragging, scrolling and keys still reach the phone. The tree list and the picked element's properties show beside
+    it, with **Copy selector** (a UI Automator `By` selector and a Compose test matcher) and **Tap it**. The tree reads
+    again when the screen changes, at most once a second; **Freeze screen** stops that. A "Layout on" chip shows in
+    the title bar, and minimizing the window turns Layout off.
 
 ### Custom actions
 - **Actions page** in the main window. Build a **Toggle** (with a command that reads its state) or a **Run once**
