@@ -70,7 +70,17 @@ import androidx.compose.ui.util.lerp
 import com.programmersbox.scrcpyviewer.agent.AgentGroup
 import com.programmersbox.scrcpyviewer.agent.AgentSwitch
 import com.programmersbox.scrcpyviewer.agent.AgentTab
-import com.programmersbox.scrcpyviewer.agent.ChangeMode
+import com.programmersbox.scrcpyviewer.agent.ChangeLevel
+import com.programmersbox.scrcpyviewer.agent.SwitchKind
+import com.programmersbox.scrcpyviewer.agent.level
+import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
+import com.programmersbox.scrcpyviewer.ui.common.ControlSize
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import com.programmersbox.scrcpyviewer.agent.ServerState
 import com.programmersbox.scrcpyviewer.agent.SessionMode
 import com.programmersbox.scrcpyviewer.agent.isOn
@@ -115,6 +125,9 @@ fun serverTileText(server: ServerState): String = when (server) {
 
 /** "N of M": the agent tools switched on, over all of them. */
 fun toolsOnText(on: Int, total: Int): String = "$on of $total"
+
+/** All ask / All allow's snackbar: "3 tools set to Allow". */
+fun allChangesMessage(n: Int, l: ChangeLevel): String = "$n ${if (n == 1) "tool" else "tools"} set to ${l.name}"
 
 /** Test tag: the selected tab's content, whose height glides on a tab change. */
 const val AgentTabContentTag = "AgentTabContent"
@@ -359,30 +372,50 @@ private fun OverviewTile(label: String, value: String, onClick: (() -> Unit)?) {
     }
 }
 
-/** Ask me or Allow for every change, and a look at the prompt Ask me shows. */
+/**
+ * Every change tool to Ask or to Allow at once (tools that are Off stay off), with Undo on the snackbar; a look at the
+ * prompt Ask shows; where an agent runs a phone; and the control notifications.
+ */
 @Composable
 private fun ChangeModeCard(b: SettingsBindings) {
     var preview by remember { mutableStateOf(false) }
+    val snackbar = LocalSnackbarHostState.current
+    val scope = rememberCoroutineScope()
+    val agent = b.state.settings.agent
+    fun setAll(l: ChangeLevel) {
+        val previous = agent.changeLevels
+        val changed = AgentSwitch.entries.count { it.kind == SwitchKind.Changes && agent.level(it).let { c -> c != ChangeLevel.Off && c != l } }
+        b.actions.onAgentAllChanges(l)
+        val host = snackbar ?: return
+        if (changed == 0) return
+        scope.launch {
+            host.currentSnackbarData?.dismiss()
+            val r = host.showSnackbar(allChangesMessage(changed, l), actionLabel = "Undo", duration = SnackbarDuration.Short)
+            if (r == SnackbarResult.ActionPerformed) b.actions.onAgentRestoreLevels(previous)
+        }
+    }
     AgentCard {
         AdaptiveRow(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("When an agent wants to change something", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text("Set every change tool at once", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                     Text(
-                        "“Ask me” shows a prompt in the mirror window the first time each tool acts on a phone.",
+                        "Each tool keeps its own setting afterwards. Tools that are Off stay off.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     TextButton(onClick = { preview = true }) { Text("Preview the prompt", maxLines = 1) }
                 }
             },
             control = { size ->
-                AdaptiveSegmentedButtons(
-                    options = remember { listOf(SegmentOption(ChangeMode.Ask, "Ask me"), SegmentOption(ChangeMode.Allow, "Allow")) },
-                    selected = b.state.settings.agent.changeMode,
-                    onSelect = b.actions.onAgentChangeMode,
-                    size = size,
-                    wholeLabels = true,
-                )
+                val buttons: @Composable () -> Unit = {
+                    OutlinedButton(onClick = { setAll(ChangeLevel.Ask) }) { Text("All ask", maxLines = 1) }
+                    FilledTonalButton(onClick = { setAll(ChangeLevel.Allow) }) { Text("All allow", maxLines = 1) }
+                }
+                if (size == ControlSize.Menu) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { buttons() }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
+                }
             },
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             textMin = 160.dp,
@@ -519,9 +552,9 @@ private fun AgentPromptPreview(visible: Boolean, onDone: () -> Unit) {
 @Composable
 private fun GroupsPane(b: SettingsBindings, tab: AgentTab) {
     val a = b.state.settings.agent
-    if (tab == AgentTab.Phone) KindLegend(a.changeMode)
+    if (tab == AgentTab.Phone) KindLegend()
     AgentGroup.entries.filter { it.tab == tab }.forEachIndexed { i, g ->
-        ToolGroupCard(g, a, a.changeMode, initiallyOpen = i == 0, onSwitch = b.actions.onAgentSwitch, onGroup = b.actions.onAgentGroup)
+        ToolGroupCard(g, a, initiallyOpen = i == 0, onSwitch = b.actions.onAgentSwitch, onLevel = b.actions.onAgentLevel, onGroup = b.actions.onAgentGroup)
     }
     if (tab == AgentTab.Network) {
         AgentGroupTitle("What agents see in captures")

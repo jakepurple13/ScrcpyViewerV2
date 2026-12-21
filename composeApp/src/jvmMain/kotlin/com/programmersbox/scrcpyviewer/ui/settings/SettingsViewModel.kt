@@ -26,7 +26,9 @@ import com.programmersbox.scrcpyviewer.agent.AgentAccess
 import com.programmersbox.scrcpyviewer.agent.AgentConfigStatus
 import com.programmersbox.scrcpyviewer.agent.AgentGroup
 import com.programmersbox.scrcpyviewer.agent.AgentSwitch
-import com.programmersbox.scrcpyviewer.agent.ChangeMode
+import com.programmersbox.scrcpyviewer.agent.ChangeLevel
+import com.programmersbox.scrcpyviewer.agent.withAllChanges
+import com.programmersbox.scrcpyviewer.agent.withLevel
 import com.programmersbox.scrcpyviewer.agent.SessionMode
 import com.programmersbox.scrcpyviewer.agent.withGroup
 import com.programmersbox.scrcpyviewer.agent.withSwitch
@@ -388,7 +390,16 @@ class SettingsViewModel(
 
     fun setAgentGroup(g: AgentGroup, on: Boolean) = agentChange { it.withGroup(g, on) }
 
-    fun setAgentChangeMode(m: ChangeMode) = agentChange { it.copy(changeMode = m) }
+    fun setAgentLevel(s: AgentSwitch, l: ChangeLevel) = agentChange { it.withLevel(s, l) }
+
+    /** Every change tool that isn't Off to [l]; answers the levels before, for Undo ([restoreAgentLevels]). */
+    fun setAllAgentChanges(l: ChangeLevel): Map<String, ChangeLevel> {
+        var previous = emptyMap<String, ChangeLevel>()
+        agentChange { a -> previous = a.changeLevels; a.withAllChanges(l) }
+        return previous
+    }
+
+    fun restoreAgentLevels(levels: Map<String, ChangeLevel>) = agentChange { it.copy(changeLevels = levels) }
 
     fun setAgentSessionMode(m: SessionMode) = agentChange { it.copy(sessionMode = m) }
 
