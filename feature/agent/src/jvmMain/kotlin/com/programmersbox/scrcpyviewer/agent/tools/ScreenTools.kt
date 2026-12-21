@@ -5,14 +5,10 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.schema
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
+import com.programmersbox.scrcpyviewer.inspect.uiDumpCommand
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** A file of its own per call, so two reads at once never share a dump. */
-private fun dumpCommand(): String {
-    val file = "/data/local/tmp/svwr_ui_${java.util.UUID.randomUUID().toString().replace("-", "").take(12)}.xml"
-    return "uiautomator dump $file >/dev/null 2>&1; cat $file; rm -f $file"
-}
 private const val DUMP_FAILED =
     "The phone couldn't read the screen layout (a secure screen, or the screen kept animating). Try again in a moment."
 
@@ -67,7 +63,7 @@ internal suspend fun AgentToolsImpl.textFieldFocused(serial: String): Boolean? =
 
 /** [serial]'s `uiautomator dump`, checked to parse: [IllegalStateException] with the agent's message when it doesn't. */
 private suspend fun AgentToolsImpl.dumpScreen(serial: String): String {
-    val dump = phone.adb.shell(serial, dumpCommand())
+    val dump = phone.adb.shell(serial, uiDumpCommand())
     if ("<hierarchy" !in dump) throw IllegalStateException(DUMP_FAILED)
     val start = listOf(dump.indexOf("<?xml"), dump.indexOf("<hierarchy")).filter { it >= 0 }.min()
     return dump.substring(start)
