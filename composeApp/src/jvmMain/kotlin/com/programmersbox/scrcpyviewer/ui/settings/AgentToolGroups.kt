@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -159,6 +160,7 @@ internal val AgentGroup.icon: ImageVector
     get() = when (this) {
         AgentGroup.Logs -> Icons.AutoMirrored.Outlined.Article
         AgentGroup.Capture -> Icons.Outlined.Language
+        AgentGroup.Conditions -> Icons.Outlined.NetworkCheck
         AgentGroup.Screen -> Icons.Outlined.Smartphone
         AgentGroup.Apps -> Icons.Outlined.Apps
         AgentGroup.Files -> Icons.Outlined.Folder

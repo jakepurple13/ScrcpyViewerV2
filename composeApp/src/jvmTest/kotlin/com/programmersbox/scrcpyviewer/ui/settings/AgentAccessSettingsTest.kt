@@ -474,7 +474,7 @@ class AgentAccessSettingsTest {
         assertTrue(shown("Listening on 127.0.0.1:47321 · 2 tools connected"))
         // Overview.
         for (label in listOf(
-            "Tools on", "21 of 22", "Server", "Listening", "AI tools", "2 connected", "Set every change tool at once",
+            "Tools on", "22 of 24", "Server", "Listening", "AI tools", "2 connected", "Set every change tool at once",
             "All ask", "All allow", "Preview the prompt", "Claude Code", "Gemini CLI", "Codex", "Grok CLI", "Add to an AI tool…",
             "Copy settings", "Recent activity", "Disconnect all",
         )) {
@@ -486,6 +486,7 @@ class AgentAccessSettingsTest {
             "Network capture", "1 allowed · 3 on · 1 off", "Read captures", "Start, stop and pick apps", "Watch every app",
             "Clear and save captures", "Copy as curl or mosquitto_pub", "Reads", "Private data", "Changes", "What agents see in captures", "Hide secrets",
             "Authorization", "?api_key", "Largest body an agent reads", "64 KB",
+            "Network conditions",
         )) {
             assertTrue(shown(label), "Network: $label")
         }
