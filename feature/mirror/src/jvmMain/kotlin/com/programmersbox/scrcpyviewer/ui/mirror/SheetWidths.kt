@@ -38,7 +38,7 @@ data class SheetWidths(
         SheetTab.Files -> files
         SheetTab.Database -> database
         SheetTab.Network -> network
-        SheetTab.Links -> links
+        SheetTab.Send -> links
         SheetTab.Logcat -> logcat
         SheetTab.Inspect -> inspect
     }
@@ -50,7 +50,7 @@ data class SheetWidths(
         SheetTab.Files -> copy(files = width)
         SheetTab.Database -> copy(database = width)
         SheetTab.Network -> copy(network = width)
-        SheetTab.Links -> copy(links = width)
+        SheetTab.Send -> copy(links = width)
         SheetTab.Logcat -> copy(logcat = width)
         SheetTab.Inspect -> copy(inspect = width)
     }
@@ -78,7 +78,7 @@ data class SheetWidths(
             shell = shell.dp.coerceIn(default(SheetTab.Shell), SHEET_MAX_WIDTH),
             apps = apps.dp.coerceIn(default(SheetTab.Apps), SHEET_MAX_WIDTH),
             files = files.dp.coerceIn(default(SheetTab.Files), SHEET_MAX_WIDTH),
-            links = links.dp.coerceIn(default(SheetTab.Links), SHEET_MAX_WIDTH),
+            links = links.dp.coerceIn(default(SheetTab.Send), SHEET_MAX_WIDTH),
             logcat = logcat.dp.coerceIn(default(SheetTab.Logcat), SHEET_MAX_WIDTH),
         )
     }

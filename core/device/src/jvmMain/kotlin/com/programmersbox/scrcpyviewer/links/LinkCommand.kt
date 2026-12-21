@@ -4,7 +4,7 @@ import com.programmersbox.scrcpyviewer.apps.DeviceApps
 
 enum class Before { None, ForceStop, ClearTask }
 
-enum class ExtraType(val flag: String) { String("--es"), Int("--ei"), Bool("--ez") }
+enum class ExtraType(val flag: String) { String("--es"), Int("--ei"), Bool("--ez"), Long("--el"), Float("--ef") }
 
 data class Extra(val type: ExtraType, val key: String, val value: String)
 
@@ -44,7 +44,9 @@ fun deviceCommand(r: LinkRequest): String {
 private val SAFE = Regex("[A-Za-z0-9._/:=@%+,-]+")
 
 /** [value] bare when it is only safe characters, else in POSIX single quotes (so `&`, `?`, spaces, `'` stay literal). */
-private fun arg(value: String): String = if (SAFE.matches(value)) value else DeviceApps.quote(value)
+fun shellArg(value: String): String = if (SAFE.matches(value)) value else DeviceApps.quote(value)
+
+private fun arg(value: String): String = shellArg(value)
 
 private val DOUBLE_QUOTE_UNSAFE = charArrayOf('"', '$', '`', '\\', '!')
 
@@ -53,8 +55,10 @@ private val DOUBLE_QUOTE_UNSAFE = charArrayOf('"', '$', '`', '\\', '!')
  * it is special inside them (its single quotes stay as they are), else in single quotes. Either way the device
  * receives exactly [deviceCommand].
  */
-fun previewCommand(serial: String, r: LinkRequest): String {
-    val device = deviceCommand(r)
+fun previewCommand(serial: String, r: LinkRequest): String = wrapForLocalShell(serial, deviceCommand(r))
+
+/** `adb -s <serial> shell <device>`, with [device] quoted so a local shell passes it through unchanged. */
+fun wrapForLocalShell(serial: String, device: String): String {
     val wrapped = if (device.none { it in DOUBLE_QUOTE_UNSAFE }) "\"$device\"" else DeviceApps.quote(device)
     return "adb -s ${arg(serial)} shell $wrapped"
 }

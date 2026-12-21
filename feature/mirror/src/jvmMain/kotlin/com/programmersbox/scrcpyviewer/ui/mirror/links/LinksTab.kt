@@ -652,7 +652,7 @@ private fun DetailsBody(links: LinksState, onEvent: (LinksEvent) -> Unit, enable
                 val extra = links.extra
                 DropdownField(
                     value = extra.type.name.lowercase(),
-                    options = ExtraType.entries,
+                    options = LINK_EXTRA_TYPES,
                     description = "Extra type",
                     enabled = enabled,
                     mono = true,
@@ -850,3 +850,6 @@ internal const val BANNER_NOTICE_TAG = "links-notice-banner"
 
 /** Under 300 dp the Links tab stacks its dropdowns and the extra's fields. */
 fun linksStacked(contentWidth: Dp): Boolean = contentWidth < 300.dp
+
+/** The Link segment's extra types: its one extra stays simple; Send's extras editor offers every type. */
+private val LINK_EXTRA_TYPES = listOf(ExtraType.String, ExtraType.Int, ExtraType.Bool)
