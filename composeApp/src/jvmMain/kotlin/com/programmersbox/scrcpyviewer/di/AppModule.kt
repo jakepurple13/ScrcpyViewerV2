@@ -151,7 +151,7 @@ fun interface AdbClientFactory {
 @Module(
     includes = [
         StorageModule::class, AdbModule::class, MirrorModule::class, UpdateModule::class, AgentModule::class,
-        ActionsModule::class, DevicesModule::class, RunManyModule::class, SkinsModule::class,
+        ActionsModule::class, DevicesModule::class, RunManyModule::class, SkinsModule::class, com.programmersbox.scrcpyviewer.repro.ReproModule::class,
     ],
 )
 @Configuration

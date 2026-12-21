@@ -126,6 +126,7 @@ fun SettingsScreen(
         onChooseAiSkillFolder = { picker.launch(pickerScope) { files.chooseFolder("Choose a skills folder")?.let(viewModel::addAiSkillFolder) } },
         onDismissAiInstall = viewModel::dismissAiInstallResult,
         onBlockQuic = viewModel::setBlockQuic,
+        onRepro = viewModel::setRepro,
         onEmulatorHostAccess = viewModel::setEmulatorHostAccess,
         onUsageStats = viewModel::setUsageStats,
         onCrashReports = viewModel::setCrashReports,
@@ -161,7 +162,9 @@ fun SettingsScreen(
         onSelectCategory = viewModel::selectCategory,
         onQuery = viewModel::setQuery,
     )
-    SettingsContent(state, updates, nav, actions, modifier)
+    // Settings › Repro's memory line counts the mirror windows open when the page draws.
+    val openMirrors: com.programmersbox.scrcpyviewer.ui.mirror.OpenMirrors? = org.koin.compose.getKoin().getOrNull()
+    SettingsContent(state.copy(openMirrorCount = openMirrors?.serials()?.size ?: 0), updates, nav, actions, modifier)
     SkinDialogs(state.skinDialog, actions)
     if (showAiSkillDialog) {
         AddAiSkillDialog(

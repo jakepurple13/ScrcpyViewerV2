@@ -687,6 +687,37 @@ class NarrowWidthsTest {
         }
     }
 
+    // Settings › Repro: the Keep the last choice beside the sidebar at every width.
+
+    @Test
+    fun `Settings - Repro's Keep the last at every window width`() {
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 800)
+            }
+            val nav = SettingsNav(selected = SettingsCategoryId.Repro)
+            val d = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(800.dp)) {
+                                SettingsContent(SettingsUiState(settings = Settings()), UpdateUiState(), nav, SettingsActions())
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Keep the last", content, "Settings › Repro at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Settings › Appearance with a built-in style picked: the Save this look as a skin… button at every width.
 
     @Test
