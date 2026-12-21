@@ -2,14 +2,22 @@ package com.programmersbox.scrcpyviewer.actions.macros
 
 import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.inspect.UiAutomatorSource
+import com.programmersbox.scrcpyviewer.inspect.parseWmSize
 import com.programmersbox.scrcpyviewer.scrcpy.ScrcpySession
+import com.programmersbox.scrcpyviewer.ui.mirror.inspect.frameSignature
 
-/** Steps through this session: what the mirror window's own input goes through. */
-fun ScrcpySession.stepInput(): SessionStepInput = SessionStepInput(::offer, { frameSize.value }, frames)
+private val CURRENT_SIZE = Regex("""\bcur=(\d+)x(\d+)""")
+
+/** Steps through this session, or null for a view-only session (it takes no input; the macro plays over adb). */
+fun ScrcpySession.stepInputOrNull(): SessionStepInput? = if (!controlEnabled) null else SessionStepInput(
+    ::offer,
+    { frameSize.value },
+    { frames.value?.let(::frameSignature) },
+)
 
 /**
- * Plays macros on a phone: through its mirror session when one is open ([sessionInput]), else over adb ([shell]).
- * The screen is read with `uiautomator dump` either way.
+ * Plays macros on a phone: through its mirror session when one takes input ([sessionInput]), else over adb
+ * ([shell]). The screen is read with `uiautomator dump` either way.
  */
 class MacroRunner(
     private val sessionInput: (serial: String) -> StepInput?,
@@ -18,8 +26,9 @@ class MacroRunner(
 ) {
     private val source = UiAutomatorSource(shell)
 
-    /** The session path when [serial] has a mirror session open, else adb. */
-    fun inputFor(serial: String): StepInput = sessionInput(serial) ?: adbInput(serial, null)
+    /** The session path when [serial] has a mirror session that takes input, else adb. */
+    fun inputFor(serial: String): StepInput =
+        sessionInput(serial) ?: AdbStepInput({ shell(serial, it) }) { display(serial) }
 
     suspend fun play(
         serial: String,
@@ -27,23 +36,17 @@ class MacroRunner(
         timing: PlayTiming,
         texts: Map<Int, String> = emptyMap(),
         onStep: (Int) -> Unit = {},
-    ): PlayResult {
-        val player = MacroPlayer(source, clock)
-        val input = sessionInput(serial) ?: adbInput(serial, player)
-        return player.play(serial, steps, timing, input, texts, onStep)
-    }
+    ): PlayResult = MacroPlayer(source, ::display, clock).play(serial, steps, timing, inputFor(serial), texts, onStep)
 
     /**
-     * adb needs pixels in the current rotation: the latest screen [player] read, or one read of its own before the
-     * first position step, kept for the rest of the play.
+     * [serial]'s display in its current rotation: `dumpsys window displays`' `cur=`, else `wm size` (which doesn't
+     * turn with the phone). Read each time, so a rotation mid-macro is followed.
      */
-    private fun adbInput(serial: String, player: MacroPlayer?): AdbStepInput {
-        var own: IntSize? = null
-        return AdbStepInput({ shell(serial, it) }) {
-            player?.latestScreen ?: own ?: source.read(serial).size
-                ?.let { IntSize(it.width, it.height) }
-                .also { own = it }
-                ?: error("couldn't read the screen size")
+    private suspend fun display(serial: String): IntSize {
+        CURRENT_SIZE.find(shell(serial, "dumpsys window displays"))?.let { m ->
+            return IntSize(m.groupValues[1].toInt(), m.groupValues[2].toInt())
         }
+        val wm = parseWmSize(shell(serial, "wm size")) ?: throw IllegalStateException("couldn't read the screen size")
+        return IntSize(wm.first, wm.second)
     }
 }

@@ -4,7 +4,7 @@ import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
 import com.programmersbox.scrcpyviewer.scrcpy.Position
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
@@ -22,8 +22,8 @@ class StepInputTest {
     private val sent = mutableListOf<ControlMessage>()
     private var open = true
     private var frame: IntSize? = IntSize(540, 1170)
-    private val frames = MutableStateFlow<Any?>(null)
-    private val session = SessionStepInput({ if (open) sent.add(it) else false }, { frame }, frames)
+    private var signature: Long? = 0L
+    private val session = SessionStepInput({ if (open) sent.add(it) else false }, { frame }, { signature })
 
     @Test
     fun adbCommands() = runTest {
@@ -94,17 +94,30 @@ class StepInputTest {
 
     @Test
     fun sessionSettleWaitsForQuiet() = runTest {
-        val feeder = launch { repeat(10) { frames.value = it; kotlinx.coroutines.delay(100) } }
+        // scrcpy re-sends a still screen every 100 ms: settle looks at what the frame shows, not at new frames.
+        signature = 1L
         val start = testScheduler.currentTime
         session.settle()
-        val took = testScheduler.currentTime - start
-        assertTrue(took in 1000..1400, "settled at $took ms")
-        feeder.join()
+        assertTrue(testScheduler.currentTime - start in 300..500, "still screen settled at ${testScheduler.currentTime - start} ms")
 
-        val endless = launch { var i = 100; while (true) { frames.value = i++; kotlinx.coroutines.delay(100) } }
+        val changing = launch { repeat(10) { signature = 100L + it; delay(100) } }
+        val s1 = testScheduler.currentTime
+        session.settle()
+        val took = testScheduler.currentTime - s1
+        assertTrue(took in 1000..1500, "settled at $took ms")
+        changing.join()
+
+        val endless = launch { var i = 1000L; while (true) { signature = i++; delay(100) } }
         val s2 = testScheduler.currentTime
         session.settle()
         assertEquals(5_000, testScheduler.currentTime - s2)
         endless.cancel()
+    }
+
+    @Test
+    fun adbRefusalIsAnError() = runTest {
+        val refusing = AdbStepInput({ "java.lang.SecurityException: Injecting to another application requires INJECT_EVENTS permission\n" }, { IntSize(1080, 2340) })
+        val e = assertFailsWith<InputRefusedException> { refusing.tap(Point(0.5f, 0.5f)) }
+        assertTrue("INJECT_EVENTS" in e.message.orEmpty(), e.message)
     }
 }

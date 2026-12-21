@@ -15,7 +15,7 @@ import com.programmersbox.scrcpyviewer.actions.ActionStore
 import com.programmersbox.scrcpyviewer.actions.AgentConfigInstaller
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
 import com.programmersbox.scrcpyviewer.actions.macros.MacroRunner
-import com.programmersbox.scrcpyviewer.actions.macros.stepInput
+import com.programmersbox.scrcpyviewer.actions.macros.stepInputOrNull
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.agent.AgentAccess
 import com.programmersbox.scrcpyviewer.agent.AgentActivity
@@ -428,7 +428,7 @@ class MirrorModule {
 
     @Singleton
     fun macroRunner(mirrors: Lazy<MirrorController>, adb: AdbClient): MacroRunner =
-        MacroRunner({ mirrors.value.open.value[it]?.stepInput() }, adb::shell)
+        MacroRunner({ mirrors.value.open.value[it]?.stepInputOrNull() }, adb::shell)
 
     @Singleton
     fun serverLauncher(client: AdbClient, tools: BundledTools): ServerLauncher = ServerLauncher(client, tools)

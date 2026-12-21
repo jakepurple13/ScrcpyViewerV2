@@ -5,9 +5,6 @@ import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
 import com.programmersbox.scrcpyviewer.scrcpy.Position
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
@@ -19,15 +16,17 @@ private const val KEY_ACTION_DOWN = 0
 private const val KEY_ACTION_UP = 1
 private const val MOVE_EVERY_MS = 16L
 private const val TEXT_CHUNK = 100
+private const val SETTLE_SAMPLE_MS = 100L
 
 /**
  * Steps through a mirror session, as the window's own input goes: exact timing, and any text. [frameSize] is the
- * session's frame, which touches are placed in; [frames] changes with every new frame, for [settle].
+ * session's frame, which touches are placed in. [signature] fingerprints what the latest frame shows (null for no
+ * frame), for [settle]: scrcpy re-sends a still screen, so new frames alone don't mean the screen changed.
  */
 class SessionStepInput(
     private val send: (ControlMessage) -> Boolean,
     private val frameSize: () -> IntSize?,
-    private val frames: StateFlow<Any?>,
+    private val signature: () -> Long?,
 ) : StepInput {
     override val viaSession: Boolean = true
 
@@ -79,7 +78,14 @@ class SessionStepInput(
 
     override suspend fun settle() {
         withTimeoutOrNull(SETTLE_MAX_MS) {
-            while (withTimeoutOrNull(SETTLE_QUIET_MS) { frames.drop(1).first() } != null) Unit
+            var last = signature()
+            var quietSince = 0L
+            while (quietSince < SETTLE_QUIET_MS) {
+                delay(SETTLE_SAMPLE_MS)
+                val now = signature()
+                quietSince = if (now == last) quietSince + SETTLE_SAMPLE_MS else 0L
+                last = now
+            }
         }
     }
 

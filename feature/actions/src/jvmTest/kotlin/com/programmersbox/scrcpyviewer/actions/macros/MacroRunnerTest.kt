@@ -10,7 +10,11 @@ class MacroRunnerTest {
     private val commands = mutableListOf<String>()
     private val shell: suspend (String, String) -> String = { _, cmd ->
         commands += cmd
-        if ("uiautomator dump" in cmd) screenXml(xmlNode("[0,100][1080,200]", text = "Hi")) else ""
+        when {
+            "uiautomator dump" in cmd -> screenXml(xmlNode("[0,100][1080,200]", text = "Hi"))
+            cmd == "dumpsys window displays" -> "  Display: mDisplayId=0\n    init=1080x2340 440dpi cur=2340x1080 app=2340x1080 rng=1080x1017-2340x2277\n"
+            else -> ""
+        }
     }
 
     @Test
@@ -24,6 +28,19 @@ class MacroRunnerTest {
     fun adbPathRunsInputCommands(): Unit = runBlocking {
         val runner = MacroRunner({ null }, shell)
         assertEquals(PlayResult.Done, runner.play("s2", listOf(Tap(Point(0.5f, 0.5f))), PlayTiming.KeepMyTiming))
-        assertTrue("input tap 540 1170" in commands, commands.toString())
+        // The phone is turned: the current display is 2340x1080, and no layout read is needed for a position.
+        assertTrue("input tap 1170 540" in commands, commands.toString())
+        assertTrue(commands.none { "uiautomator" in it }, commands.toString())
+    }
+
+    @Test
+    fun viewOnlySessionPlaysOverAdb(): Unit = runBlocking {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+        val viewOnly = com.programmersbox.scrcpyviewer.scrcpy.ScrcpySession(
+            "s1", com.programmersbox.scrcpyviewer.options.OptionValues(mapOf("no-control" to null)),
+            { _, _ -> error("not started") }, { _, _ -> null }, { _, _ -> null }, scope,
+        )
+        assertEquals(null, viewOnly.stepInputOrNull())
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 }

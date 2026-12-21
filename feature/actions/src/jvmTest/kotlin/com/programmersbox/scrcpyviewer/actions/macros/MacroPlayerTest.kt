@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.actions.macros
 
 import com.programmersbox.scrcpyviewer.inspect.TreeReadException
+import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -18,7 +19,7 @@ class MacroPlayerTest {
     private suspend fun TestScope.play(
         tree: FakeTree, steps: List<MacroStep>, input: FakeStepInput = FakeStepInput(),
         timing: PlayTiming = PlayTiming.KeepMyTiming, texts: Map<Int, String> = emptyMap(), onStep: (Int) -> Unit = {},
-    ) = MacroPlayer(tree) { testScheduler.currentTime }.play("s", steps, timing, input, texts, onStep)
+    ) = MacroPlayer(tree, { IntSize(1080, 2340) }) { testScheduler.currentTime }.play("s", steps, timing, input, texts, onStep)
 
     @Test
     fun tapsTheElementWhereItIsNow() = runTest {
@@ -103,6 +104,26 @@ class MacroPlayerTest {
         val seen = mutableListOf<Int>()
         play(FakeTree(empty), listOf(Key(4), Key(3), WaitFor(10)), onStep = { seen += it })
         assertEquals(listOf(1, 2, 3), seen)
+    }
+
+    @Test
+    fun lostPhoneFailsTheStep() = runTest {
+        val input = object : StepInput by FakeStepInput() {
+            override suspend fun key(keycode: Int) = throw java.io.IOException("closed")
+        }
+        val r = MacroPlayer(FakeTree(empty), { IntSize(1080, 2340) }) { testScheduler.currentTime }
+            .play("s", listOf(Key(4)), PlayTiming.KeepMyTiming, input)
+        assertEquals(PlayResult.Failed(1, "Step 1: couldn't reach the phone (closed)"), r)
+    }
+
+    @Test
+    fun refusedInputNamesWhy() = runTest {
+        val input = object : StepInput by FakeStepInput() {
+            override suspend fun key(keycode: Int) = throw InputRefusedException("SecurityException: requires INJECT_EVENTS")
+        }
+        val r = MacroPlayer(FakeTree(empty), { IntSize(1080, 2340) }) { testScheduler.currentTime }
+            .play("s", listOf(Key(4)), PlayTiming.KeepMyTiming, input)
+        assertEquals(PlayResult.Failed(1, "Step 1: the phone refused the input (SecurityException: requires INJECT_EVENTS)"), r)
     }
 
     @Test

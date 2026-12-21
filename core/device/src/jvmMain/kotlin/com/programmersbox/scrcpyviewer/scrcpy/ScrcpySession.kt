@@ -161,7 +161,8 @@ class ScrcpySession(
     private val streamsJob = SupervisorJob(job)
     private val streamsScope = CoroutineScope(sessionScope.coroutineContext + streamsJob)
 
-    private val controlEnabled = "no-control" !in values.entries
+    /** False for a view-only session (`no-control`): it takes no input. */
+    val controlEnabled = "no-control" !in values.entries
     private val controlQueue = Channel<ControlMessage>(CONTROL_QUEUE_CAPACITY)
 
     private val videoSinks = CopyOnWriteArrayList<VideoSink>()
