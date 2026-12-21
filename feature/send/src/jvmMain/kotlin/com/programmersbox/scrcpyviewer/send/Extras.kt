@@ -10,7 +10,12 @@ fun Extra.problem(): String? {
     val v = value.trim()
     return when (type) {
         ExtraType.String -> null
-        ExtraType.Int, ExtraType.Long -> "Not a whole number".takeIf { v.toLongOrNull() == null }
+        ExtraType.Int -> when {
+            v.toLongOrNull() == null -> "Not a whole number"
+            v.toIntOrNull() == null -> "Too big for an int"
+            else -> null
+        }
+        ExtraType.Long -> "Not a whole number".takeIf { v.toLongOrNull() == null }
         ExtraType.Float -> "Not a number".takeIf { v.toFloatOrNull() == null }
         ExtraType.Bool -> "true or false".takeIf { v != "true" && v != "false" }
     }

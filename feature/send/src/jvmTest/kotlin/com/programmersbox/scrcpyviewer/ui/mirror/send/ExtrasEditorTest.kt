@@ -98,4 +98,41 @@ class ExtrasEditorTest {
         assertNull(d.described("Remove extra b"), "settled")
         d.scene.close()
     }
+
+    @Test
+    fun twoQuickRemovesRemoveBoth() = onEdt {
+        val h = Holder(listOf(Extra(ExtraType.String, "a", "1"), Extra(ExtraType.String, "b", "2"), Extra(ExtraType.String, "c", "3")))
+        val d = scene(h)
+        val a = assertNotNull(d.described("Remove extra a")).boundsInRoot.center
+        val b = assertNotNull(d.described("Remove extra b")).boundsInRoot.center
+        // Both clicks land before the editor recomposes (the shared click helper renders frames after each).
+        for (at in listOf(a, b)) {
+            d.scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Move, at, type = androidx.compose.ui.input.pointer.PointerType.Mouse)
+            d.scene.sendPointerEvent(
+                androidx.compose.ui.input.pointer.PointerEventType.Press, at, type = androidx.compose.ui.input.pointer.PointerType.Mouse,
+                button = androidx.compose.ui.input.pointer.PointerButton.Primary,
+            )
+            d.scene.sendPointerEvent(
+                androidx.compose.ui.input.pointer.PointerEventType.Release, at, type = androidx.compose.ui.input.pointer.PointerType.Mouse,
+                button = androidx.compose.ui.input.pointer.PointerButton.Primary,
+            )
+        }
+        d.frames(60)
+        assertEquals(listOf(Extra(ExtraType.String, "c", "3")), h.extras)
+        d.scene.close()
+    }
+
+    @Test
+    fun typeLabelFitsOnOneLine() = onEdt {
+        for (width in listOf(300, 700)) {
+            val d = scene(Holder(listOf(Extra(ExtraType.String, "k", "v"), Extra(ExtraType.Float, "f", "1"))), width)
+            for (label in listOf("string", "float")) {
+                val n = d.field(label)
+                val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                n.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+                assertTrue(layouts.isNotEmpty() && layouts.all { it.lineCount == 1 && !it.hasVisualOverflow }, "$label fits at $width")
+            }
+            d.scene.close()
+        }
+    }
 }

@@ -40,4 +40,10 @@ class ExtrasTest {
         val args = extrasArgs(listOf(Extra(ExtraType.String, "a;b", "\$(rm)")))
         assertTrue("'a;b'" in args && "'\$(rm)'" in args, args)
     }
+
+    @Test
+    fun intOutOfRangeIsAProblem() {
+        assertEquals("Too big for an int", Extra(ExtraType.Int, "k", "3000000000").problem())
+        assertNull(Extra(ExtraType.Long, "k", "3000000000").problem())
+    }
 }

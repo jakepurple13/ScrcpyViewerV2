@@ -60,7 +60,7 @@ class BroadcastActivityCommandTest {
     @Test
     fun activityErrorWithExit0Fails() = runTest {
         val line = "Error: Activity class {com.x/com.x.Nope} does not exist."
-        val o = SendRunner(FakeShell { ShellResult("Starting: Intent { cmp=com.x/.Nope }\n$line", 0, 1) }).send(ActivityRequest("com.x/.Nope"))
+        val o = SendRunner(FakeShell { ShellResult("Starting: Intent { cmp=com.x/.Nope }\nError type 3\n$line", 0, 1) }).send(ActivityRequest("com.x/.Nope"))
         assertFalse(o.ok)
         assertEquals(line, o.headline)
     }

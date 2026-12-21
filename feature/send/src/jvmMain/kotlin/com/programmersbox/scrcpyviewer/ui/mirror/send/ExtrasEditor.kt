@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -87,11 +88,14 @@ fun ExtrasEditor(extras: List<Extra>, onChange: (List<Extra>) -> Unit, motion: B
     while (ids.size > extras.size) ids.removeAt(ids.lastIndex)
     first[0] = false
     val leaving = remember { mutableStateListOf<Leaving>() }
+    // The list as of the last change made here: two clicks before the next composition each build on the one before.
+    val latest = remember { arrayOf(extras) }
+    latest[0] = extras
 
     Column(Modifier.fillMaxWidth().testTag(EXTRAS_TAG)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Extras", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-            TextButton(onClick = { onChange(extras + Extra(ExtraType.String, "", "")) }, enabled = enabled) {
+            TextButton(onClick = { onChange((latest[0] + Extra(ExtraType.String, "", "")).also { latest[0] = it }) }, enabled = enabled) {
                 Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Add extra")
@@ -114,13 +118,15 @@ fun ExtrasEditor(extras: List<Extra>, onChange: (List<Extra>) -> Unit, motion: B
                         extra,
                         enabled = enabled && gone == null,
                         motion = motion,
-                        onEdit = { edited -> ids.indexOf(id).takeIf { it >= 0 }?.let { i -> onChange(extras.toMutableList().also { it[i] = edited }) } },
+                        onEdit = { edited ->
+                            ids.indexOf(id).takeIf { it >= 0 }?.let { i -> onChange(latest[0].toMutableList().also { it[i] = edited }.also { latest[0] = it }) }
+                        },
                         onRemove = {
                             val i = ids.indexOf(id)
                             if (i >= 0) {
-                                leaving += Leaving(id, i, extras[i])
+                                leaving += Leaving(id, i, latest[0][i])
                                 ids.removeAt(i)
-                                onChange(extras.toMutableList().also { it.removeAt(i) })
+                                onChange(latest[0].toMutableList().also { it.removeAt(i) }.also { latest[0] = it })
                             }
                         },
                     )
@@ -217,9 +223,13 @@ private class ExtraRowPolicy(flips: LayoutFlips) : FlipNotingPolicy(flips) {
 private fun TypeMenu(type: ExtraType, enabled: Boolean, onSelect: (ExtraType) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-            Text(type.name.lowercase(), fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
-            Icon(Icons.Filled.ArrowDropDown, "Extra type")
+        OutlinedButton(
+            onClick = { open = true }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+            // The default 24 dp padding leaves "string" no room beside the arrow in the 104 dp column.
+            contentPadding = PaddingValues(start = 12.dp, end = 4.dp),
+        ) {
+            Text(type.name.lowercase(), fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
+            Icon(Icons.Filled.ArrowDropDown, "Extra type", Modifier.size(20.dp))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             ExtraType.entries.forEach { t ->
