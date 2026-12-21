@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.actions
 
+import com.programmersbox.scrcpyviewer.actions.typedTextSteps
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
@@ -131,7 +132,8 @@ sealed interface ActionsEvent {
     /** Enters selection mode: tick the actions to export. */
     data object Export : ActionsEvent
     /** Asks for a file and writes the ticked actions to it. */
-    data object ExportSelected : ActionsEvent
+    /** Exports the ticked actions; with [leaveTypedTextOut], macros' Type steps hold no text. */
+    data class ExportSelected(val leaveTypedTextOut: Boolean = false) : ActionsEvent
     data class ToggleExport(val id: String) : ActionsEvent
     data object SelectAllExport : ActionsEvent
     data object SelectNoExport : ActionsEvent
@@ -198,10 +200,10 @@ fun ActionsScreen(
                     files.chooseImportFile()?.let { path -> io { viewModel.beginImport(Files.readString(path)) } }
                 }
                 ActionsEvent.Export -> viewModel.startExport()
-                ActionsEvent.ExportSelected -> picker.launch(scope) {
+                is ActionsEvent.ExportSelected -> picker.launch(scope) {
                     // Cancelling the file picker keeps the selection, so the user can pick again.
                     files.chooseExportFile(ACTIONS_EXPORT_FILE)?.let { path ->
-                        val json = viewModel.exportJson(state.exportSelection.orEmpty())
+                        val json = viewModel.exportJson(state.exportSelection.orEmpty(), event.leaveTypedTextOut)
                         viewModel.cancelExport()
                         io { Files.writeString(path, json) }
                     }
@@ -492,7 +494,19 @@ private fun ActionList(state: ActionsUiState, onBrowseTemplates: () -> Unit, onS
                 OutlinedButton({ onEvent(ActionsEvent.Import) }, contentPadding = ToolbarPadding) { Text("Import") }
                 OutlinedButton({ onEvent(ActionsEvent.Export) }, enabled = state.actions.isNotEmpty(), contentPadding = ToolbarPadding) { Text("Export") }
             } else {
-                Button({ onEvent(ActionsEvent.ExportSelected) }, enabled = selection.isNotEmpty(), contentPadding = ToolbarPadding) {
+                // A macro's typed text can be a password: offer to keep it off the file.
+                val typed = typedTextSteps(state.actions.filter { it.id in selection })
+                var leaveOut by remember { mutableStateOf(false) }
+                if (typed > 0) {
+                    Row(
+                        Modifier.clickable { leaveOut = !leaveOut },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(leaveOut, { leaveOut = it })
+                        Text("Leave typed text out", maxLines = 1)
+                    }
+                }
+                Button({ onEvent(ActionsEvent.ExportSelected(leaveOut && typed > 0)) }, enabled = selection.isNotEmpty(), contentPadding = ToolbarPadding) {
                     Text("Export ${selection.size}", maxLines = 1)
                 }
                 OutlinedButton({ onEvent(ActionsEvent.CancelExport) }, contentPadding = ToolbarPadding) { Text("Cancel") }

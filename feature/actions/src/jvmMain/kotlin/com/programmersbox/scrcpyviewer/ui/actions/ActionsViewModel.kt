@@ -393,7 +393,8 @@ class ActionsViewModel(
     }
 
     /** The file text for the actions in [ids], in list order. */
-    fun exportJson(ids: Collection<String>): String = ActionCodec.encode(store.actions.value.filter { it.id in ids })
+    fun exportJson(ids: Collection<String>, leaveTypedTextOut: Boolean = false): String =
+        ActionCodec.encode(store.actions.value.filter { it.id in ids }, leaveTypedTextOut)
 
     /** Enters selection mode with every action ticked. */
     fun startExport() {
