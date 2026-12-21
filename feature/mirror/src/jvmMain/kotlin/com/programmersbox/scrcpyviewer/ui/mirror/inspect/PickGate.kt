@@ -7,7 +7,8 @@ import kotlin.math.roundToInt
 /** What a mirror pointer event is, as far as picking cares. */
 sealed interface PickInput {
     data class Press(val primary: Boolean) : PickInput
-    data object Move : PickInput
+    /** [pressed]: some button is down. A move with none drops a press whose release went elsewhere. */
+    data class Move(val pressed: Boolean) : PickInput
     data object Release : PickInput
 
     /** The wheel, or anything else: always the phone's. */
@@ -39,6 +40,13 @@ class PickGate<E>(private val slopPx: Float = 8f) {
     private var dragging = false
     private var otherDown = false
 
+    /** Forgets any press: called whenever events stop coming here (picking off, the view detached). */
+    fun reset() {
+        held = null
+        dragging = false
+        otherDown = false
+    }
+
     fun onEvent(input: PickInput, at: Offset, event: E): PickDecision<E> = when (input) {
         is PickInput.Press -> if (input.primary && held == null && !dragging) {
             held = at to event
@@ -47,7 +55,8 @@ class PickGate<E>(private val slopPx: Float = 8f) {
             otherDown = true
             PickDecision.Forward(listOf(event))
         }
-        PickInput.Move -> {
+        is PickInput.Move -> {
+            if (!input.pressed) reset()
             val h = held
             when {
                 dragging || otherDown -> PickDecision.Forward(listOf(event))

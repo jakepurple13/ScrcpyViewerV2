@@ -1059,12 +1059,15 @@ fun MirrorWindow(
                                             com.programmersbox.scrcpyviewer.ui.mirror.inspect.PickDecision.Hold -> Unit
                                         }
                                     } else {
+                                        pickGate.reset()
+                                        inspect?.hovered?.value = null
                                         forward(it)
                                     }
                                 }
                             }
                         },
                         onInputDetached = {
+                            pickGate.reset()
                             if ("no-control" !in e) {
                                 clickIndicator?.release(monotonicMillis())
                                 val msgs = mapper.releaseButtons()

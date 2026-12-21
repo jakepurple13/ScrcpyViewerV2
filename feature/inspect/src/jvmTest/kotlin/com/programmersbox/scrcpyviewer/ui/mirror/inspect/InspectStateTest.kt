@@ -203,4 +203,53 @@ class InspectStateTest {
         assertEquals(1080 to 2340, s.screenSize.value)
         assertEquals(listOf("wm density", "wm size"), cmds)
     }
+
+    @Test
+    fun freezingDuringTheGapSkipsTheRead() = runTest {
+        val src = FakeSource(readMs = 100, tree = tree)
+        val s = state(src)
+        s.setOn(InspectTool.Layout, true)
+        advanceTimeBy(150) // the first read ends at 100 ms
+        runCurrent()
+        assertEquals(1, src.calls)
+        s.onScreenChanged(false) // waits out the 1 s gap
+        advanceTimeBy(300)
+        runCurrent()
+        s.setFrozen(true)
+        settle()
+        assertEquals(1, src.calls, "no read once frozen")
+    }
+
+    private fun button(id: String, top: Int) =
+        ScreenNode("android.widget.Button", id, "Add", null, Bounds(0, top, 100, top + 40), "p", true, false, false, false, false, true, false, emptyList())
+
+    @Test
+    fun aNewReadKeepsThePickedElementAtItsNewPlace() = runTest {
+        val before = ScreenTree(listOf(button("p:id/add", 100), button("p:id/other", 300)))
+        val after = ScreenTree(listOf(button("p:id/other", 0), button("p:id/add", 60)))
+        val src = FakeSource(results = ArrayDeque(listOf<Any>(before, after)), tree = after)
+        val s = state(src)
+        s.setOn(InspectTool.Layout, true)
+        settle()
+        s.picked.value = before.roots[0]
+        s.hovered.value = before.roots[1]
+        s.onScreenChanged(false)
+        settle()
+        assertEquals(after.roots[1], s.picked.value, "the same button, moved")
+        assertEquals(after.roots[0], s.hovered.value)
+    }
+
+    @Test
+    fun aNewReadDropsAPickedElementThatIsGone() = runTest {
+        val before = ScreenTree(listOf(button("p:id/add", 100)))
+        val after = ScreenTree(listOf(button("p:id/other", 0)))
+        val src = FakeSource(results = ArrayDeque(listOf<Any>(before, after)), tree = after)
+        val s = state(src)
+        s.setOn(InspectTool.Layout, true)
+        settle()
+        s.picked.value = before.roots[0]
+        s.onScreenChanged(false)
+        settle()
+        assertNull(s.picked.value)
+    }
 }

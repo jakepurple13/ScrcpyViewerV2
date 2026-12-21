@@ -1,5 +1,13 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.inspect
 
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.EnterTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -83,7 +91,15 @@ internal fun LayoutSegment(state: InspectState, sheetWidth: Dp, motion: Boolean,
             is LayoutRead.Failed -> r.last
             LayoutRead.Idle -> null
         }
-        (read as? LayoutRead.Failed)?.let { failed ->
+        // The reason last shown, so the card keeps its words while it fades out. A plain holder.
+        val lastFailed = remember { arrayOfNulls<LayoutRead.Failed>(1) }
+        (read as? LayoutRead.Failed)?.let { lastFailed[0] = it }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = read is LayoutRead.Failed,
+            enter = if (motion) fadeIn(tween(150)) + expandVertically(layoutSpring()) else EnterTransition.None,
+            exit = if (motion) fadeOut(tween(150)) + shrinkVertically(layoutSpring()) else ExitTransition.None,
+        ) {
+            val failed = (read as? LayoutRead.Failed) ?: lastFailed[0] ?: return@AnimatedVisibility
             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.errorContainer) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Couldn't read this screen", style = MaterialTheme.typography.titleSmall)

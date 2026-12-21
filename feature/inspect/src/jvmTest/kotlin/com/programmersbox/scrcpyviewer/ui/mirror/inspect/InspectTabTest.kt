@@ -53,8 +53,8 @@ class InspectTabTest {
         withTimeout(5_000) { while (s.layout.value !is LayoutRead.Ready || s.densityDpi.value == null) kotlinx.coroutines.delay(10) }
     }
 
-    private fun scene(s: InspectState, width: Int = 420, onTap: (ScreenNode) -> Unit = {}, onCopy: (String) -> Unit = {}) =
-        helpScene(width, 900) { Column { InspectTab(s, width.dp, motion = false, onTap = onTap, onCopy = onCopy) } }.also { it.frames(3) }
+    private fun scene(s: InspectState, width: Int = 420, onTap: (ScreenNode) -> Unit = {}, onCopy: (String) -> Unit = {}, motion: Boolean = false) =
+        helpScene(width, 900) { Column { InspectTab(s, width.dp, motion = motion, onTap = onTap, onCopy = onCopy) } }.also { it.frames(3) }
 
     @Test
     fun offCardShowsCostsAndTurnOn() {
@@ -200,5 +200,25 @@ class InspectTabTest {
         }
         assertTrue(sideBySide(1000))
         assertTrue(!sideBySide(999))
+    }
+
+    @Test
+    fun failedCardFadesOutWithMotion() {
+        val src = Source(fail = "boom", tree = tree)
+        val s = state(src)
+        runBlocking {
+            s.setOn(InspectTool.Layout, true)
+            withTimeout(5_000) { while (s.layout.value !is LayoutRead.Failed) kotlinx.coroutines.delay(10) }
+        }
+        val d = scene(s, motion = true)
+        d.frames(30)
+        assertNotNull(d.node("boom"))
+        src.fail = null
+        d.click("Try again")
+        runBlocking { withTimeout(5_000) { while (s.layout.value !is LayoutRead.Ready) kotlinx.coroutines.delay(10) } }
+        d.frames(2)
+        assertNotNull(d.node("boom"), "still fading out")
+        d.frames(60)
+        assertNull(d.node("boom"), "gone once settled")
     }
 }

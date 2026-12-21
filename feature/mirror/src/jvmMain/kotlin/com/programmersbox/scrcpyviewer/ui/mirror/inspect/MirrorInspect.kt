@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.areAnyPressed
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,7 +47,7 @@ fun LayoutRead.treeOrNull(): ScreenTree? = when (this) {
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 fun PointerEvent.pickInput(): PickInput = when (type) {
     PointerEventType.Press -> PickInput.Press(primary = button == PointerButton.Primary)
-    PointerEventType.Move -> PickInput.Move
+    PointerEventType.Move -> PickInput.Move(pressed = buttons.areAnyPressed)
     PointerEventType.Release -> PickInput.Release
     else -> PickInput.Other
 }

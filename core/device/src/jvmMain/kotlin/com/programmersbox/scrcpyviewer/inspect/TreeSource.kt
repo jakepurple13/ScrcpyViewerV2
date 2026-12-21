@@ -10,10 +10,13 @@ interface TreeSource {
     suspend fun read(serial: String): ScreenTree
 }
 
-/** A file of its own per call, so two reads at once never share a dump. */
+/**
+ * A file of its own per call, so two reads at once never share a dump. With no file (a secure screen, "ERROR: null
+ * root node…") it prints uiautomator's own words instead, for the reason the user sees.
+ */
 fun uiDumpCommand(): String {
     val file = "/data/local/tmp/svwr_ui_${UUID.randomUUID().toString().replace("-", "").take(12)}.xml"
-    return "uiautomator dump $file >/dev/null 2>&1; cat $file; rm -f $file"
+    return "uiautomator dump $file >$file.log 2>&1; cat $file 2>/dev/null || cat $file.log; rm -f $file $file.log"
 }
 
 /** Reads the tree with `uiautomator dump` through [shell]; gives up after [timeoutMs]. */

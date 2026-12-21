@@ -140,11 +140,17 @@ class InspectState(
                 if (_frozen.value) continue
                 val wait = lastEnd + READ_GAP_MS - clock()
                 if (wait > 0) delay(wait)
+                if (_frozen.value) continue
                 // Changes that came while waiting are this read's: only one during the read asks for another.
                 wake.tryReceive()
                 _layout.value = LayoutRead.Reading(current)
                 val result = try {
-                    LayoutRead.Ready(source.read(serial)).also { current = it.tree }
+                    LayoutRead.Ready(source.read(serial)).also {
+                        current = it.tree
+                        // The same elements in the new tree (they may have moved); gone ones drop.
+                        picked.value = picked.value?.let { old -> it.tree.match(old) }
+                        hovered.value = hovered.value?.let { old -> it.tree.match(old) }
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: TreeReadException) {
@@ -176,3 +182,10 @@ class InspectState(
         null
     }
 }
+
+/**
+ * [old]'s element in this tree: the same class, ID, text and description, nearest to where it was; null when gone.
+ */
+internal fun ScreenTree.match(old: ScreenNode): ScreenNode? = all().map { it.first }
+    .filter { it.cls == old.cls && it.resourceId == old.resourceId && it.text == old.text && it.desc == old.desc }
+    .minByOrNull { kotlin.math.abs(it.bounds.top - old.bounds.top) + kotlin.math.abs(it.bounds.left - old.bounds.left) }
