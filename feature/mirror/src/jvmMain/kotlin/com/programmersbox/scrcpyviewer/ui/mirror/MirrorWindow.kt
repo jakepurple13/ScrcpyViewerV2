@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror
 
+import com.programmersbox.scrcpyviewer.ui.mirror.inspect.A11yPins
 import com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectOverlay
 import com.programmersbox.scrcpyviewer.ui.mirror.inspect.pickInput
 import androidx.compose.animation.core.Animatable
@@ -539,9 +540,17 @@ fun MirrorWindow(
     val inspectChip by (inspect?.chip ?: NO_INSPECT_CHIP).collectAsState()
     val inspectTools by (inspect?.on ?: NO_INSPECT_TOOLS).collectAsState()
     val layoutOn = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Layout in inspectTools
+    val a11yOn = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Accessibility in inspectTools
+    val a11yRun by (inspect?.a11y?.run ?: NO_A11Y_RUN).collectAsState()
+    val a11yAuto by (inspect?.a11y?.autoCheck ?: NO_A11Y_AUTO).collectAsState()
+    val a11yPins = a11yOn && a11yRun is com.programmersbox.scrcpyviewer.ui.mirror.inspect.A11yRun.Done
     val inspectFrameSize by session.frameSize.collectAsState()
-    LaunchedEffect(inspect, layoutOn) {
-        if (inspect != null && layoutOn) com.programmersbox.scrcpyviewer.ui.mirror.inspect.watchScreenChanges({ session.frames.value }, inspect)
+    // Contrast reads the frame the mirror already decoded.
+    LaunchedEffect(inspect, session) { inspect?.frameSource = { session.frames.value } }
+    LaunchedEffect(inspect, layoutOn, a11yOn && a11yAuto) {
+        if (inspect != null && (layoutOn || (a11yOn && a11yAuto))) {
+            com.programmersbox.scrcpyviewer.ui.mirror.inspect.watchScreenChanges({ session.frames.value }, inspect)
+        }
     }
     LaunchedEffect(inspect) {
         if (inspect != null) snapshotFlow { windowState.isMinimized || !shown }.collect { inspect.setMinimized(it) }
@@ -1106,17 +1115,17 @@ fun MirrorWindow(
                         onSheetBounds = { sheetBounds[0] = it },
                         screenshotButton = cameraButton,
                         stageOverlay = {
-                            if (inspect != null && inspectMap != null && layoutOn) {
+                            if (inspect != null && inspectMap != null && (layoutOn || a11yPins)) {
                                 val size = inspectFrameSize
                                 // The view's corner in the stage: the zoomed canvas can sit off the stage's corner.
                                 val shift = stageBounds?.let { viewOrigin[0] - it.topLeft } ?: Offset.Zero
                                 // Read so a resize places the boxes again.
                                 viewSize
-                                InspectOverlay(
-                                    inspect,
-                                    rectOf = { b -> size?.let { inspectMap.viewRect(b, it.width, it.height)?.translate(shift) } },
-                                    motion = !reduceMotion,
-                                )
+                                val rectOf = { b: com.programmersbox.scrcpyviewer.inspect.Bounds ->
+                                    size?.let { inspectMap.viewRect(b, it.width, it.height)?.translate(shift) }
+                                }
+                                if (layoutOn) InspectOverlay(inspect, rectOf = rectOf, motion = !reduceMotion)
+                                if (a11yPins) A11yPins(inspect, rectOf, motion = !reduceMotion)
                             }
                             ScreenshotFlash(screenshotFlash, motion = !reduceMotion)
                             ScreenshotThumbnail(
@@ -1207,3 +1216,7 @@ private class SheetRun(var open: Boolean, var tab: SheetTab)
 /** Stand-ins while a window has no Inspect (no adb). */
 private val NO_INSPECT_CHIP = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 private val NO_INSPECT_TOOLS = kotlinx.coroutines.flow.MutableStateFlow(emptySet<com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool>())
+private val NO_A11Y_RUN = kotlinx.coroutines.flow.MutableStateFlow<com.programmersbox.scrcpyviewer.ui.mirror.inspect.A11yRun>(
+    com.programmersbox.scrcpyviewer.ui.mirror.inspect.A11yRun.NotChecked,
+)
+private val NO_A11Y_AUTO = kotlinx.coroutines.flow.MutableStateFlow(false)

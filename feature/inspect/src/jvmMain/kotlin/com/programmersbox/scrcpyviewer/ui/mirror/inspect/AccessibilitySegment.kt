@@ -50,7 +50,6 @@ import com.programmersbox.scrcpyviewer.ui.theme.FilterChip
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.file.Files
@@ -202,7 +201,7 @@ private fun IssueRow(number: Int, issue: A11yIssue, open: Boolean, motion: Boole
     val enter = remember(issue) { Animatable(if (motion) 0f else 1f) }
     LaunchedEffect(issue, motion) {
         if (motion) {
-            delay(enterDelay.toLong())
+            frameDelay(enterDelay.toLong())
             enter.animateTo(1f, layoutSpring())
         } else {
             enter.snapTo(1f)
