@@ -251,12 +251,12 @@ class SheetTabsTest {
     }
 
     @Test
-    fun `at 800 dp the popped Logcat segment shows its label with the window icon and live dot`() = onEdt {
-        // 800 dp, not 700: with eight segments a 700 dp sheet gives each about 83 dp, and Linux's wider DejaVu Sans
-        // needs 54 px for the selected "Logcat" plus 32 for the dot, the icon and their gaps, so it rightly falls back
-        // to the window icon there. At 800 dp (about 95 dp a segment) the label fits on every CI font.
+    fun `at 900 dp the popped Logcat segment shows its label with the window icon and live dot`() = onEdt {
+        // 900 dp, not 800: Linux's wider DejaVu Sans needs 54 px for the selected "Logcat" plus 32 for the dot, the icon
+        // and their gaps, so it rightly falls back to the window icon at 800 dp with nine segments (about 89 dp each).
+        // At 900 dp (100 dp a segment) the label fits on every CI font.
         val state = busy(SheetTab.Logcat, logcatPopped = true)
-        assertSegmentsFit(800, state.copy(widths = state.widths.with(SheetTab.Logcat, 800.dp)))
+        assertSegmentsFit(900, state.copy(widths = state.widths.with(SheetTab.Logcat, 900.dp)))
     }
 
     private fun assertSegmentsFit(
@@ -447,7 +447,7 @@ class SheetTabsTest {
     @Test
     fun `a narrow popped Logcat segment cross-fades its label to the icon, and back as the sheet widens`() = onEdt {
         var state by mutableStateOf(QuickActionsUiState(open = true, enabled = true)) // Actions: 280 dp
-        val driver = panel({ state }, mutableListOf(), sceneWidth = 900)
+        val driver = panel({ state }, mutableListOf(), sceneWidth = 1000)
         state = state.copy(logcatPopped = true, logcatLive = true)
         driver.frames(3)
         // Mid-fade, the icon is already the segment's name (decided at once, from the width), the label is going.
@@ -457,9 +457,9 @@ class SheetTabsTest {
         assertNotNull(driver.described("Logcat running"))
         assertNull(driver.described("In its own window"))
 
-        // To the Logcat tab, widened to 800 dp: from the first frame of the sheet's growth, the label comes back with the marks
+        // To the Logcat tab, widened to 900 dp: from the first frame of the sheet's growth, the label comes back with the marks
         // beside it, rather than snapping when the width gets there.
-        state = state.copy(tab = SheetTab.Logcat, widths = SheetWidths(logcat = 800.dp))
+        state = state.copy(tab = SheetTab.Logcat, widths = SheetWidths(logcat = 900.dp))
         driver.frames(2)
         assertNull(driver.described("Logcat, open in its own window"))
         assertNotNull(driver.described("In its own window"))
@@ -470,8 +470,8 @@ class SheetTabsTest {
 
     @Test
     fun `segment shows the window icon, and the live dot only while running`() = onEdt {
-        var state by mutableStateOf(QuickActionsUiState(open = true, enabled = true, tab = SheetTab.Logcat, widths = SheetWidths(logcat = 800.dp)))
-        val driver = panel({ state }, mutableListOf(), sceneWidth = 900)
+        var state by mutableStateOf(QuickActionsUiState(open = true, enabled = true, tab = SheetTab.Logcat, widths = SheetWidths(logcat = 900.dp)))
+        val driver = panel({ state }, mutableListOf(), sceneWidth = 1000)
         assertNull(driver.described("In its own window"))
         assertNull(driver.described("Logcat running"))
 
@@ -501,8 +501,8 @@ class SheetTabsTest {
     @Test
     fun `under reduced motion the Logcat segment's icon, live dot and badge snap`() = onEdt {
         // Settled sizes, from a run with motion.
-        var state by mutableStateOf(QuickActionsUiState(open = true, enabled = true, tab = SheetTab.Logcat, widths = SheetWidths(logcat = 800.dp)))
-        val moving = panel({ state }, mutableListOf(), sceneWidth = 900)
+        var state by mutableStateOf(QuickActionsUiState(open = true, enabled = true, tab = SheetTab.Logcat, widths = SheetWidths(logcat = 900.dp)))
+        val moving = panel({ state }, mutableListOf(), sceneWidth = 1000)
         state = state.copy(logcatPopped = true, logcatLive = true)
         moving.frames(1)
         val dotMidway = checkNotNull(moving.described("Logcat running")).boundsInRoot.width
@@ -511,8 +511,8 @@ class SheetTabsTest {
         assertTrue(dotMidway < dotSize, "with motion the dot scales in: $dotMidway then $dotSize")
         moving.scene.close()
 
-        var still by mutableStateOf(QuickActionsUiState(open = true, enabled = true, tab = SheetTab.Logcat, widths = SheetWidths(logcat = 800.dp)))
-        val driver = panel({ still }, mutableListOf(), motion = false, sceneWidth = 900)
+        var still by mutableStateOf(QuickActionsUiState(open = true, enabled = true, tab = SheetTab.Logcat, widths = SheetWidths(logcat = 900.dp)))
+        val driver = panel({ still }, mutableListOf(), motion = false, sceneWidth = 1000)
         still = still.copy(logcatPopped = true, logcatLive = true)
         driver.frames(2)
         assertEquals(14f, checkNotNull(driver.described("In its own window")).boundsInRoot.width)
@@ -658,9 +658,9 @@ class SheetTabsTest {
     @Test
     fun `a wide Network segment keeps its label beside the window icon`() = onEdt {
         val state = QuickActionsUiState(
-            open = true, enabled = true, tab = SheetTab.Network, widths = SheetWidths(network = 800.dp), networkPopped = true,
+            open = true, enabled = true, tab = SheetTab.Network, widths = SheetWidths(network = 900.dp), networkPopped = true,
         )
-        val driver = panel({ state }, mutableListOf(), sceneWidth = 900)
+        val driver = panel({ state }, mutableListOf(), sceneWidth = 1000)
         driver.frames(60)
         assertNotNull(driver.texts()["Network"], "the label stays")
         assertEquals(14f, checkNotNull(driver.described("In its own window")).boundsInRoot.width)
