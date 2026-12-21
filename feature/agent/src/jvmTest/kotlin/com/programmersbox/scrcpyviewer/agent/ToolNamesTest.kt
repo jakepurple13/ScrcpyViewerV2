@@ -54,7 +54,7 @@ class ToolNamesTest {
         assertFalse("No Phone tool changes the phone" in text)
         for (tool in listOf(
             "tap", "swipe", "type_text", "press_key", "launch_app", "stop_app", "clear_app_data", "set_permission", "open_link",
-            "push_file", "set_device_setting", "run_action", "logcat_clear",
+            "push_file", "set_device_setting", "run_action", "logcat_clear", "post_notification", "send_broadcast", "start_activity",
         )) {
             assertTrue(Regex("\\b$tool\\b").containsMatchIn(text), "instructions name change tool $tool")
         }

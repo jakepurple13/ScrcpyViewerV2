@@ -27,6 +27,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Bolt
@@ -166,6 +167,7 @@ internal val AgentGroup.icon: ImageVector
         AgentGroup.Files -> Icons.Outlined.Folder
         AgentGroup.Device -> Icons.Outlined.Info
         AgentGroup.QuickActions -> Icons.Outlined.Bolt
+        AgentGroup.Send -> Icons.AutoMirrored.Outlined.Send
     }
 
 /** How long tag, count and row-dim fades take. */

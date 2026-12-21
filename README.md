@@ -169,7 +169,14 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
 - **Logcat.** Live `adb logcat` with Android Studio's filter language (`tag:`, `package:`, `level:`, `is:crash`,
   regex and more), level colors, folded stack traces and autocomplete. **Show in Logcat** in the Apps tab filters to
   one app. **Open in new window** moves Logcat to its own window, with an always-on-top pin.
-- **Links.** Open a web link, custom-scheme link or intent URI on the device. Pick the app to open it with, force-stop
+- **Send.** Four segments: Link, Notification, Broadcast and Activity. **Notification** posts a test notification (title,
+  text and a Big text, Default or Inbox style) on Android 10 and newer. It shows as “Shell” on the phone, and a new one
+  replaces the last. Each form shows the adb command it runs, with Copy command, and keeps the phone's last 20 sends
+  under Recent: click one to fill the form, or send it again. **Broadcast** sends `am broadcast` with an action, an
+  optional receiver (typed, or picked from an app's receivers) and typed extras (string, int, long, float, bool).
+  **Activity** starts an app's activity (picked or typed) with an action, a data URI, flags and extras, and shows the
+  launch time. **Save as quick action** turns any of them into a custom action.
+  **Link:** open a web link, custom-scheme link or intent URI on the device. Pick the app to open it with, force-stop
   first for a cold start, and see the launch time. History is kept per device, and starred links are shared by all
   devices. **Save as quick action** turns a link into a custom action.
 - **Shell.** An `adb shell` console with live output, Stop and Ctrl+C, a filter, Pause, Copy and command history.
@@ -243,6 +250,9 @@ the running app.
     custom numbers on a phone while it captures. The strip in the Network tab names the agent that set it. The
     condition ends when the agent's session ends, unless you changed it since. **Offline for the whole phone**
     (Off by default) also lets it turn off the phone's Wi-Fi and mobile data, over USB only.
+  - **Send** (Settings › AI › Phone): **Post notifications** and **Start activities** (Allow by default) and **Send
+    broadcasts** (Ask by default, since the shell can reach system receivers). Agents can post notifications, send
+    broadcasts and start activities; their sends show under Recent in the Send tab with the agent's name.
 
   Letting go is always allowed, even with control Off or right after you pressed Don't allow: an agent can always
   stop, drop apps from its list or switch back to Picked apps, and **Take back** always works.

@@ -616,7 +616,11 @@ class AgentServer(
               folders); set_device_setting changes dark mode, font size, animations, stay awake or show taps (it
               answers the previous value to pass back to undo; locale is refused); run_action runs a quick action
               (one that asks to confirm, or one an agent made or changed, asks the user every time; values are
-              filled quoted and refused for commands that evaluate text); logcat_clear empties the log.
+              filled quoted and refused for commands that evaluate text); logcat_clear empties the log;
+              post_notification posts a test notification (it shows as Shell, Android 10+), send_broadcast sends
+              am broadcast with an action, an optional receiver component and typed extras, and start_activity starts
+              an activity (component, or package for its launcher activity) with an action, data, flags and extras and
+              answers the launch time. Each answers the command it ran; what they send shows in the Send tab's Recent.
             Changing the phone follows each tool's setting in Settings › AI, Off, Ask or Allow: Off refuses it; Ask
             prompts the user on the first change, in the mirror window or on a notification for a background session,
             and waits up to 60 s (if they say no, don't retry for a minute), and the user's yes covers every tool
