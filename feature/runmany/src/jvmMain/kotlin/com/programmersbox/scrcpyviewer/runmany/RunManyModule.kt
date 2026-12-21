@@ -19,7 +19,7 @@ class RunManyModule {
 
     /** Runs each phone's part of a run through adb; the app's `RunManyEngine` uses it. */
     @Singleton
-    fun phoneJobs(adb: AdbClient): PhoneJobs = AdbPhoneJobs(adb)
+    fun phoneJobs(adb: AdbClient, macros: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner): PhoneJobs = AdbPhoneJobs(adb, macros)
 
     /** The App variable's package list, read as the mirror's quick actions read it. */
     @Singleton

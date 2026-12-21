@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.runmany
 
+import com.programmersbox.scrcpyviewer.actions.StepsAction
+import com.programmersbox.scrcpyviewer.actions.macros.Type
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.programmersbox.scrcpyviewer.actions.ActionStore
@@ -60,6 +62,9 @@ enum class Connection { Usb, Wifi, Emulator }
 /** The console's status filter chips. */
 enum class StatusFilter { All, Running, Ok, Failed, ExitNonZero }
 
+/** Run's prompt for a macro's text left out: the 1-based [steps] that need text, asked once for every phone. */
+data class MacroTextPrompt(val tileId: String, val name: String, val steps: List<Int>)
+
 /** A dialog Run shows before it starts; [Confirm.phones] are the names of the phones it names. */
 sealed interface Confirm {
     /** A Shell or adb [command] the risky classifier flagged. */
@@ -110,6 +115,7 @@ data class RunManyUiState(
     val variables: PendingRun? = null,
     val packages: List<String>? = null,
     val message: String? = null,
+    val macroTexts: MacroTextPrompt? = null,
 ) {
     /** True while a phone of the latest run is waiting or running: the Run button is Stop. */
     val running: Boolean = run?.finished == false
@@ -216,6 +222,12 @@ sealed interface RunManyEvent {
     /** The variables prompt's values. */
     data class Values(val values: Map<String, String>) : RunManyEvent
 
+    /** The macro text prompt's texts, by 1-based step number. */
+    data class MacroTexts(val texts: Map<Int, String>) : RunManyEvent
+
+    /** Closes the macro text prompt without running. */
+    data object DismissMacroTexts : RunManyEvent
+
     /** The variables prompt asks for the first picked phone's apps. */
     data class LoadPackages(val includeSystem: Boolean) : RunManyEvent
 
@@ -275,6 +287,7 @@ class RunManyViewModel(
         val variables: PendingRun? = null,
         val packages: List<String>? = null,
         val message: String? = null,
+        val macroTexts: MacroTextPrompt? = null,
     )
 
     /**
@@ -360,6 +373,8 @@ class RunManyViewModel(
                 local.update { it.copy(confirm = null, variables = null, packages = null) }
             }
             is RunManyEvent.Values -> values(e.values)
+            is RunManyEvent.MacroTexts -> macroTexts(e.texts)
+            RunManyEvent.DismissMacroTexts -> local.update { it.copy(macroTexts = null) }
             is RunManyEvent.LoadPackages -> loadPackages(e.includeSystem)
             RunManyEvent.Stop -> engine.stop()
             RunManyEvent.RetryFailed -> engine.retryFailed()
@@ -414,6 +429,7 @@ class RunManyViewModel(
             grouped = l.grouped,
             confirm = l.confirm,
             variables = l.variables,
+            macroTexts = l.macroTexts,
             packages = l.packages,
             message = l.message,
         )
@@ -487,6 +503,13 @@ class RunManyViewModel(
             }
             RunMode.Action -> {
                 val tile = s.tile ?: return
+                val macro = (tile as? ActionTile.Custom)?.action as? StepsAction
+                val leftOut = macro?.steps?.mapIndexedNotNull { i, step -> (i + 1).takeIf { step is Type && step.text == null } }.orEmpty()
+                if (macro != null && leftOut.isNotEmpty()) {
+                    // Asked once, for every phone.
+                    local.update { it.copy(macroTexts = MacroTextPrompt(macro.id, macro.name, leftOut)) }
+                    return
+                }
                 val action = (tile as? ActionTile.Custom)?.action as? RunOnceAction
                 if (action != null) {
                     val pending = prepareRun(action) { name -> rememberedValues[action.id]?.get(name) }
@@ -509,8 +532,15 @@ class RunManyViewModel(
         runTile(tile, local.value.toggleOn, values)
     }
 
-    private fun runTile(tile: ActionTile, on: Boolean, values: Map<String, String>) {
-        val task = tile.task(on, values) ?: return say(TOO_COMPLEX)
+    private fun macroTexts(texts: Map<Int, String>) {
+        val prompt = local.value.macroTexts ?: return
+        local.update { it.copy(macroTexts = null) }
+        val tile = build().tiles.firstOrNull { it.id == prompt.tileId } ?: return
+        runTile(tile, local.value.toggleOn, emptyMap(), texts)
+    }
+
+    private fun runTile(tile: ActionTile, on: Boolean, values: Map<String, String>, texts: Map<Int, String> = emptyMap()) {
+        val task = tile.task(on, values, texts) ?: return say(TOO_COMPLEX)
         val phones = picked()
         val wifiOnly = wifiOnly(phones)
         val confirm = when {
@@ -569,6 +599,7 @@ class RunManyViewModel(
 
     private fun apply(r: RunManyRequest) {
         r.mode?.let(::setMode)
+        r.actionId?.let { id -> local.update { it.copy(tileId = id) } }
         val file = r.file ?: return
         when (local.value.mode) {
             RunMode.Install -> pickApk(file)
@@ -606,7 +637,7 @@ private fun runEvent(run: RunState): TelemetryEvent.RunMany {
         is RunTask.Adb -> RunMode.Adb
         is RunTask.Install -> RunMode.Install
         is RunTask.Push -> RunMode.Push
-        is RunTask.Action -> RunMode.Action
+        is RunTask.Action, is RunTask.Macro -> RunMode.Action
     }
     return TelemetryEvent.RunMany(
         mode = mode.name,

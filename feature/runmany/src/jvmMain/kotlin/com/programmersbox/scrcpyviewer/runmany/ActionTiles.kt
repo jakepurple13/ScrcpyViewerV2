@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.runmany
 
+import com.programmersbox.scrcpyviewer.actions.macros.stepSummary
 import com.programmersbox.scrcpyviewer.actions.ActionSource
 import com.programmersbox.scrcpyviewer.actions.CommandTemplate
 import com.programmersbox.scrcpyviewer.actions.CustomAction
@@ -39,13 +40,16 @@ enum class TileFilter(val label: String) {
     Recent("Recent"),
     Toggles("Toggles"),
     RunOnce("Run once"),
+    Macros("Macros"),
     BuiltIn("Built-in"),
 }
 
-/** The user's [actions] in store order, then every built-in toggle. */
+/** True for a macro's tile. */
+val ActionTile.isMacro: Boolean get() = this is ActionTile.Custom && action is StepsAction
+
+/** The user's [actions] (macros included) in store order, then every built-in toggle. */
 fun actionTiles(actions: List<CustomAction>): List<ActionTile> =
-    // Macros play through a mirror window or adb, not as a command: Run on many gets them in a later change.
-    actions.filterNot { it is StepsAction }.map { ActionTile.Custom(it) } + QuickToggle.entries.map { ActionTile.BuiltIn(it) }
+    actions.map { ActionTile.Custom(it) } + QuickToggle.entries.map { ActionTile.BuiltIn(it) }
 
 /**
  * The tiles [filter] keeps whose name or command text holds [query] (case-insensitive). Recent lists tiles in
@@ -66,7 +70,8 @@ fun filterTiles(
             recents.mapNotNull { byId[it] }
         }
         TileFilter.Toggles -> tiles.filter { it.isToggle }
-        TileFilter.RunOnce -> tiles.filter { !it.isToggle }
+        TileFilter.RunOnce -> tiles.filter { !it.isToggle && !it.isMacro }
+        TileFilter.Macros -> tiles.filter { it.isMacro }
         TileFilter.BuiltIn -> tiles.filter { it.builtIn }
     }
     val q = query.trim()
@@ -74,27 +79,28 @@ fun filterTiles(
     return kept.filter { tile -> (listOf(tile.name) + tile.commands()).any { it.contains(q, ignoreCase = true) } }
 }
 
-/** The command text a find matches: a toggle's on and off commands, a run-once action's command. */
+/** The text a find matches: a toggle's on and off commands, a run-once action's command, a macro's steps. */
 private fun ActionTile.commands(): List<String> = when (this) {
     is ActionTile.BuiltIn -> listOf(toggle.setCommand(true), toggle.setCommand(false))
     is ActionTile.Custom -> when (val a = action) {
         is ToggleAction -> listOf(a.on, a.off)
         is RunOnceAction -> listOf(a.command)
-        is StepsAction -> error("macros aren't listed")
+        is StepsAction -> a.steps.map(::stepSummary)
     }
 }
 
 /**
  * The run of this tile: a toggle's `on` or `off` command by [on] (ignored for run-once actions), with [values] filled
- * in by [CommandTemplate.substituteForShell]. Null when the command can't take the values safely.
+ * in by [CommandTemplate.substituteForShell], or a macro's steps with [texts] for its text left out. Null when the
+ * command can't take the values safely.
  */
-fun ActionTile.task(on: Boolean, values: Map<String, String>): RunTask.Action? {
+fun ActionTile.task(on: Boolean, values: Map<String, String>, texts: Map<Int, String> = emptyMap()): RunTask? {
     val command = when (this) {
         is ActionTile.BuiltIn -> toggle.setCommand(on)
         is ActionTile.Custom -> when (val a = action) {
             is ToggleAction -> if (on) a.on else a.off
             is RunOnceAction -> a.command
-            is StepsAction -> error("macros aren't listed")
+            is StepsAction -> return RunTask.Macro(a.name, a.steps, a.timing, texts)
         }
     }
     return CommandTemplate.substituteForShell(command, values)?.let { RunTask.Action(name, it) }

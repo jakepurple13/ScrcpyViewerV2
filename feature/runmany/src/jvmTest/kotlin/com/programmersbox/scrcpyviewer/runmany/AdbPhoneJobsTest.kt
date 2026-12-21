@@ -105,7 +105,7 @@ class AdbPhoneJobsTest {
     }
 
     private fun events(adb: AdbClient, task: RunTask, pollMs: Long = 500): List<JobEvent> = runBlocking {
-        withTimeout(10_000) { AdbPhoneJobs(adb, pollMs).start(task, "S").toList() }
+        withTimeout(10_000) { AdbPhoneJobs(adb, pollMs = pollMs).start(task, "S").toList() }
     }
 
     @Test
@@ -212,5 +212,53 @@ class AdbPhoneJobsTest {
         gate.countDown()
         withTimeout(5_000) { job.join() }
         assertTrue(adb.processes.single().destroyed)
+    }
+
+    private fun macroEvents(runner: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner?, task: RunTask.Macro, serial: String = "S") = runBlocking {
+        withTimeout(10_000) { AdbPhoneJobs(ScriptedAdb(), runner).start(task, serial).toList() }
+    }
+
+    private fun runner(input: (String) -> com.programmersbox.scrcpyviewer.actions.macros.StepInput) =
+        com.programmersbox.scrcpyviewer.actions.macros.MacroRunner({ input(it) }, { _, _ -> "" })
+
+    private fun keys(vararg steps: com.programmersbox.scrcpyviewer.actions.macros.MacroStep) =
+        RunTask.Macro("Keys", steps.toList(), com.programmersbox.scrcpyviewer.actions.macros.PlayTiming.KeepMyTiming)
+
+    @Test
+    fun macroDoneEmitsStepsThenExitZero() {
+        val events = macroEvents(
+            runner { com.programmersbox.scrcpyviewer.actions.macros.FakeStepInput() },
+            keys(com.programmersbox.scrcpyviewer.actions.macros.Key(4), com.programmersbox.scrcpyviewer.actions.macros.Key(3)),
+        )
+        assertEquals(
+            listOf(JobEvent.Output("Step 1/2: Key Back"), JobEvent.Output("Step 2/2: Key Home"), JobEvent.Exit(0)),
+            events,
+        )
+    }
+
+    @Test
+    fun macroFailureIsAFailure() {
+        val events = macroEvents(
+            runner { com.programmersbox.scrcpyviewer.actions.macros.FakeStepInput() },
+            keys(com.programmersbox.scrcpyviewer.actions.macros.Type(null)),
+        )
+        assertEquals(JobEvent.Failure("Step 1: the text was left out of this macro", null), events.last())
+    }
+
+    @Test
+    fun macroWithoutRunnerFails() {
+        assertEquals(
+            listOf(JobEvent.Failure("Macros can't play here", null)),
+            macroEvents(null, keys(com.programmersbox.scrcpyviewer.actions.macros.Key(4))),
+        )
+    }
+
+    @Test
+    fun oneDroppedPhoneFailsAlone() {
+        val r = runner { serial -> com.programmersbox.scrcpyviewer.actions.macros.FakeStepInput(closeAfter = if (serial == "B") 1 else null) }
+        val task = keys(com.programmersbox.scrcpyviewer.actions.macros.Key(4), com.programmersbox.scrcpyviewer.actions.macros.Key(3))
+        val b = macroEvents(r, task, "B").last()
+        assertTrue(b is JobEvent.Failure && b.reason.startsWith("Step 2:"), "$b")
+        assertEquals(JobEvent.Exit(0), macroEvents(r, task, "A").last())
     }
 }

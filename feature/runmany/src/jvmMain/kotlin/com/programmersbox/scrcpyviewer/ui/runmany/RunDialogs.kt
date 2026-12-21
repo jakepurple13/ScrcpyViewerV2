@@ -88,6 +88,19 @@ internal fun RunDialogs(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, 
             onCancel = { onEvent(RunManyEvent.DismissConfirm) },
         )
     }
+    // A macro's text left out: asked once for every phone, like a quick action's variables.
+    val texts = state.macroTexts
+    if (texts != null) {
+        VariablesDialog(
+            title = "Text for ${texts.name}",
+            variables = remember(texts) { texts.steps.associate { "Step $it" to Variable(label = "Step $it") } },
+            initialValues = emptyMap(),
+            packages = null,
+            onLoadPackages = {},
+            onRun = { values -> onEvent(RunManyEvent.MacroTexts(texts.steps.associateWith { values["Step $it"].orEmpty() })) },
+            onCancel = { onEvent(RunManyEvent.DismissMacroTexts) },
+        )
+    }
 }
 
 @Composable
