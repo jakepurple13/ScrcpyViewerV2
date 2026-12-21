@@ -28,7 +28,7 @@ class AgentSettingsPersistenceTest {
     @Test
     fun `agent settings round-trip`() {
         val a = AgentSettings(
-            enabled = true, switches = mapOf("all_apps" to true, "clear_save" to false), changeMode = ChangeMode.Allow,
+            enabled = true, switches = mapOf("clear_save" to false), changeLevels = mapOf("all_apps" to ChangeLevel.Allow), newToolLevel = ChangeLevel.Ask,
             sessionMode = SessionMode.Background, hideSecrets = false, extraSecretNames = listOf("X-Foo"), bodyLimitKb = 256,
             port = 50000, portFallback = false, key = "sv_abc",
         )
@@ -81,7 +81,7 @@ class AgentSettingsPersistenceTest {
         val a = AppSettings(file).settings.value.agent
         AgentSwitch.entries.filter { it.kind == SwitchKind.Changes }.forEach { assertFalse(a.isOn(it), it.id) }
         assertTrue(a.isOn(AgentSwitch.CaptureRead))
-        assertEquals(ChangeMode.Ask, a.changeMode)
+        assertEquals(ChangeLevel.Ask, a.newToolLevel)
         assertNull(a.control)
     }
 
@@ -103,7 +103,7 @@ class AgentSettingsPersistenceTest {
     fun `old Allow becomes change mode Allow`() {
         Files.writeString(file, """{"agent":{"control":"Allow","key":"sv_k"}}""")
         val a = AppSettings(file).settings.value.agent
-        assertEquals(ChangeMode.Allow, a.changeMode)
+        assertEquals(ChangeLevel.Allow, a.newToolLevel)
         assertTrue(a.isOn(AgentSwitch.CaptureControl))
         assertNull(a.control)
     }
@@ -125,7 +125,7 @@ class AgentSettingsPersistenceTest {
         val saved = Files.readString(file)
         for (legacy in listOf("control", "allApps", "clearAndSave")) assertFalse("\"$legacy\"" in saved, "$legacy in $saved")
         val a = AppSettings(file).settings.value.agent
-        assertEquals(ChangeMode.Allow, a.changeMode)
+        assertEquals(ChangeLevel.Allow, a.newToolLevel)
         assertTrue(a.isOn(AgentSwitch.AllApps))
         assertFalse(a.isOn(AgentSwitch.ClearSave))
     }
@@ -141,5 +141,15 @@ class AgentSettingsPersistenceTest {
     fun `group switch sets every switch in it`() {
         val a = AgentSettings().withGroup(AgentGroup.Capture, false)
         AgentSwitch.entries.filter { it.group == AgentGroup.Capture }.forEach { assertFalse(a.isOn(it)) }
+    }
+
+    @Test
+    fun `a saved file has levels and no change mode`() {
+        Files.writeString(file, """{"agent":{"enabled":true,"changeMode":"Allow","key":"sv_k"}}""")
+        AppSettings(file).update { it.copy(agent = it.agent.copy(port = 47322)) }
+        val saved = Files.readString(file)
+        assertTrue("\"changeLevels\"" in saved, saved)
+        assertFalse("\"changeMode\"" in saved, saved)
+        assertEquals(ChangeLevel.Allow, AppSettings(file).settings.value.agent.newToolLevel)
     }
 }

@@ -62,8 +62,46 @@ enum class AgentSwitch(
     RunActions("actions_run", "Run quick actions", "Run the quick actions you've made, toggles included", SwitchKind.Changes, AgentGroup.QuickActions, true, "run quick actions on"),
 }
 
-/** Whether changes ask the user first or go through. */
+/** The old global "Ask me / Allow" for every change; read only to migrate old settings files ([AgentSettings.changeMode]). */
 enum class ChangeMode { Ask, Allow }
+
+/** What an agent may do with one change tool: nothing, ask the user first, or go ahead. */
+enum class ChangeLevel { Off, Ask, Allow }
+
+/**
+ * A Changes switch's level on a new install (null for the other kinds): Allow, but Ask for apps (it can erase an app's
+ * data) and Off for Watch every app (it reaches past the apps the user picked).
+ */
+val AgentSwitch.defaultLevel: ChangeLevel?
+    get() = when {
+        kind != SwitchKind.Changes -> null
+        this == AgentSwitch.AllApps -> ChangeLevel.Off
+        this == AgentSwitch.AppControl -> ChangeLevel.Ask
+        else -> ChangeLevel.Allow
+    }
+
+private val AgentSwitch.isChange: Boolean get() = kind == SwitchKind.Changes
+
+/** A change tool's level: its stored one, else its default with Allow meaning [AgentSettings.newToolLevel]. */
+fun AgentSettings.level(s: AgentSwitch): ChangeLevel {
+    require(s.isChange) { "${s.id} isn't a Changes switch" }
+    changeLevels[s.id]?.let { return it }
+    val d = requireNotNull(s.defaultLevel)
+    return if (d == ChangeLevel.Allow) newToolLevel else d
+}
+
+fun AgentSettings.withLevel(s: AgentSwitch, l: ChangeLevel): AgentSettings {
+    require(s.isChange) { "${s.id} isn't a Changes switch" }
+    return copy(changeLevels = changeLevels + (s.id to l))
+}
+
+/** Every change tool that isn't Off goes to [l] (Overview's All ask and All allow); [AgentSettings.newToolLevel] stays. */
+fun AgentSettings.withAllChanges(l: ChangeLevel): AgentSettings =
+    copy(changeLevels = changeLevels + AgentSwitch.entries.filter { it.isChange && level(it) != ChangeLevel.Off }.associate { it.id to l })
+
+/** Every change tool, Off ones included, at [l]. */
+fun AgentSettings.allLevels(l: ChangeLevel): AgentSettings =
+    copy(changeLevels = changeLevels + AgentSwitch.entries.filter { it.isChange }.associate { it.id to l })
 
 /**
  * Where `start_session` runs a phone: [Ask] has the agent ask the user in its chat; [Window] and [Background] decide
@@ -71,9 +109,16 @@ enum class ChangeMode { Ask, Allow }
  */
 enum class SessionMode(val wire: String) { Ask("ask"), Window("window"), Background("background") }
 
-fun AgentSettings.isOn(s: AgentSwitch): Boolean = switches[s.id] ?: s.default
+/** A read switch is on, or a change tool isn't Off. */
+fun AgentSettings.isOn(s: AgentSwitch): Boolean = if (s.isChange) level(s) != ChangeLevel.Off else switches[s.id] ?: s.default
 
-fun AgentSettings.withSwitch(s: AgentSwitch, on: Boolean): AgentSettings = copy(switches = switches + (s.id to on))
+/** On for a change tool that is Off gives it [AgentSettings.newToolLevel] (Ask or Allow stay as they are); off is Off. */
+fun AgentSettings.withSwitch(s: AgentSwitch, on: Boolean): AgentSettings = when {
+    !s.isChange -> copy(switches = switches + (s.id to on))
+    !on -> withLevel(s, ChangeLevel.Off)
+    level(s) == ChangeLevel.Off -> withLevel(s, newToolLevel)
+    else -> this
+}
 
 fun AgentSettings.withGroup(g: AgentGroup, on: Boolean): AgentSettings =
-    copy(switches = switches + AgentSwitch.entries.filter { it.group == g }.associate { it.id to on })
+    AgentSwitch.entries.filter { it.group == g }.fold(this) { a, s -> a.withSwitch(s, on) }
