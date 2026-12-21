@@ -191,7 +191,8 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
     contrast with its background is too low (read from the frame the mirror already shows). Each issue is numbered,
     with a pin on the mirror at the same number; click a row to see the fix and box the element. Filter by Labels,
     Targets or Contrast, turn on **Check again when the screen changes**, and copy or save the list as Markdown for a
-    ticket.
+    ticket. When an AI agent runs `check_accessibility` on the phone, its issues show under your list in a
+    **Checked by <agent>** card (no pins), until you press **Dismiss** or it checks again.
   - **Performance:** frame rate, janky frames, CPU and memory (PSS) of the app in front, with a chart of its last 48
     frame times against the display's frame interval. A small overlay (HUD) sits in a top corner of the mirror and
     stays there whatever tab is open: **Compact** shows the numbers, **Graph** adds the frame bars, and a click on it
@@ -253,6 +254,10 @@ the running app.
   - **Send** (Settings › AI › Phone): **Post notifications** and **Start activities** (Allow by default) and **Send
     broadcasts** (Ask by default, since the shell can reach system receivers). Agents can post notifications, send
     broadcasts and start activities; their sends show under Recent in the Send tab with the agent's name.
+  - **Inspect** (Settings › AI › Phone): **Check accessibility** and **Read performance** (on by default; neither
+    changes the phone). `check_accessibility` returns the screen's accessibility issues as JSON, using the mirror's
+    frame for contrast, or one screenshot when no window is open. `performance_stats` measures the app in front for
+    1 to 30 seconds: fps, janky frames, the worst frame, CPU and memory.
 
   Letting go is always allowed, even with control Off or right after you pressed Don't allow: an agent can always
   stop, drop apps from its list or switch back to Picked apps, and **Take back** always works.

@@ -15,52 +15,8 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PerfStateTest {
-    private fun res(name: String) = checkNotNull(javaClass.getResource("/perf/$name")) { name }.readText()
-
-    /** framestats text with one frame per vsync in [vsyncs], each [ms] long, and "Total frames rendered: [total]". */
-    private fun framestats(vsyncs: LongRange, ms: Long = 8, total: Int = vsyncs.count()) = buildString {
-        append("Total frames rendered: $total\n---PROFILEDATA---\n")
-        append("Flags,FrameTimelineVsyncId,IntendedVsync,Vsync,InputEventId,HandleInputStart,AnimationStart,PerformTraversalsStart,DrawStart,FrameDeadline,FrameInterval,FrameStartTime,SyncQueued,SyncStart,IssueDrawCommandsStart,SwapBuffers,FrameCompleted,\n")
-        for (v in vsyncs) {
-            val start = v * 16_666_666
-            append("0,1,$v,$v,0,$start,0,0,0,0,8072517101932,16666666,0,0,0,0,${start + ms * 1_000_000},\n")
-        }
-        append("---PROFILEDATA---\n")
-    }
-
-    /** A fake phone: the app in front, its processes' jiffies, and what each dumpsys says. */
-    private inner class Phone {
-        var pkg = "com.android.settings"
-        val home = "com.google.android.apps.nexuslauncher"
-        var gfx: (String) -> String = { res("gfxinfo-api31.txt") }
-        var total = 1_000L
-        val pids = linkedMapOf(5512 to 100L)
-        val deadStat = mutableSetOf<Int>()
-        var failGfx = false
-        var memoryMs = 0L
-        val calls = mutableListOf<String>()
-
-        fun shell(cmd: String): String {
-            calls += cmd
-            return when {
-                cmd.startsWith("cmd package") -> "priority=0 preferredOrder=0\n$home/.NexusLauncherActivity\n"
-                cmd.startsWith("dumpsys activity") ->
-                    "    ResumedActivity: ActivityRecord{ce64417 u0 $pkg/.Main t34}\n@@SVWR@@\n  PID NAME\n" +
-                        pids.keys.joinToString("\n") { "$it $pkg" } + "\n"
-                cmd.startsWith("dumpsys gfxinfo") -> {
-                    if (failGfx) error("device offline")
-                    // adb's shell never closes stdin: a bare cat waits there until the read times out.
-                    if (Regex("""cat\s+2>""").containsMatchIn(cmd)) error("cat with no files blocks on stdin")
-                    gfx(pkg) + "\n@@SVWR@@\ncpu  $total 0 0\n" +
-                        pids.filterKeys { it !in deadStat }.map { (p, j) -> "$p (x) S 0 0 0 0 0 0 0 0 0 0 $j 0 0 0" }.joinToString("\n")
-                }
-                cmd.startsWith("dumpsys meminfo") -> res("meminfo-api31.txt")
-                else -> ""
-            }
-        }
-    }
-
-    private val phone = Phone()
+    private val phone = FakePerfPhone()
+    private fun res(name: String) = perfRes(name)
 
     private fun TestScope.settle(ms: Long) {
         advanceTimeBy(ms)

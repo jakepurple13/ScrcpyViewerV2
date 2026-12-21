@@ -827,6 +827,7 @@ fun rememberQuickActions(
     iconCacheDir: AppIconCacheDir = koinInject(),
     linkStore: LinkStore = koinInject(),
     sendStore: com.programmersbox.scrcpyviewer.send.SendStore = koinInject(),
+    inspectFindings: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings = koinInject(),
     telemetry: Telemetry = koinInject(),
     // Not the CA itself: building it (an RSA key, or reading ca.p12) waits until a capture starts, off the UI thread.
     koin: Koin = getKoin(),
@@ -901,6 +902,7 @@ fun rememberQuickActions(
                     serial, com.programmersbox.scrcpyviewer.inspect.UiAutomatorSource(client::shell), scope, { cmd -> client.shell(serial, cmd) },
                     deviceName = { currentTitle },
                     notify = { msg -> currentNotify(msg) },
+                    findings = inspectFindings,
                 )
             },
             database = if (adb != null && runner != null) {

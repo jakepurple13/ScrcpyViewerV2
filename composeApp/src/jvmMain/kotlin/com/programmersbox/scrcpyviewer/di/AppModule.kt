@@ -188,6 +188,11 @@ class StorageModule {
     @Singleton
     fun linkStore(@Provided dataDir: DataDir): LinkStore = LinkStore(dataDir.path.resolve("links.json"))
 
+    /** Agents' accessibility checks, shared by the agent tools and every mirror window's Inspect tab. */
+    @Singleton
+    fun inspectFindings(): com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings =
+        com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings()
+
     @Singleton
     fun sendStore(@Provided dataDir: DataDir): com.programmersbox.scrcpyviewer.send.SendStore =
         com.programmersbox.scrcpyviewer.send.SendStore(dataDir.path.resolve("send.json"))
@@ -670,6 +675,7 @@ class AgentModule {
         windows: DeviceWindows,
         background: BackgroundSessions,
         sends: com.programmersbox.scrcpyviewer.send.SendStore,
+        inspectFindings: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings,
     ): AgentTools {
         val dbCache = dataDir.path.resolve(PhoneDeps.DB_CACHE)
         // db_query's private copies from the last run go at start, off the UI thread, as the Data tab's do.
@@ -698,6 +704,7 @@ class AgentModule {
                 dbCacheDir = { dbCache },
                 pushCacheDir = { pushCache },
                 sends = sends,
+                inspectFindings = inspectFindings,
             ),
             windows = windows,
             sessions = MirrorAgentSessions(mirrors, background) { serial -> deviceName(tracker, serial) },
