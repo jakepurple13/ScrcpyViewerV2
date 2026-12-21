@@ -136,10 +136,12 @@ internal class HttpSession(
 
         fun connected(u: Upstream) {
             upstream = u
+            rec.attach(u.shape)
             rec.update { it.copy(timing = it.timing.copy(connectMs = u.connectMs, tlsMs = u.tlsMs)) }
         }
 
         val kept = upstream?.takeIf { it.target == route.target && !it.socket.isClosed }
+        kept?.let { rec.attach(it.shape) }
         var reused = kept != null && !initialUnused
         if (kept != null && initialUnused) connected(kept)
         initialUnused = false

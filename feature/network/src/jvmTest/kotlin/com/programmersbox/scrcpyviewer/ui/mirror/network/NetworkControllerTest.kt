@@ -1458,4 +1458,11 @@ class NetworkControllerTest {
         r.controller.clear(r.controller.sheet)
         assertTrue(r.controller.sheet.rows.isEmpty())
     }
+
+    @Test
+    fun alwaysAllowIsOfferedOnlyForAToolsFirstQuestion() {
+        assertTrue(NetConfirm.AgentControl("Claude Code", "tap", null, "Pixel 8", phrase = "tap and type").alwaysAllow)
+        assertFalse(NetConfirm.AgentControl("Claude Code", NetConfirm.AgentControl.WHOLE_PHONE_VERB, null, "Pixel 8").alwaysAllow)
+        assertFalse(NetConfirm.AgentControl("Claude Code", "run Wi-Fi", null, "Pixel 8", phrase = "run quick actions", everyTime = true).alwaysAllow)
+    }
 }

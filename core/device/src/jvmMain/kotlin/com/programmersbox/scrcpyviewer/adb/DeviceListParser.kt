@@ -2,7 +2,6 @@ package com.programmersbox.scrcpyviewer.adb
 
 /** Parses the `host:track-devices-l` / `adb devices -l` payload: `serial<ws>state key:value...` per line. */
 object DeviceListParser {
-    private val tcpSerial = Regex("^.+:\\d+$")
 
     fun parse(payload: String): List<Device> =
         payload.lineSequence().mapNotNull(::parseLine).toList()
@@ -22,7 +21,7 @@ object DeviceListParser {
             "offline" -> DeviceState.Offline
             else -> DeviceState.Other
         }
-        val isTcp = tcpSerial.matches(serial) || (serial.startsWith("adb-") && "._adb-tls-connect." in serial)
+        val isTcp = isTcpSerial(serial)
         return Device(
             serial = serial,
             state = state,
@@ -34,3 +33,9 @@ object DeviceListParser {
         )
     }
 }
+
+private val tcpSerialPattern = Regex("^.+:\\d+$")
+
+/** A Wi-Fi debugging serial: "host:port", or an mDNS "adb-…._adb-tls-connect._tcp" one. */
+fun isTcpSerial(serial: String): Boolean =
+    tcpSerialPattern.matches(serial) || (serial.startsWith("adb-") && "._adb-tls-connect." in serial)

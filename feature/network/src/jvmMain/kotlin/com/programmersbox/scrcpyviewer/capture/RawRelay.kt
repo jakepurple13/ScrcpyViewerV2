@@ -53,6 +53,7 @@ internal class RawRelay(private val proxy: CaptureProxy) {
         val up = BodyTap(RawCaptureBytes)
         val down = BodyTap(RawCaptureBytes)
         val upstream = flow.upstream
+        rec.attach(upstream.shape)
         rec.update {
             it.copy(
                 requestBody = up, responseBody = down,

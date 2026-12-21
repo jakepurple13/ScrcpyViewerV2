@@ -897,6 +897,8 @@ fun rememberQuickActions(
                 null
             },
             network = if (adb != null && runner != null && setup != null) {
+                // One condition per window: the session of every capture run shapes through it.
+                val shaper = com.programmersbox.scrcpyviewer.capture.Shaper()
                 NetworkController(
                     serial = serial,
                     installer = CompanionInstaller(
@@ -909,6 +911,7 @@ fun rememberQuickActions(
                             emulatorHostAccess = { settings.settings.value.emulatorHostAccess },
                             blockQuic = { settings.settings.value.blockQuic },
                             ipv6Upstream = ::detectGlobalIpv6,
+                            shaper = shaper,
                         )
                     },
                     probe = RootProbe(runner),
@@ -922,6 +925,10 @@ fun rememberQuickActions(
                     installedApps = installed,
                     // The agent banner's Take back: the tool's Ask me grant on this window ends.
                     agentTakeBack = { tool -> koin.get<com.programmersbox.scrcpyviewer.agent.AgentGrants>().takeBack(serial, tool) },
+                    shaper = shaper,
+                    radios = com.programmersbox.scrcpyviewer.capture.AdbPhoneRadios { runner.run(it).output },
+                    onUsb = { !com.programmersbox.scrcpyviewer.adb.isTcpSerial(serial) },
+                    radioRepair = koin.getOrNull<com.programmersbox.scrcpyviewer.capture.RadioRepair>(),
                 )
             } else {
                 null

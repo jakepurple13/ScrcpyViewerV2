@@ -576,11 +576,17 @@ class AgentServer(
             to do. Never install, update or uninstall the companion yourself (no adb install): ask the user to press
             Install or Update in the mirror window's Network tab.
             Every tool but list_devices and ping has a switch in the user's Settings › AI; a refused call names the
-            switch to ask the user for. list_devices shows the switches that are on (capabilities). Changes
-            (start_capture, set_apps, set_mode) ask the user under "Ask me": a prompt on the first call that waits up to 60 s (if they say
-            no, don't retry for a minute); "Allow" needs no prompt. Your apps go into your own watch list; the user's
+            switch to ask the user for. list_devices shows the switches that are on (capabilities). Each tool that
+            changes something (start_capture, set_apps, set_mode and the phone changes below) is Off, Ask or Allow:
+            Ask prompts the user on the first call and waits up to 60 s (if they say no, don't retry for a minute);
+            Allow needs no prompt. Your apps go into your own watch list; the user's
             views never change, and your stop only lets go of your apps. Watching every app (mode "all") needs its own
             switch. Secrets in headers and query strings are masked unless the user turned that off.
+            Network conditions: set_network_conditions slows a phone's captured traffic down (slow_3g, fast_3g,
+            lossy_wifi, custom), or cuts it off (offline; scope whole_phone also turns off Wi-Fi and mobile data, USB
+            only, its own switch), to test an app on a bad network; it needs capture running and answers the previous
+            condition. clear_network_conditions puts it back to normal. Your condition ends with your session.
+            Requests carry addedMs: the time the condition added.
             Phone tools work on any attached phone, mirror window or not; leave serial out when only one phone has a
             mirror window open, or only one is attached:
             - Logs and bug reports: logcat_query searches the log, logcat_wait_for waits for a new line;
@@ -601,7 +607,7 @@ class AgentServer(
               none) and the user's sessionMode. Before one of them on a phone with no session: under sessionMode
               ask, ask the user in the chat "background or a window?", then call start_session with window false or
               true; under window or background, call start_session without asking (the setting decides). A background session
-              waits for the user's answer on a system notification under Ask me. stop_session ends a background
+              waits for the user's answer on a system notification when the tool is at Ask. stop_session ends a background
               session you started; never a mirror window, the user closes those.
             - Change the phone (each has its own switch; all need a session, see Sessions): tap, swipe, type_text
               and press_key drive the screen (tap can find a button by its text; read ui_tree first); launch_app,
@@ -611,11 +617,11 @@ class AgentServer(
               answers the previous value to pass back to undo; locale is refused); run_action runs a quick action
               (one that asks to confirm, or one an agent made or changed, asks the user every time; values are
               filled quoted and refused for commands that evaluate text); logcat_clear empties the log.
-            Changing the phone follows the user's settings in Settings › AI: a switch turned off refuses it; Ask me
+            Changing the phone follows each tool's setting in Settings › AI, Off, Ask or Allow: Off refuses it; Ask
             prompts the user on the first change, in the mirror window or on a notification for a background session,
-            and waits up to 60 s (if they say no, don't retry for a minute); Allow covers every change switched on
-            until that window closes (or the background session ends) or you stay
-            disconnected for 30 s. Other Phone tools never change the phone
+            and waits up to 60 s (if they say no, don't retry for a minute), and the user's yes covers every tool
+            that isn't Off until that window closes (or the background session ends) or you stay disconnected for
+            30 s; Allow needs no prompt. Other Phone tools never change the phone
             (bugreport_start does start a bug report).
             Use these tools rather than adb while Scrcpy Vwr is connected.
         """.trimIndent()

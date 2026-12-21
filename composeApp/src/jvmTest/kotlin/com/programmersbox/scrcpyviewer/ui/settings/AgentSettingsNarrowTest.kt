@@ -190,6 +190,19 @@ class AgentSettingsNarrowTest {
         }
     }
 
+    @Test
+    fun `a change row's Off, Ask and Allow stay inside at every width`() {
+        for (window in windows) scene(window) { content ->
+            open("Network")
+            val where = "Network at $window"
+            // The menu form describes only the selected level, so finding Allow finds the selected one there too.
+            val allow = nodes().filter {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { d -> d == "Start, stop and pick apps: Allow" } == true
+            }
+            assertTrue(allow.any { it.displayed(content) }, "$where: the selected level is inside the window")
+        }
+    }
+
     /** The width of [tab]'s label text as it shows when selected. */
     private fun SceneDriver.labelWidth(tab: String): Int {
         fun SemanticsNode.all(): List<SemanticsNode> = listOf(this) + children.flatMap { it.all() }
@@ -259,12 +272,12 @@ class AgentSettingsNarrowTest {
                 assertTrue(n.displayed(content), "$where: row $title inside the window")
             }
             assertNoShortTexts(where)
-            for (tag in listOf("Asks first")) {
+            for (tag in listOf("Changes")) {
                 val tags = nodes().filter { tag in it.texts() && it.boundsInRoot.height > 0f }
                 assertTrue(tags.size >= 7, "$where: every Changes switch has its tag, got ${tags.size}")
                 for (t in tags) assertTrue(t.displayed(content), "$where: tag $tag inside the window")
             }
-            for (line in listOf("only looks.", "can show private things.", "changes the phone, after you allow it.")) {
+            for (line in listOf("only looks.", "can show private things.", "changes the phone. Each one is Off, Ask or Allow.")) {
                 val n = assertNotNull(nodes().firstOrNull { line in it.texts() }, "$where: legend line $line")
                 assertTrue(n.displayed(content), "$where: legend line $line inside the window")
             }

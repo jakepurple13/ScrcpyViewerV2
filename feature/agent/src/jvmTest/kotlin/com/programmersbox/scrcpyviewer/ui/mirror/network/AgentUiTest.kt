@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.network
 
+import com.programmersbox.scrcpyviewer.agent.ChangeMode
+import com.programmersbox.scrcpyviewer.agent.mode
+import com.programmersbox.scrcpyviewer.agent.withSwitch
+import com.programmersbox.scrcpyviewer.agent.AgentSwitch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,7 +52,7 @@ class AgentUiTest {
     private val claude = "claude-code"
 
     /** A watching rig with a real [PermissionGate] whose Take back the controller calls. */
-    private class Agents(settings: AgentSettings = AgentSettings(enabled = true)) {
+    private class Agents(settings: AgentSettings = AgentSettings(enabled = true).mode(ChangeMode.Ask)) {
         var gate: PermissionGate? = null
         val rig = NetRig(agentTakeBack = { tool -> gate?.takeBack("serial", tool) })
         val controller get() = rig.controller
@@ -152,7 +156,7 @@ class AgentUiTest {
 
     @Test
     fun `asking for All apps names the whole phone and carries its warnings`() = onEdt {
-        val a = Agents(AgentSettings(enabled = true, switches = mapOf("all_apps" to true)))
+        val a = Agents(AgentSettings(enabled = true).mode(ChangeMode.Ask).withSwitch(AgentSwitch.AllApps, true))
         a.rig.watching()
         try {
             val call = a.rig.scope.async { a.gate!!.allowAllAppsControl(claude, "serial") }

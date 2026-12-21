@@ -78,7 +78,7 @@ internal class AgentHarness(
     val downloads: Path = Files.createTempDirectory("agent-har")
 
     @Volatile
-    var settings: AgentSettings = settings ?: AgentSettings(enabled = true, key = key)
+    var settings: AgentSettings = settings ?: AgentSettings(enabled = true, key = key).mode(ChangeMode.Ask)
 
     lateinit var controller: NetworkController
     lateinit var agentServer: AgentServer
@@ -111,14 +111,18 @@ internal class AgentHarness(
     }
 
     /** Opens a mirror window (its capture side) for [serial]; [openWindow] opens the one for "serial". */
-    fun openWindowFor(serial: String): NetworkController = runBlocking {
+    fun openWindowFor(
+        serial: String,
+        radios: com.programmersbox.scrcpyviewer.capture.PhoneRadios? = null,
+        onUsb: () -> Boolean = { true },
+    ): NetworkController = runBlocking {
         withContext(ui) {
             NetworkController(
                 serial = serial, installer = installer, setup = setup,
                 sessionFactory = { sink -> FakeCapture(sink).also { capture = it } }, probe = FakeProbe(),
                 apps = { listOf(app("com.a"), app("com.b")) }, parentScope = scope, registry = registry, notify = {},
                 telemetry = FakeTelemetry(), autoStart = false, saveAutoStart = {}, computerName = { "Studio" },
-                deviceName = { "Galaxy A15" },
+                deviceName = { "Galaxy A15" }, radios = radios, onUsb = onUsb,
             )
         }
     }

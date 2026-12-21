@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import com.programmersbox.scrcpyviewer.agent.mode
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.agent.AgentHarness
@@ -55,7 +56,7 @@ class PushToolsTest {
         val h = AgentHarness(
             PhoneDeps(adb, { listOf(device) }, null, { Path.of("") }, { cache }, { emptyList() }, LogcatBuffers { null }, mirror = mirror, home = { local }),
         ).also { harness = it }
-        h.settings = h.settings.copy(changeMode = mode).withSwitch(AgentSwitch.FilesPush, switchOn)
+        h.settings = h.settings.mode(mode).withSwitch(AgentSwitch.FilesPush, switchOn)
         val port = h.start()
         h.openWindow()
         return h.connect(port, "claude-code")
@@ -363,7 +364,7 @@ class PushToolsTest {
     fun switchOffRefuses(): Unit = runBlocking {
         val adb = FakeAgentAdb()
         val r = client(adb, switchOn = false).call("push_file", "name" to "a.txt", "content" to "x")
-        assertEquals("\"Copy files to the phone\" is off in Scrcpy Vwr Settings › AI › Phone. Ask the user to turn it on.", r.text)
+        assertEquals("\"Copy files to the phone\" is Off in Scrcpy Vwr Settings › AI › Phone. Ask the user to set it to Ask or Allow.", r.text)
         assertTrue(adb.pushes.isEmpty())
     }
 
