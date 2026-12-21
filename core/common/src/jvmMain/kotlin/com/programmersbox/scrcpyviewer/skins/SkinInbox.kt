@@ -35,8 +35,7 @@ class SkinInbox(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
-    /** Throws so far per file name and modified time: a file that keeps throwing is given up on, not retried forever. */
-    /** Throws per file (name, modified time): how many, and when the first came. */
+    /** Throws per file (name, modified time): how many, and when the first came. A file that keeps throwing is given up on. */
     private val failures = HashMap<Pair<String, Long>, Pair<Int, Long>>()
 
     private val rejectedDir get() = dir.resolve("rejected")

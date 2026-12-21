@@ -569,7 +569,7 @@ class SkinEditorViewModel(
         val sum = a.toLong() + b
         if (sum <= room) return a to b
         if (oldA != null && oldB != null) {
-            // The moved edge gives way; when the other alone is too wide (crossed in the file), it keeps its place instead.
+            // The moved edge gives way; when the other alone is too wide (crossed in the file), the moved edge keeps its place.
             if (a != oldA && b == oldB) return moved(a, b, room)
             if (b != oldB && a == oldA) return moved(b, a, room).let { (mb, ma) -> ma to mb }
         }
