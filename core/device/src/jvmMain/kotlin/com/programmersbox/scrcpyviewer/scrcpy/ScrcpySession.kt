@@ -11,6 +11,7 @@ import com.programmersbox.scrcpyviewer.telemetry.Telemetry
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -19,7 +20,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -105,6 +105,8 @@ class ScrcpySession(
      * (`mirror_ended`, `mirror_failed`, `recording_stopped`).
      */
     private val telemetry: Telemetry = Telemetry.Noop,
+    /** Runs the session's coroutines (connect, the stream readers, teardown); tests pass one that dispatches late. */
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     /** When the session started ([System.nanoTime]), for `mirror_ended`'s minutes. */
     private val startedNanos = System.nanoTime()
@@ -151,7 +153,7 @@ class ScrcpySession(
 
     private val job = SupervisorJob(scope.coroutineContext[Job])
     private val sessionScope = CoroutineScope(
-        scope.coroutineContext + job + Dispatchers.IO + CoroutineExceptionHandler { _, t ->
+        scope.coroutineContext + job + dispatcher + CoroutineExceptionHandler { _, t ->
             log.log(System.Logger.Level.ERROR, "Uncaught error in session $serial", t)
         },
     )
@@ -204,19 +206,29 @@ class ScrcpySession(
     private val tornDown = AtomicBoolean(false)
     private val teardownDone = CompletableDeferred<Unit>()
     @Volatile private var connection: ServerConnection? = null
-    // Both jobs are LAZY and started at the end of init, so teardown (which may run on another thread as soon as
-    // the launch fails) never sees an unassigned property.
+    // LAZY and started at the end of init, so teardown (which may run on another thread as soon as the launch fails)
+    // never sees an unassigned property.
     private val connectJob: Job = sessionScope.launch(start = CoroutineStart.LAZY) { connect() }
 
-    /** Tears down when [scope] is cancelled before [close] (sockets, process and tunnel are never leaked). */
-    private val cancelGuard: Job = sessionScope.launch(start = CoroutineStart.LAZY) {
-        try {
-            awaitCancellation()
-        } finally {
-            if (tornDown.compareAndSet(false, true)) {
-                ended("closed") // the app's scope ended: it is quitting
-                _status.update { if (it == SessionStatus.Failed) it else SessionStatus.Disconnected }
-                teardown()
+    // The cancel guard: tears down when scope is cancelled before close() (sockets, process and tunnel are never
+    // leaked). ATOMIC: a coroutine cancelled before its first dispatch never runs its body, so a LAZY or DEFAULT guard
+    // whose worker was slow to pick it up skipped this finally, left the readers blocked on open sockets and hung the
+    // scope's join. Ends on its own once teardown is done. After everything teardown reads: it may run during init.
+    init {
+        launchCancelGuard()
+    }
+
+    @OptIn(DelicateCoroutinesApi::class)
+    private fun launchCancelGuard() {
+        sessionScope.launch(start = CoroutineStart.ATOMIC) {
+            try {
+                teardownDone.await()
+            } finally {
+                if (tornDown.compareAndSet(false, true)) {
+                    ended("closed") // the app's scope ended: it is quitting
+                    _status.update { if (it == SessionStatus.Failed) it else SessionStatus.Disconnected }
+                    teardown()
+                }
             }
         }
     }
@@ -675,20 +687,14 @@ class ScrcpySession(
             conn?.cleanup() // tunnel, server process
         } finally {
             recordingResultChannel.close() // buffered results are still delivered
-            cancelGuard.cancel()
-            teardownDone.complete(Unit)
+            teardownDone.complete(Unit) // also ends the cancel guard
             job.complete()
         }
     }
 
     init {
-        cancelGuard.start()
+        // On an already cancelled scope this never runs; the cancel guard (ATOMIC) still tears down.
         connectJob.start()
-        if (!job.isActive && tornDown.compareAndSet(false, true)) {
-            // scope is already cancelled, so the LAZY jobs may never have run; teardown still runs (ATOMIC).
-            _status.value = SessionStatus.Disconnected
-            launchTeardown()
-        }
     }
 
     private companion object {

@@ -6,6 +6,7 @@ import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
 import com.programmersbox.scrcpyviewer.telemetry.Telemetry
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,8 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -430,6 +433,36 @@ class ScrcpySessionTest {
         assertEquals(1, launcher.cleanups)
         assertEquals(SessionStatus.Disconnected, s.status.value)
         withTimeout(5_000) { s.close() } // already torn down: returns
+    }
+
+    /**
+     * The cancel guard is the session's first dispatched coroutine. On a busy CI runner its worker may not run it
+     * before the session is Running and the scope cancelled; a guard that then skipped its body left the readers
+     * blocked on open sockets, and the scope's join hung.
+     */
+    @Test
+    fun `cancelling the parent scope tears down even when the guard is dispatched late`() = runBlocking {
+        val launcher = LocalPairLauncher()
+        val scopeJob = Job()
+        val s = ScrcpySession("SER", OptionValues(emptyMap()), launcher, { _, _ -> null }, { _, _ -> null },
+            CoroutineScope(scopeJob + Dispatchers.Default), dispatcher = FirstDispatchLate(300))
+        s.await(SessionStatus.Running)
+        scopeJob.cancel()
+        withTimeout(5_000) { scopeJob.join() }
+        assertEquals(1, launcher.cleanups)
+        assertEquals(SessionStatus.Disconnected, s.status.value)
+    }
+
+    /** [Dispatchers.IO], but the first task it is given runs [lateMs] late, as on a preempted worker. */
+    private class FirstDispatchLate(private val lateMs: Long) : CoroutineDispatcher() {
+        private val first = AtomicBoolean(true)
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (first.compareAndSet(true, false)) {
+                Thread { Thread.sleep(lateMs); Dispatchers.IO.dispatch(context, block) }.start()
+            } else {
+                Dispatchers.IO.dispatch(context, block)
+            }
+        }
     }
 
     @Test
