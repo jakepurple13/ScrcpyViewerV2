@@ -1,7 +1,10 @@
 package com.programmersbox.scrcpyviewer.send
 
-/** An app's activities and receivers that have an intent filter, as `package/.Class` or `package/full.Class`. */
-data class Components(val activities: List<String>, val receivers: List<String>)
+/**
+ * An app's activities and receivers that have an intent filter, as `package/.Class` or `package/full.Class`.
+ * [launcher] is the activity the launcher opens (MAIN with LAUNCHER, else the first MAIN), null when it has none.
+ */
+data class Components(val activities: List<String>, val receivers: List<String>, val launcher: String? = null)
 
 private val COMPONENT_LINE = Regex("""^\s+[0-9a-f]+ (\S+/\S+)(?:\s|$)""")
 private val ACTION_HEADING = Regex("""^\s+(\S+):$""")
@@ -45,5 +48,5 @@ fun parseComponents(pkg: String, dumpsys: String): Components {
     }
     val first = launcher ?: mains.firstOrNull()
     val ordered = if (first == null) activities.toList() else listOf(first) + (activities - first)
-    return Components(ordered, receivers.toList())
+    return Components(ordered, receivers.toList(), first)
 }

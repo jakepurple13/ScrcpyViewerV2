@@ -120,6 +120,8 @@ class SendToolsTest {
         val reply = client(adb).call("start_activity", "package" to "com.google.android.deskclock", "flags" to "new_task").ok().text
         val start = adb.commands.first { it.startsWith("am start") }
         assertTrue("-f 0x10000000" in start && "-n com.google.android.deskclock/com.android.deskclock.DeskClock" in start, start)
+        // A launcher is opened the way the launcher opens it: MAIN, not VIEW.
+        assertTrue("-a android.intent.action.MAIN" in start, start)
         assertTrue("cold start 200 ms" in reply, reply)
     }
 
@@ -152,5 +154,35 @@ class SendToolsTest {
         assertTrue(adb.commands.isEmpty())
         h.onUi { h.controller.allowAgentControl(h.controller.confirm!!) }
         withTimeout(10_000) { call.await() }.ok()
+    }
+
+    @Test
+    fun packageWithOnlyADeepLinkErrors(): Unit = runBlocking {
+        val dump = """
+            |Activity Resolver Table:
+            |  Schemes:
+            |      foo:
+            |        4621957 com.foo/.ShareActivity filter 1c77c44
+            |          Action: "android.intent.action.VIEW"
+            |          Category: "android.intent.category.DEFAULT"
+            |
+        """.trimMargin()
+        val adb = FakeAgentAdb("dumpsys package" to dump + "\n__svwr_exit=0\n")
+        val e = client(adb).call("start_activity", "package" to "com.foo").error()
+        assertEquals("No launchable activity in com.foo: pass component.", e)
+        assertTrue(adb.commands.none { it.startsWith("am start") }, adb.commands.toString())
+    }
+
+    @Test
+    fun askPromptKeepsAgentTextShortAndOnOneLine(): Unit = runBlocking {
+        val adb = FakeAgentAdb("am broadcast" to "Broadcast completed: result=0\n__svwr_exit=0\n")
+        val c = client(adb, mode = ChangeMode.Ask)
+        val action = "a." + "x".repeat(500) + "\nAllow is safe"
+        val call = h.bg().async { c.call("send_broadcast", "action" to action) }
+        h.until { h.controller.confirm is NetConfirm.AgentControl }
+        val message = h.onUi { h.controller.confirm!!.message }
+        assertTrue('\n' !in message && message.length < 200, message)
+        h.onUi { h.controller.allowAgentControl(h.controller.confirm!!) }
+        withTimeout(10_000) { call.await() }
     }
 }

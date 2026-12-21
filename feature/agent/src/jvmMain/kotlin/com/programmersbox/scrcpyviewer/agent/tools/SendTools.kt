@@ -32,12 +32,23 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+private const val LAUNCHER_ACTION = "android.intent.action.MAIN"
+
 private val STYLES = mapOf("big_text" to NotificationStyle.BigText, "default" to NotificationStyle.Default, "inbox" to NotificationStyle.Inbox)
 private val FLAGS = mapOf("none" to ActivityFlags.None, "new_task" to ActivityFlags.NewTask, "new_task_clear_top" to ActivityFlags.NewTaskClearTop)
 private val TYPES = ExtraType.entries.associateBy { it.name.lowercase() }
 
 /** Longest title, text, action or data an agent may pass; a notification's text can be a few lines. */
 private const val MAX_FIELD = 4_000
+
+/** Most characters of an agent's text in the Ask prompt; the prompt is the user's only check. */
+private const val PROMPT_TEXT = 60
+
+/** [text] for the Ask prompt: one line, at most [PROMPT_TEXT] characters. */
+private fun promptText(text: String): String {
+    val line = text.map { if (it.isISOControl() || it.isWhitespace()) ' ' else it }.joinToString("").trim()
+    return if (line.length <= PROMPT_TEXT) line else line.take(PROMPT_TEXT - 1) + "…"
+}
 
 private val extrasProp = buildJsonObject {
     put("type", "array")
@@ -81,7 +92,7 @@ internal fun AgentToolsImpl.sendTools(reg: AgentToolsImpl.Registrar) {
         val text = field("text") ?: throw BadArgs("Pass text.")
         val style = string("style")?.let { STYLES[it] ?: throw BadArgs("style is one of ${STYLES.keys.joinToString()}.") } ?: NotificationStyle.BigText
         val r = NotificationRequest(title, text, style)
-        val serial = change(AgentSwitch.PostNotifications, "post “${title.take(40)}”").serialOr { return@tool it }
+        val serial = change(AgentSwitch.PostNotifications, "post “${promptText(title)}”").serialOr { return@tool it }
         val sdk = runWithExit(serial, "getprop ro.build.version.sdk").first.trim().lines().firstOrNull()?.trim()?.toIntOrNull()
         if (sdk != null && sdk < NOTIFICATION_MIN_SDK) {
             return@tool Reply.Error("Needs Android 10 or newer: this phone is on SDK $sdk.", "$serial · needs Android 10")
@@ -104,14 +115,15 @@ internal fun AgentToolsImpl.sendTools(reg: AgentToolsImpl.Registrar) {
     ) {
         val action = field("action") ?: throw BadArgs("Pass action: the intent action.")
         val r = BroadcastRequest(action, component("component").orEmpty(), extras())
-        val serial = change(AgentSwitch.SendBroadcasts, "send ${r.name}").serialOr { return@tool it }
+        val serial = change(AgentSwitch.SendBroadcasts, "send ${promptText(r.name)}").serialOr { return@tool it }
         send(this, serial, SendKind.Broadcast, r)
     }
 
     reg.tool(
         "start_activity",
         "Starts an app's activity with `am start -W` and answers how long it took. Pass component (package/.Activity), or " +
-            "package alone for its launcher activity. action defaults to android.intent.action.VIEW; flags: " +
+            "package alone for its launcher activity. action defaults to android.intent.action.VIEW for a component and " +
+            "android.intent.action.MAIN for a package; flags: " +
             "${FLAGS.keys.joinToString()}.",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
@@ -128,13 +140,14 @@ internal fun AgentToolsImpl.sendTools(reg: AgentToolsImpl.Registrar) {
         val pkg = string("package")
         if (given == null && pkg == null) throw BadArgs("Pass component (package/.Activity) or package.")
         val flags = string("flags")?.let { FLAGS[it] ?: throw BadArgs("flags is one of ${FLAGS.keys.joinToString()}.") } ?: ActivityFlags.None
-        val action = field("action") ?: DEFAULT_ACTION
+        // A launcher is opened the way the launcher opens it; a named component keeps the Send tab's default.
+        val action = field("action") ?: if (given == null) LAUNCHER_ACTION else DEFAULT_ACTION
         val data = field("data").orEmpty()
         val extras = extras()
-        val serial = change(AgentSwitch.StartActivities, "start ${given?.substringAfterLast('/') ?: pkg}").serialOr { return@tool it }
+        val serial = change(AgentSwitch.StartActivities, "start ${promptText(given?.substringAfterLast('/') ?: pkg!!)}").serialOr { return@tool it }
         val target = given ?: run {
             val dump = runWithExit(serial, "dumpsys package ${shellArg(pkg!!)}").first
-            parseComponents(pkg, dump).activities.firstOrNull()
+            parseComponents(pkg, dump).launcher
                 ?: return@tool Reply.Error("No launchable activity in $pkg: pass component.", "$serial · no activity")
         }
         send(this, serial, SendKind.Activity, ActivityRequest(target, action, data, flags, extras))
