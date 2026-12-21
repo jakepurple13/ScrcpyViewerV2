@@ -99,7 +99,8 @@ one nearest the recorded position.
 - **Play in the window.** The tab shows each step's progress, with a "Playing 3/6" chip in the title bar. Esc or
   **Stop** ends it.
 - **A failed step** stops the macro. The tab shows which step failed and why.
-- **Play on many.** It runs in Run on many's Quick action mode, one result per phone. Phones play over adb unless that
+- **Play on many.** It runs in Run on many's Quick action mode, one result per phone. The Many screen's Quick action
+  grid gets a **Macros** category chip beside Recent and favorites (the user picked this over a separate Macros mode). Phones play over adb unless that
   phone has a session open.
 
 ### Import and export

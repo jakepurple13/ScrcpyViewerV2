@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.ui.mirror
 
 import com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
@@ -156,6 +157,9 @@ val QUICK_ACTIONS_DATABASE_WIDTH = 620.dp
 /** Default and minimum width of the open sheet on the Network tab (the request list's columns), its drag bar included. */
 val QUICK_ACTIONS_NETWORK_WIDTH = 560.dp
 
+/** The Macros tab's default (and least) sheet width. */
+val QUICK_ACTIONS_MACROS_WIDTH = 400.dp
+
 /** The Inspect tab's default (and least) sheet width. */
 val QUICK_ACTIONS_INSPECT_WIDTH = 440.dp
 
@@ -243,9 +247,11 @@ fun rememberQuickActionsPanel(
     network: NetworkController? = null,
     inspect: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState? = null,
     onInspectTap: (com.programmersbox.scrcpyviewer.inspect.ScreenNode) -> Unit = {},
+    /** The Macros tab's content; none without adb. */
+    macrosTab: (@Composable (sheetWidth: Dp, motion: Boolean) -> Unit)? = null,
 ): @Composable (Modifier) -> Unit {
     val currentState by rememberUpdatedState(state)
-    return rememberQuickActionsPanel({ currentState }, onEvent, console, rowWidth, filesTab, logcat, links, database = database, network = network, inspect = inspect, onInspectTap = onInspectTap)
+    return rememberQuickActionsPanel({ currentState }, onEvent, console, rowWidth, filesTab, logcat, links, database = database, network = network, inspect = inspect, onInspectTap = onInspectTap, macrosTab = macrosTab)
 }
 
 /**
@@ -267,6 +273,8 @@ fun rememberQuickActionsPanel(
     network: NetworkController? = null,
     inspect: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState? = null,
     onInspectTap: (com.programmersbox.scrcpyviewer.inspect.ScreenNode) -> Unit = {},
+    /** The Macros tab's content; none without adb. */
+    macrosTab: (@Composable (sheetWidth: Dp, motion: Boolean) -> Unit)? = null,
 ): @Composable (Modifier) -> Unit {
     val currentState by rememberUpdatedState(state)
     val currentOnEvent by rememberUpdatedState(onEvent)
@@ -280,12 +288,13 @@ fun rememberQuickActionsPanel(
     val currentNetwork by rememberUpdatedState(network)
     val currentInspect by rememberUpdatedState(inspect)
     val currentInspectTap by rememberUpdatedState(onInspectTap)
+    val currentMacrosTab by rememberUpdatedState(macrosTab)
     return remember {
         movableContentOf { modifier: Modifier ->
             QuickActionsPanel(
                 currentState(), currentOnEvent, currentConsole, currentRowWidth, modifier, currentFilesTab, currentLogcat,
                 links = currentLinks, fixedPlacement = currentPlacement, database = currentDatabase, network = currentNetwork,
-                inspect = currentInspect, onInspectTap = currentInspectTap,
+                inspect = currentInspect, onInspectTap = currentInspectTap, macrosTab = currentMacrosTab,
             )
         }
     }
@@ -320,6 +329,8 @@ fun QuickActionsPanel(
     network: NetworkController? = null,
     inspect: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState? = null,
     onInspectTap: (com.programmersbox.scrcpyviewer.inspect.ScreenNode) -> Unit = {},
+    /** The Macros tab's content; none without adb. */
+    macrosTab: (@Composable (sheetWidth: Dp, motion: Boolean) -> Unit)? = null,
 ) {
     fun fit(width: Dp, tab: SheetTab) = fitSheetWidth(
         width, tab, rowWidth, SIDE_TOOLBAR_WIDTH, saved = state.widths[tab],
@@ -393,7 +404,7 @@ fun QuickActionsPanel(
                 onEvent(QuickActionEvent.ResetWidth)
             },
         )
-        SheetContent(state, onEvent, console, columns = tileColumns(fit(state.widths.actions, SheetTab.Actions)), filesTab, logcat, shown, motion, links, database, network, inspect, onInspectTap)
+        SheetContent(state, onEvent, console, columns = tileColumns(fit(state.widths.actions, SheetTab.Actions)), filesTab, logcat, shown, motion, links, database, network, inspect, onInspectTap, macrosTab)
     }
 }
 
@@ -412,6 +423,7 @@ private fun RowScope.SheetContent(
     network: NetworkController?,
     inspect: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState?,
     onInspectTap: (com.programmersbox.scrcpyviewer.inspect.ScreenNode) -> Unit,
+    macrosTab: (@Composable (sheetWidth: Dp, motion: Boolean) -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -431,6 +443,7 @@ private fun RowScope.SheetContent(
                         SheetTab.Logcat -> "Live log from this device"
                         SheetTab.Links -> "Open a link or intent on this device"
                         SheetTab.Inspect -> "Look at this screen's layout"
+                        SheetTab.Macros -> "Record taps and play them back"
                         else -> "Runs adb shell on this device"
                     },
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
@@ -502,6 +515,7 @@ private fun RowScope.SheetContent(
                 } else {
                     AdbUnavailableState()
                 }
+                SheetTab.Macros -> macrosTab?.invoke(sheetWidth, motion) ?: AdbUnavailableState()
                 // No Links state means no adb, said the same way.
                 SheetTab.Links -> if (links != null) {
                     LinksTabContent(links, state.apps, state.enabled, { onEvent(QuickActionEvent.Links(it)) }, motion = motion)
@@ -556,6 +570,7 @@ internal fun SheetTab.icon(): ImageVector = when (this) {
     SheetTab.Links -> Icons.Filled.Link
     SheetTab.Logcat -> Icons.AutoMirrored.Filled.List
     SheetTab.Inspect -> Icons.Outlined.Layers
+    SheetTab.Macros -> Icons.Outlined.TouchApp
 }
 
 /**

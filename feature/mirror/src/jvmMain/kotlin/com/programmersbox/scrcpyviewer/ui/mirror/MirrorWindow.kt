@@ -100,6 +100,7 @@ import androidx.compose.ui.input.key.type
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
 import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
+import androidx.compose.ui.input.key.key
 import com.programmersbox.scrcpyviewer.ui.bugreport.rememberOpenReportPicker
 import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.ui.devices.deviceTitle
@@ -556,6 +557,15 @@ fun MirrorWindow(
     LaunchedEffect(inspect) {
         if (inspect != null) snapshotFlow { windowState.isMinimized || !shown }.collect { inspect.setMinimized(it) }
     }
+    // Macros: the tab's content, its title chip, and a recording that ends when the window minimizes.
+    val macros = quickActions.macros
+    val macrosShown = com.programmersbox.scrcpyviewer.macros.ui.rememberMacrosChipShown(macros)
+    val macrosTab: (@Composable (androidx.compose.ui.unit.Dp, Boolean) -> Unit)? = macros?.let { m ->
+        { width, motion -> com.programmersbox.scrcpyviewer.macros.ui.MacrosTab(m, width, motion, deviceName = model) }
+    }
+    LaunchedEffect(quickActions) {
+        snapshotFlow { windowState.isMinimized || !shown }.collect { quickActions.onMinimized(it) }
+    }
     val followRings = remember(session) { ClickIndicator(mapper::displayedRect) }
     FollowedTouchRings(serial, following, followRings, mapper::toView)
 
@@ -699,13 +709,31 @@ fun MirrorWindow(
             if (isOpenReportKey(event)) {
                 if (event.type == KeyEventType.KeyDown) openReport()
                 true
+            } else if (isRecordMacroKey(event)) {
+                // ⌘⇧M is the window's too: its press starts or stops a recording, its release is kept back.
+                if (event.type == KeyEventType.KeyDown) quickActions.onEvent(QuickActionEvent.RecordMacro)
+                true
+            } else if (event.key == androidx.compose.ui.input.key.Key.Escape && event.type == KeyEventType.KeyDown && quickActions.onEscape()) {
+                // Esc stops a macro that's playing; otherwise it goes on as before.
+                true
             } else {
                 keys.onKey(event)
             }
         },
         titleBar = {
             // The overflow menu's Copy command shows its "Copied" message in the window's snackbar.
-            CompositionLocalProvider(LocalSnackbarHostState provides snackbar) { TopStrip(state, followStrip, arrangeStrip, agentStrip, conditionChip, inspectChip, applyZoom) }
+            CompositionLocalProvider(LocalSnackbarHostState provides snackbar) { TopStrip(
+                    state, followStrip, arrangeStrip, agentStrip, conditionChip, inspectChip,
+                    macros = macros, macrosShown = macrosShown,
+                    onMacrosChip = {
+                        if (macros?.screen?.value is com.programmersbox.scrcpyviewer.macros.MacrosScreen.Recording) {
+                            quickActions.onEvent(QuickActionEvent.RecordMacro)
+                        } else {
+                            quickActions.onEvent(QuickActionEvent.SelectTab(SheetTab.Macros))
+                        }
+                    },
+                    onZoom = applyZoom,
+                ) }
         },
     ) {
         // Every move, resize, focus and native call on the window goes through this.
@@ -1099,6 +1127,7 @@ fun MirrorWindow(
                         database = quickActions.database,
                         network = quickActions.network,
                         inspect = inspect,
+                        macrosTab = macrosTab,
                         onInspectTap = { node ->
                             val size = inspectFrameSize
                             val at = size?.let { inspectMap?.centerOf(node, it.width, it.height) }

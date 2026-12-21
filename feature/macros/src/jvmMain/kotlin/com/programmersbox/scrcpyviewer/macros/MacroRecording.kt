@@ -30,13 +30,19 @@ class RecordSource(
     val serial: String,
     val uhidMouse: Boolean,
     val uhidKeyboard: Boolean,
+    /** False for a view-only window: it sends nothing to record. */
+    val controlEnabled: Boolean = true,
+    /** The window shows a camera, so positions don't map to the phone's screen. */
+    val camera: Boolean = false,
 )
 
 /** Why this window can't record, or null when it can: a uhid mouse sends touches the recording can't read. */
-fun cantRecord(source: RecordSource): String? = if (source.uhidMouse) {
-    "This window's mouse works as a hardware (uhid) mouse, so taps can't be recorded. Turn it off in the device's options to record."
-} else {
-    null
+fun cantRecord(source: RecordSource): String? = when {
+    !source.controlEnabled -> "This window is view only, so there's nothing to record."
+    source.camera -> "This window shows a camera, not the phone's screen, so taps can't be recorded."
+    source.uhidMouse ->
+        "This window's mouse works as a hardware (uhid) mouse, so taps can't be recorded. Turn it off in the device's options to record."
+    else -> null
 }
 
 /** Shown while recording: the mouse wheel sends scrolls, which replay can't repeat at the same distance. */
@@ -91,6 +97,9 @@ class MacroRecording(private val source: RecordSource, scope: CoroutineScope, pr
                 if (turned != null && turned != landscape) {
                     landscape = turned
                     readDisplay()
+                    // A read that started before the new size was known would pair the turned screen with the old
+                    // size: count the screen as changed again so it's read anew.
+                    generation.incrementAndGet()
                 }
             }
         }

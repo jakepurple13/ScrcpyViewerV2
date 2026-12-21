@@ -120,6 +120,11 @@ fun AppTitleBarScope.TopStrip(
     condition: ConditionChipState? = null,
     /** "Layout on" while an Inspect tool is on in this window (after the condition chip). */
     inspect: String? = null,
+    /** The Macros tab's state: its chip shows while [macrosShown] (recording, playing, then Done). */
+    macros: com.programmersbox.scrcpyviewer.macros.MacrosState? = null,
+    macrosShown: Boolean = false,
+    /** The macro chip was clicked: a recording stops into Review, a play shows its tab. */
+    onMacrosChip: () -> Unit = {},
     onZoom: (ZoomCommand) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -153,7 +158,8 @@ fun AppTitleBarScope.TopStrip(
             w, STRIP_MINS, state.details.isNotEmpty(), follow, chip, arrange = arrange != null,
             agent = (if (agentShown) agentWidth + STRIP_GAP else 0.dp) +
                 (if (condition != null) conditionChipWidth(agentCompact) + STRIP_GAP else 0.dp) +
-                (if (inspect != null) com.programmersbox.scrcpyviewer.ui.mirror.inspect.inspectChipWidth(agentCompact) + STRIP_GAP else 0.dp),
+                (if (inspect != null) com.programmersbox.scrcpyviewer.ui.mirror.inspect.inspectChipWidth(agentCompact) + STRIP_GAP else 0.dp) +
+                (if (macrosShown) com.programmersbox.scrcpyviewer.macros.ui.macrosChipWidth(agentCompact) + STRIP_GAP else 0.dp),
         )
         val following = follow?.role is FollowRole.Follower
         Row(
@@ -203,6 +209,13 @@ fun AppTitleBarScope.TopStrip(
             }
             StripSlot(inspect != null, reduce) {
                 (inspect ?: lastInspect[0])?.let { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTitleChip(it, agentCompact) }
+            }
+            StripSlot(macrosShown && macros != null, reduce) {
+                macros?.let {
+                    com.programmersbox.scrcpyviewer.macros.ui.MacrosChip(
+                        it, LocalReduceMotion.current, agentCompact, onMacrosChip, Modifier.interactive("macros"),
+                    )
+                }
             }
             StripSlot(agentShown, reduce) {
                 (agent?.takeIf { it.agents.isNotEmpty() } ?: lastAgent[0])?.let { AgentChip(it, agentCompact, Modifier.interactive("agent")) }

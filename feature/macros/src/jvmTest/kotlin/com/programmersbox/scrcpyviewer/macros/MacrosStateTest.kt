@@ -18,6 +18,7 @@ import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
 import com.programmersbox.scrcpyviewer.scrcpy.Position
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -154,5 +155,117 @@ class MacrosStateTest {
         assertEquals("Steps 1 and 3 have text adb can't type. Open the mirror window to play them.", s.adbWarning("m2"))
         session = { input }
         assertNull(s.adbWarning("m1"))
+    }
+
+    @Test
+    fun recordingIgnoresARunnerPlayInThisWindow() = runTest {
+        val s = state(); runCurrent()
+        s.record(); runCurrent(); advanceTimeBy(1_100)
+        val play = backgroundScope.launch { runner.play("s", listOf(WaitFor(2_000)), PlayTiming.KeepMyTiming) }
+        runCurrent()
+        tap(); runCurrent()
+        advanceTimeBy(2_500); play.join()
+        tap(); runCurrent()
+        s.stopRecording(); runCurrent()
+        assertEquals(1, assertIs<MacrosScreen.Review>(s.screen.value).draft.steps.size)
+    }
+
+    @Test
+    fun playErrorReturnsToLibrary() = runTest {
+        session = { error("boom") }
+        store.upsert(macro(Key(4)))
+        val s = state(); runCurrent()
+        s.play("m1"); runCurrent()
+        assertEquals(MacrosScreen.Library, s.screen.value)
+        assertEquals(PlayResult.Failed(1, "Step 1: couldn't reach the phone (boom)"), s.lastResult.value)
+        s.dismissResult()
+        assertNull(s.lastResult.value)
+    }
+
+    @Test
+    fun recordStepAgainReplacesThatStep() = runTest {
+        val first = Tap(com.programmersbox.scrcpyviewer.actions.macros.Point(0.1f, 0.1f), com.programmersbox.scrcpyviewer.actions.macros.StepTarget(text = "A"))
+        store.upsert(macro(first, Tap(com.programmersbox.scrcpyviewer.actions.macros.Point(0.9f, 0.9f)), Key(4)))
+        val s = state(); runCurrent()
+        s.edit("m1"); runCurrent()
+        s.recordStepAgain(1); runCurrent()
+        assertIs<MacrosScreen.Recording>(s.screen.value)
+        advanceTimeBy(1_100); tap(); runCurrent()
+        val d = assertIs<MacrosScreen.Review>(s.screen.value).draft
+        assertEquals("m1", d.id)
+        assertEquals(3, d.steps.size)
+        assertEquals(first, d.steps[0])
+        assertEquals(0.5f, assertIs<Tap>(d.steps[1]).at.x)
+        assertEquals(Key(4), d.steps[2])
+    }
+
+    @Test
+    fun blankWaitBlocksSave() = runTest {
+        store.upsert(macro(Key(4)))
+        val s = state(); runCurrent()
+        s.edit("m1"); runCurrent()
+        s.addWaitAfter(0); runCurrent()
+        assertEquals(com.programmersbox.scrcpyviewer.actions.macros.WaitForText("", 10_000), assertIs<MacrosScreen.Review>(s.screen.value).draft.steps[1])
+        assertEquals(false, s.canSave)
+        s.setWaitUntilText(1, false)
+        s.setWaitTime(1, 3_000); runCurrent()
+        assertEquals(WaitFor(3_000), assertIs<MacrosScreen.Review>(s.screen.value).draft.steps[1])
+        assertEquals(true, s.canSave)
+    }
+
+    @Test
+    fun elapsedTicks() = runTest {
+        val s = state(); runCurrent()
+        s.record(); runCurrent()
+        advanceTimeBy(2_500)
+        assertEquals(2_000, s.elapsedMs.value)
+    }
+
+    @Test
+    fun recordStepAgainWaitsForATapNotTyping() = runTest {
+        store.upsert(macro(Key(4), Tap(com.programmersbox.scrcpyviewer.actions.macros.Point(0.9f, 0.9f)), Key(3)))
+        val s = state(); runCurrent()
+        s.edit("m1"); runCurrent()
+        s.recordStepAgain(1); runCurrent()
+        advanceTimeBy(1_100)
+        // "h" typed first: it isn't the step being replaced, so the recording goes on.
+        sent.emit(ControlMessage.InjectKeycode(0, 36, 0, 0))
+        sent.emit(ControlMessage.InjectKeycode(1, 36, 0, 0))
+        runCurrent()
+        assertIs<MacrosScreen.Recording>(s.screen.value)
+        tap(); runCurrent()
+        val d = assertIs<MacrosScreen.Review>(s.screen.value).draft
+        assertEquals(3, d.steps.size)
+        assertIs<Tap>(d.steps[1])
+        assertEquals(Key(3), d.steps[2])
+    }
+
+    @Test
+    fun waitForTextTimesOutNoSoonerThanASecond() = runTest {
+        store.upsert(macro(Key(4)))
+        val s = state(); runCurrent()
+        s.edit("m1"); runCurrent()
+        s.addWaitAfter(0)
+        s.setWaitTime(1, 0); runCurrent()
+        assertEquals(1_000, assertIs<com.programmersbox.scrcpyviewer.actions.macros.WaitForText>(assertIs<MacrosScreen.Review>(s.screen.value).draft.steps[1]).timeoutMs)
+    }
+
+    @Test
+    fun stepKeysStayWithTheirSteps() = runTest {
+        store.upsert(macro(Key(4), Key(3)))
+        val s = state(); runCurrent()
+        s.edit("m1"); runCurrent()
+        val before = assertIs<MacrosScreen.Review>(s.screen.value).draft.stepKeys
+        assertEquals(2, before.toSet().size)
+        s.addWaitAfter(0); runCurrent()
+        val added = assertIs<MacrosScreen.Review>(s.screen.value).draft.stepKeys
+        assertEquals(listOf(before[0], added[1], before[1]), added)
+        assertTrue(added[1] !in before, "a new step gets a new key")
+        s.deleteStep(0); runCurrent()
+        assertEquals(listOf(added[1], before[1]), assertIs<MacrosScreen.Review>(s.screen.value).draft.stepKeys)
+        s.rename("Renamed"); runCurrent()
+        val d = assertIs<MacrosScreen.Review>(s.screen.value).draft
+        assertEquals("Renamed", d.name)
+        assertEquals(2, d.steps.size, "a rename keeps the delete")
     }
 }

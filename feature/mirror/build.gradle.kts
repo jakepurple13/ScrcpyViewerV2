@@ -20,6 +20,7 @@ kotlin {
             implementation(project(":feature:shots"))
             implementation(project(":feature:network"))
             implementation(project(":feature:inspect"))
+            implementation(project(":feature:macros"))
             implementation(project(":feature:actions"))
             implementation(project(":feature:devices"))
             implementation(libs.lifecycle.viewmodel)
@@ -35,6 +36,7 @@ kotlin {
             implementation(project(":feature:bugreport", "testOutput"))
             implementation(project(":feature:network", "testOutput"))
             implementation(project(":feature:devices", "testOutput"))
+            implementation(project(":feature:actions", "testOutput"))
             // SheetTabSwitchPerfTest opens a SQLite database.
             implementation(libs.sqlite.jdbc)
         }

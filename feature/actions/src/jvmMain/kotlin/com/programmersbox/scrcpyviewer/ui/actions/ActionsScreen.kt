@@ -281,9 +281,10 @@ fun ActionsContent(
                 ActionList(
                     state,
                     onBrowseTemplates = { picker = true },
-                    onSelect = {
-                        onEvent(ActionsEvent.Select(it))
-                        panes.push()
+                    onSelect = { id ->
+                        onEvent(ActionsEvent.Select(id))
+                        // A macro is edited in a mirror window's Macros tab: nothing opens here to slide in.
+                        if (state.actions.firstOrNull { it.id == id } !is StepsAction) panes.push()
                     },
                     onEvent = { event ->
                         send(event)

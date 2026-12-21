@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.actions.macros
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,5 +43,19 @@ class MacroRunnerTest {
         )
         assertEquals(null, viewOnly.stepInputOrNull())
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test
+    fun playingListsTheSerial() = kotlinx.coroutines.test.runTest {
+        val runner = MacroRunner({ null }, shell)
+        val play = backgroundScope.launch { runner.play("s", listOf(WaitFor(1_000)), PlayTiming.KeepMyTiming) }
+        testScheduler.runCurrent()
+        assertEquals(setOf("s"), runner.playing.value)
+        testScheduler.advanceTimeBy(1_100); play.join()
+        assertEquals(emptySet(), runner.playing.value)
+        val stopped = backgroundScope.launch { runner.play("s", listOf(WaitFor(5_000)), PlayTiming.KeepMyTiming) }
+        testScheduler.runCurrent()
+        stopped.cancel(); stopped.join()
+        assertEquals(emptySet(), runner.playing.value)
     }
 }

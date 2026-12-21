@@ -48,6 +48,7 @@ data class Settings(
     val networkWidth: Int = 560,
     /** The mirror sheet's Inspect tab width, in dp. */
     val inspectWidth: Int = 440,
+    val macrosWidth: Int = 400,
     /** The Network tab's "Start watching when I open this tab" switch. Off by default: nothing captures unasked. */
     val autoStartNetwork: Boolean = false,
     /** Network capture's "Block QUIC": apps fall back to HTTPS, which can be read. Applies from the next Start. */
