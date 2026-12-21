@@ -140,4 +140,33 @@ class SkinInboxTest {
         assertFalse(Files.exists(error), if (Files.exists(error)) Files.readString(error) else "")
         assertEquals(idOf("Equalizer 2").value, settings.settings.value.customSkin)
     }
+
+    @Test
+    fun fileThatKeepsThrowingIsRejectedAfterThreeTries() {
+        // Bytes that aren't UTF-8 make reading the file throw.
+        val bad = inboxDir.resolve("bad.json")
+        Files.write(bad, byteArrayOf(0xC3.toByte(), 0x28))
+        Files.setLastModifiedTime(bad, FileTime.fromMillis(0))
+        inbox.processOnce()
+        inbox.processOnce()
+        assertTrue(Files.exists(bad))
+        assertFalse(Files.exists(inboxDir.resolve("rejected/bad.json")))
+        inbox.processOnce()
+        assertFalse(Files.exists(bad))
+        assertTrue(Files.exists(inboxDir.resolve("rejected/bad.json")))
+        val err = Files.readString(inboxDir.resolve("rejected/bad.json.error.txt"))
+        assertTrue(err.startsWith("Couldn't read this skin: "), err)
+    }
+
+    @Test
+    fun extensionsMatchInAnyCaseAndTmpIsIgnored() {
+        drop("a.JSON", minimal("Upper"))
+        drop("b.Json", minimal("Mixed"))
+        drop("c.json.TMP", minimal("Temp"))
+        inbox.processOnce()
+        assertFalse(Files.exists(inboxDir.resolve("a.JSON")))
+        assertFalse(Files.exists(inboxDir.resolve("b.Json")))
+        assertTrue(Files.exists(inboxDir.resolve("c.json.TMP")))
+        assertEquals(setOf("Upper", "Mixed"), skins.entries.value.filter { !it.id.isBuiltin }.map { it.name }.toSet())
+    }
 }

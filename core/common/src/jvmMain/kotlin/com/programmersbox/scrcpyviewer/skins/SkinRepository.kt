@@ -23,6 +23,7 @@ import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.extension
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.name
@@ -131,6 +132,9 @@ class SkinRepository(
     private val lastGood = ConcurrentHashMap<Pair<SkinId, Boolean>, ResolvedSkinSpec>()
     private val started = AtomicBoolean(false)
     private val scanLock = Any()
+
+    /** How many packages [readPackage] has unpacked: a test seam for "a clean inbox package is unpacked once". */
+    internal val unpacks = AtomicInteger()
     private val imageColors = ConcurrentHashMap<Triple<Path, Long, List<Int>>, Long>()
 
     /** The [imageColors] keys the scan in progress asked for; what it didn't ask for is dropped when it ends. */
@@ -159,12 +163,17 @@ class SkinRepository(
         runCatching {
             if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return
             val stale = Files.list(dir).use { s -> s.filter { it.name.startsWith(".import-") || it.name.startsWith(".replaced-") || it.name.startsWith(EDIT_PREFIX) }.toList() }
+            if (stale.any { it.name.startsWith(".replaced-") }) rescan()
+            val listed = _entries.value.filter { !it.id.isBuiltin }.mapTo(mutableSetOf()) { it.name.lowercase() }
             stale.forEach { leftover ->
                 runCatching {
                     // A skin set aside by a replace that never finished is the only copy: put it back when nothing took its place.
+                    // A crash after the new skin landed leaves the old one's aside too: restoring it would list the name twice.
                     val origin = asideOrigin(leftover.name)
-                    if (origin != null && !Files.exists(dir.resolve(origin), LinkOption.NOFOLLOW_LINKS)) {
+                    val asideName = origin?.let { asideSkinName(leftover) }?.lowercase()
+                    if (origin != null && !Files.exists(dir.resolve(origin), LinkOption.NOFOLLOW_LINKS) && (asideName == null || asideName !in listed)) {
                         Files.move(leftover, dir.resolve(origin))
+                        asideName?.let(listed::add)
                     } else {
                         deleteTree(leftover)
                     }
@@ -173,6 +182,16 @@ class SkinRepository(
             recoverImageSwaps()
         }
     }
+
+    /** The skin name inside an aside (its `skin.json`, or the file itself), or null when it can't be read. */
+    private fun asideSkinName(aside: Path): String? = runCatching {
+        val text = if (Files.isDirectory(aside, LinkOption.NOFOLLOW_LINKS)) {
+            Files.readString(aside.resolve(SKIN_JSON))
+        } else {
+            Files.readString(aside)
+        }
+        (SkinParser.parse(text) as? SkinParse.Ok)?.file?.name
+    }.getOrNull()
 
     /** The skin's own file or folder name inside a `.replaced-<uuid>-<name>` aside, or null for any other name. */
     private fun asideOrigin(asideName: String): String? {
@@ -725,6 +744,7 @@ class SkinRepository(
     /** Unpacks [source] into the existing [temp], reads its `skin.json` and checks every picture. */
     private fun readPackage(source: Path, temp: Path): PackageRead {
         fun fail(e: SkinError) = PackageRead(null, emptyList(), e)
+        unpacks.incrementAndGet()
         val notes = SkinPackage.unpack(source, temp).getOrElse {
             return fail(SkinError.Parse(it.message ?: "Could not read the package.", null))
         }
@@ -772,6 +792,39 @@ class SkinRepository(
             throw e
         } catch (e: Exception) {
             SkinCheck(null, listOf("Could not read the package: ${e.message}"))
+        } finally {
+            cleanUpQuietly(temp)
+        }
+    }
+
+    /**
+     * [checkPackage] and [putPackageFromInbox] in one unpack: the package is unpacked, checked, and installed from that
+     * same folder when the check is clean (a skin and no problems). The result is null when nothing was installed.
+     */
+    fun checkAndPutPackageFromInbox(source: Path): Pair<SkinCheck, Result<Pair<SkinId, Boolean>>?> = synchronized(scanLock) {
+        val temp = dir.resolve(".import-${UUID.randomUUID()}")
+        try {
+            Files.createDirectories(dir)
+            Files.createDirectory(temp)
+            val read = readPackage(source, temp)
+            val parsed = read.parsed ?: return SkinCheck(null, listOf(read.error!!.label())) to null
+            val (resolved, _) = draftImages(parsed.file, temp)
+            val check = checkParsed(parsed.copy(file = resolved))
+            if (check.file == null || check.problems.isNotEmpty()) return check to null
+            var replaced = false
+            val put = writing {
+                when (val r = installPrepared(temp, parsed.file, read.notes, ClashChoice.Replace) { replaced = true }) {
+                    is ImportResult.Imported -> r.id to replaced
+                    is ImportResult.Invalid -> error(r.error.label())
+                    is ImportResult.Failed -> error(r.message)
+                    is ImportResult.Clash -> error("A skin named ${r.existing} exists.")
+                }
+            }
+            check to put
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            SkinCheck(null, listOf("Could not read the package: ${e.message}")) to null
         } finally {
             cleanUpQuietly(temp)
         }
