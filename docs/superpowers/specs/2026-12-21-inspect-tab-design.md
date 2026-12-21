@@ -46,6 +46,7 @@ All of it reads the phone the mirror already shows, so it belongs in the mirror 
 7. The accessibility issue list **exports as Markdown** (copy, and save to a file).
 8. Build order: shared tree reader and Layout, then Accessibility, then Performance, then agent tools.
 9. The tree comes from `uiautomator dump`, behind an interface (approach C below).
+10. While picking, **only clicks pick**. Scrolling, drags (swipes) and the keyboard still reach the phone, so the user can scroll and pick the next item without leaving Inspect.
 
 ## Approaches (tree source)
 
@@ -73,7 +74,8 @@ B is saved for after all the December features ship.
 
 - **The tab:** the segmented control on top (`AdaptiveSegmentedButtons`, labels → icons → menu as the sheet narrows). Under it, the selected tool's header card with its switch, then its body.
 - **When a tool is off**, the body is the off card: icon, one-line description, the two cost cards and **Turn on**. When it is on, the body is the tool.
-- **Switch state is per mirror window and not remembered.** Every window opens with all three off. Minimizing or closing the window turns them all off.
+- **Switch state is per mirror window and not remembered.** Every window opens with all three off. Minimizing or closing the window turns them all off, and restoring the window leaves them off. Hidden windows (in the tray) count as minimized. *(My call.)*
+- **Minimum Android:** 7.0 (API 24), the same as the bug report viewer. The parsers are tested on fixtures from API 31 and from the attached phones' versions, and they tolerate missing columns. *(My call.)*
 - **The tab dot and title-bar chip** follow whatever is on, with `layoutSpring()` width changes as the chip text changes.
 - **Narrow layouts:**
   - Layout's tree and properties sit side by side from 1000 dp of sheet width, stacked below that.
@@ -83,14 +85,16 @@ B is saved for after all the December features ship.
 
 ### Layout (feature 5)
 
-- **Reads:** on when turned on, then on screen change, at most once a second, and not while frozen.
+- **Reads:** on when turned on, then on screen change, at most once a second (at least 1 s from one read's end to the next start), and not while frozen.
   - "Screen change" means the mirror's decoded frames differ: a cheap downscaled frame hash, checked twice a second.
   - A read already running is never started again.
   - **Freeze screen** stops reads and keeps the last tree.
 - **Mirror overlay:** hovering the mirror draws the box of the deepest node under the pointer, with a tag ("Button #add_to_cart_0 · 96×40dp"), and clicking picks it.
   - The picked node keeps a pink box.
   - Boxes move with `layoutSpring()`. Under reduce motion they snap.
-  - While Layout is on and the Inspect tab is showing, mirror clicks pick instead of tapping the phone. **Tap it** in the properties card taps for real. Other tabs give normal input back.
+  - While Layout is on and the Inspect tab is showing, a mirror click (press and release without moving past the drag slop) picks instead of tapping the phone (decision 10). Scroll, drags and keys still go to the phone. **Tap it** in the properties card taps for real. Other tabs give normal input back.
+  - Overlay boxes map device pixels to the mirror's video rect with the inverse of the mapping `InputMapper` uses for input (letterboxing, max-size scaling and skins included). On a rotation the tree is stale: boxes hide and a read starts.
+  - The deepest node under the pointer wins. Between overlapping siblings, the later one wins, matching uiautomator's drawing order. Popups and dialogs come later in the dump, so they win over what's behind them. *(My call.)*
 - **Tree list:** the whole tree, indented by depth: class, `#id`, “text”.
   - Hovering a row hovers the node on the mirror.
   - Clicking a row picks it, and picking on the mirror scrolls the list to its row.
@@ -107,7 +111,8 @@ B is saved for after all the December features ship.
 - **The three checks**, in this order:
   - **Labels (Error):** a clickable or focusable node, or an `ImageView` / `ImageButton`, with no text, no content-desc, and no labeled child. Similar nodes are grouped: "#fav_0 (and 2 more like it)".
   - **Touch targets (Warning):** a clickable node under 48 × 48 dp.
-  - **Contrast (Warning):** for each node with text, sample its bounds in the mirror's last frame. Split the pixels into the two most common colors (text and background), then compute the WCAG contrast ratio. Text under 18 sp (bold under 14 sp), estimated from its bounds' height, needs 4.5:1; larger text needs 3:1. The issue names both hex colors, the ratio, and the darker color that would pass.
+  - **Targets** use `wm density` (the override density when one is set). They ignore `TouchDelegate` and parent hit areas, so an item that is small but sits inside a big clickable parent is not flagged: a node only counts when no clickable ancestor covers 48 × 48 dp around it. *(My call.)*
+- **Contrast (Warning):** for each node with text, sample its bounds in the mirror's last frame. Split the pixels into the two most common colors (text and background), then compute the WCAG contrast ratio. Text under 18 sp (bold under 14 sp), estimated from its bounds' height, needs 4.5:1; larger text needs 3:1. The issue names both hex colors, the ratio, and the darker color that would pass.
 - **Each issue row:** number, title, severity badge, detail. Clicking it expands the fix and highlights the node on the mirror, and numbered pins sit on the mirror (`pop` in, staggered).
 - **Filter chips:** All, Labels, Targets, Contrast, with counts.
 - **Check again when the screen changes** (off by default) uses Layout's change signal.
@@ -133,6 +138,9 @@ B is saved for after all the December features ship.
   - Its width animates with `layoutSpring()` between Compact and Graph, and its corner moves with a spring.
   - It stays over the mirror whatever tab is open (decision 5), and is never in screenshots or recordings.
 - **No app in front** (the launcher, or the phone is locked): "Nothing to measure: open an app on the phone."
+- **No frame data** (games, Flutter or Unity drawing to a SurfaceView, which gfxinfo doesn't see): the FPS and jank tiles show "—" with "This app doesn't report frames to Android", while CPU and memory keep reading. *(My call.)*
+- **CPU %** is the share of the whole phone (100% = every core busy), summed over all of the app's processes. Memory is total PSS of all its processes. *(My call.)*
+- **Record trace** uses `TraceWindows` / `TraceSessions` in `:feature:traces`. If it can't start a 10 s recording for one app yet, PR3 adds that entry point there. *(My call.)*
 
 ### Agent tools
 
@@ -146,6 +154,9 @@ Each tool has its own switch in a new **Inspect** group on Settings › AI › P
 - **Layout reads** stay on the existing `ui_tree` tool, which now uses the shared reader. No new layout tool.
 - **Neither tool changes the phone, so there is no Ask level.** Reads switches are on/off, like the other Reads tools.
 - **Both need a session**, like the other phone tools.
+- **Contrast for agents:** `check_accessibility` takes the frame from the session's mirror when there is one, and otherwise reads one `screencap -p`. Contrast issues never go silently missing. *(My call.)*
+- **"Checked by <agent>":** a small `InspectFindings` interface in `:core:mirror-api` (put, observe by serial). `:feature:inspect` implements it, `:feature:agent` writes to it, and it is bound in `AppModule`. *(My call.)*
+- **Defaults:** Reads switches default on, like `ui_tree`. *(My call.)*
 - **What the tab shows:** `check_accessibility` doesn't run in the user's Inspect tab, but its issues appear there under "Checked by <agent>" when that window's Accessibility tool is on.
 - **`seconds`** is clamped to 1–30.
 - **Docs:** server INSTRUCTIONS, the AI skill and the README.
