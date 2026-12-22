@@ -137,12 +137,23 @@ import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorWindows
 import com.programmersbox.scrcpyviewer.ui.skins.editor.SkinEditorWindow
 import com.programmersbox.scrcpyviewer.traces.record.TraceLeftovers
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
+import com.programmersbox.scrcpyviewer.AppDataDir
+import com.programmersbox.scrcpyviewer.open.OpenFileHandoff
+import com.programmersbox.scrcpyviewer.open.OsOpenedFiles
+import com.programmersbox.scrcpyviewer.open.reproArgs
 
-fun main() {
+fun main(args: Array<String>) {
     // Nucleus 3 sends macOS trackpad scrolling as PanStart/PanMove/PanEnd instead of Scroll. The mirror forwards only
     // Scroll to the device (InputMapper, PointerCapture) and Shift+scroll pans a zoomed stage, so keep Scroll. Set
     // before any window exists: Nucleus reads it once. A -D on the command line still wins.
     if (System.getProperty("nucleus.tao.trackpadPanEvents") == null) System.setProperty("nucleus.tao.trackpadPanEvents", "false")
+    // A repro double-clicked in Explorer or a Linux file manager starts a new copy: when one is already running, hand
+    // the file to it and exit. A development run neither hands off nor claims, like single instance below.
+    val launchRepros = reproArgs(args)
+    val handoff = OpenFileHandoff(AppDataDir.root().resolve("open-inbox"))
+    val devRun = System.getProperty("scrcpyviewer.devLabel") != null
+    if (!devRun && handoff.handOff(launchRepros)) return
+    launchRepros.forEach(OsOpenedFiles::offer)
     // First, so a crash anywhere is reported: Telemetry is set below, once Koin has built it.
     val crashTelemetry = AtomicReference<Telemetry?>(null)
     CrashCapture.install(crashTelemetry::get)
@@ -172,6 +183,9 @@ fun main() {
     // Now, before any bug report job can finish: it opens finished reports, and those are not replayed.
     val bugReportWindows = koin.get<BugReportWindows>()
     val reproWindows = koin.get<com.programmersbox.scrcpyviewer.repro.open.ReproWindows>()
+    if (!devRun) handoff.claim()
+    handoff.watch(koin.get<AppScope>(), OsOpenedFiles::offer)
+    koin.get<AppScope>().launch(Dispatchers.Main) { OsOpenedFiles.files.collect(reproWindows::open) }
     val traceWindows = koin.get<TraceWindows>()
     val skinEditorWindows = koin.get<SkinEditorWindows>()
     val bugReportCacheDir = koin.get<BugReportCacheDir>()
@@ -197,7 +211,9 @@ fun main() {
         .onFailure { System.getLogger("scrcpyviewer.Tray").log(System.Logger.Level.WARNING, "No tray icon files", it) }
         .getOrNull()
     // Single instance off: a dev run next to the installed app must not hand off to it and exit.
-    nucleusApplication(enableSingleInstance = false) {
+    nucleusApplication(args, enableSingleInstance = false) {
+        // A repro opened from Finder (or a link) while running: Tao hands it over as a file: deep link.
+        remember { onDeepLink(OsOpenedFiles::offerUri) }
         // Composition runs on the UI thread: from now on a crash there is queued without blocking it.
         remember { CrashCapture.markUiThread() }
         val settings by appSettings.settings.collectAsState()
