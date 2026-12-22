@@ -125,6 +125,13 @@ class LiveLayoutTest {
     }
 
     @Test
+    fun theShutdownHookIsAddedOnce() {
+        val l = live()
+        assertTrue(l.installShutdownHook())
+        assertFalse(l.installShutdownHook())
+    }
+
+    @Test
     fun readsAreBuffered(): Unit = runBlocking {
         val socket = java.util.concurrent.atomic.AtomicReference<CountingSocket>()
         val l = LiveLayout(phone, scope, { "Mac" }, { true }, "1.35.0", connect = { CountingSocket(it).also(socket::set) })

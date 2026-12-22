@@ -190,6 +190,8 @@ fun main(args: Array<String>) {
     val skinEditorWindows = koin.get<SkinEditorWindows>()
     val bugReportCacheDir = koin.get<BugReportCacheDir>()
     val bugReportJobs = koin.get<BugReportJobs>().also { it.installShutdownHook() }
+    // Quitting leaves no live layout forward on the phones.
+    koin.get<com.programmersbox.scrcpyviewer.inspect.live.LiveLayout>().installShutdownHook()
     // A trace recording stops with the app and its phone is cleaned, like a bug report.
     val traceRecordJobs = koin.get<TraceRecordJobs>().also { it.installShutdownHook() }
     // A phone that went away mid-trace (or an app killed while recording) is cleaned when it next connects.

@@ -273,6 +273,15 @@ class LiveLayout(
      * At app exit: ends every connection and removes its forward before returning, so quitting leaves no forward on
      * the phones. The app's scope is cancelled by then, so this does not launch into it.
      */
+    private val hookInstalled = AtomicBoolean(false)
+
+    /** Adds the JVM shutdown hook that runs [shutdownBlocking], once; true when this call added it. Main calls it. */
+    fun installShutdownHook(): Boolean {
+        if (!hookInstalled.compareAndSet(false, true)) return false
+        Runtime.getRuntime().addShutdownHook(Thread(::shutdownBlocking, "live-layout-shutdown"))
+        return true
+    }
+
     fun shutdownBlocking() {
         val all = conns.values.toList()
         all.forEach { close(it.serial) }
