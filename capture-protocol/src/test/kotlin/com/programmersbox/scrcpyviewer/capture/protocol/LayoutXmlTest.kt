@@ -55,6 +55,13 @@ class LayoutXmlTest {
     }
 
     @Test
+    fun charactersXmlForbidsBecomeDots() {
+        // As uiautomator's stripInvalidXMLChars does: C0 controls, C1 controls, noncharacters, lone surrogates.
+        val xml = uiAutomatorXml(listOf(node(text = "a\u0001b\u0086c\uFDD0d\uFFFEe\uFFFFf\uD83Dg\uDE00h😀")), rotation = 0)
+        assertTrue("text=\"a.b.c.d.e.f.g.h😀\"" in xml, xml)
+    }
+
+    @Test
     fun negativeBoundsAreKept() {
         val xml = uiAutomatorXml(listOf(node(bounds = intArrayOf(-5, -10, 20, 30))), rotation = 0)
         assertTrue("bounds=\"[-5,-10][20,30]\"" in xml, xml)

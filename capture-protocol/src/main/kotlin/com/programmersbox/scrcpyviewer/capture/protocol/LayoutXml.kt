@@ -76,18 +76,30 @@ private fun StringBuilder.attr(name: String, value: Boolean) {
 
 private fun StringBuilder.attr(name: String, value: String?) {
     append(' ').append(name).append("=\"")
-    value?.forEach { c ->
-        when (c) {
-            '&' -> append("&amp;")
-            '<' -> append("&lt;")
-            '>' -> append("&gt;")
-            '"' -> append("&quot;")
-            '\'' -> append("&apos;")
-            '\n' -> append("&#10;")
-            '\r' -> append("&#13;")
-            '\t' -> append("&#9;")
-            // Other control characters aren't allowed in XML 1.0; uiautomator drops them too.
-            else -> if (c >= ' ') append(c)
+    if (value != null) {
+        var i = 0
+        while (i < value.length) {
+            val c = value[i]
+            when {
+                c == '&' -> append("&amp;")
+                c == '<' -> append("&lt;")
+                c == '>' -> append("&gt;")
+                c == '"' -> append("&quot;")
+                c == '\'' -> append("&apos;")
+                c == '\n' -> append("&#10;")
+                c == '\r' -> append("&#13;")
+                c == '\t' -> append("&#9;")
+                c.isHighSurrogate() && i + 1 < value.length && value[i + 1].isLowSurrogate() -> {
+                    append(c).append(value[i + 1])
+                    i++
+                }
+                // What XML 1.0 forbids or discourages becomes '.', as uiautomator's stripInvalidXMLChars does: one odd
+                // character must not make the whole screen unreadable on the desktop.
+                c.isSurrogate() || c < ' ' || c.code in 0x7F..0x84 || c.code in 0x86..0x9F ||
+                    c.code in 0xFDD0..0xFDDF || c == '\uFFFE' || c == '\uFFFF' -> append('.')
+                else -> append(c)
+            }
+            i++
         }
     }
     append('"')

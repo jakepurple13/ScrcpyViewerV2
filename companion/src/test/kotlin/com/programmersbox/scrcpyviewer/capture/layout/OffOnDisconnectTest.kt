@@ -23,7 +23,8 @@ class OffOnDisconnectTest {
     private val store = Store()
     private val scheduler = Scheduler()
     private var turnedOff = 0
-    private val off = OffOnDisconnect(store, scheduler::schedule) { turnedOff++ }
+    private var connected = false
+    private val off = OffOnDisconnect(store, scheduler::schedule, isConnected = { connected }) { turnedOff++ }
 
     @Test
     fun goneWithTheFlagTurnsOffAfter10s() {
@@ -74,6 +75,17 @@ class OffOnDisconnectTest {
         store.offOnDisconnect = true
         off.onHello(offOnDisconnect = false)
         assertFalse(store.offOnDisconnect)
+    }
+
+    @Test
+    fun aClientThatSlippedInBeforeTheOldOneWasReportedGoneKeepsItOn() {
+        // B connects between A's socket closing and A's onClientGone: nothing was pending to cancel.
+        off.onHello(offOnDisconnect = true)
+        off.onClientConnected()
+        connected = true
+        off.onClientGone()
+        scheduler.runAll()
+        assertEquals(0, turnedOff)
     }
 
     @Test

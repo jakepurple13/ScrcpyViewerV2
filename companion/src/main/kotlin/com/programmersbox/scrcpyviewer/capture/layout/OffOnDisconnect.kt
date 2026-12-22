@@ -19,6 +19,7 @@ fun interface Cancel {
 class OffOnDisconnect(
     private val store: FlagStore,
     private val schedule: (delayMs: Long, action: () -> Unit) -> Cancel,
+    private val isConnected: () -> Boolean = { false },
     private val turnOff: () -> Unit,
 ) {
     private var pending: Cancel? = null
@@ -48,7 +49,8 @@ class OffOnDisconnect(
         if (pending != null) return
         pending = schedule(LAYOUT_OFF_DELAY_MS) {
             synchronized(this) { pending = null }
-            turnOff()
+            // A client can connect between the old one's socket closing and onClientGone, with nothing yet to cancel.
+            if (!isConnected()) turnOff()
         }
     }
 }

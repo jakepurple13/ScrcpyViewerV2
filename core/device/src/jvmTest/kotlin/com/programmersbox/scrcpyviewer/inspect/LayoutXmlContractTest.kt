@@ -41,4 +41,10 @@ class LayoutXmlContractTest {
         }
         assertEquals(2, parsed.roots.size)
     }
+
+    @Test
+    fun charactersXmlForbidsDontBreakTheRead() {
+        val tree = listOf(node("x\uFFFFy\uFFFE\u0001\uD83D", null, null, listOf(0, 0, 10, 10)))
+        assertEquals("x.y...", parseScreenTree(uiAutomatorXml(tree, rotation = 0)).roots.single().text)
+    }
 }

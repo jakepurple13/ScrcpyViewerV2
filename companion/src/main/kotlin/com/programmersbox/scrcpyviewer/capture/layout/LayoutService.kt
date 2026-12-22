@@ -20,9 +20,9 @@ private const val TAG = "LiveLayout"
  * `uiautomator dump`'s XML. Optional: everything on the desktop works without it, just slower.
  */
 class LayoutService : AccessibilityService() {
-    private var link: LayoutLink? = null
+    @Volatile private var link: LayoutLink? = null
     private val reader = Executors.newSingleThreadExecutor { Thread(it, "layout-dump").apply { isDaemon = true } }
-    private val requests = LayoutRequests(dump = ::dump, send = { link?.send(it) })
+    private val requests = LayoutRequests(dump = ::dump, send = { link?.sendLine(it) })
     private val throttle = ChangeThrottle(now = System::currentTimeMillis)
     private val handler = Handler(Looper.getMainLooper())
     private val offOnDisconnectStore by lazy {
@@ -36,6 +36,7 @@ class LayoutService : AccessibilityService() {
     private val offOnDisconnect by lazy {
         OffOnDisconnect(
             store = offOnDisconnectStore,
+            isConnected = { link?.connected == true },
             schedule = { delay, action ->
                 val r = Runnable(action)
                 handler.postDelayed(r, delay)
@@ -50,17 +51,21 @@ class LayoutService : AccessibilityService() {
         LayoutStatusHolder.set(LayoutStatus.On(computer = "", offOnDisconnect = offOnDisconnectStore.offOnDisconnect))
         // Armed before the socket opens, so a desktop that connects at once cancels it rather than racing it.
         offOnDisconnect.onServiceConnected()
-        link = synchronized(SOCKET_LOCK) {
+        synchronized(SOCKET_LOCK) {
             // An instance Android has given up on (its process killed by an update, then the service turned on again)
             // may never get onUnbind and would keep the socket: the newest instance takes it over.
             openLink?.close()
-            runCatching {
+            val opened = runCatching {
                 LayoutLink(
                     onMessage = ::onMessage,
                     onConnect = offOnDisconnect::onClientConnected,
                     onDisconnect = offOnDisconnect::onClientGone,
-                ).also { it.start() }
-            }.onFailure { Log.e(TAG, "couldn't open the layout socket", it) }.getOrNull().also { openLink = it }
+                )
+            }.onFailure { Log.e(TAG, "couldn't open the layout socket", it) }.getOrNull()
+            // Set before accepting, so a desktop that connects at once gets its Hello answered.
+            link = opened
+            openLink = opened
+            opened?.start()
         }
     }
 
