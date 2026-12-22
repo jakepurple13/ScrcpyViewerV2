@@ -59,6 +59,10 @@ class ReproKeeper(
     val serial: String,
     private val settings: StateFlow<ReproSettings>,
     private val scope: CoroutineScope,
+    /** The phone's name in a saved file. */
+    val model: () -> String = { serial },
+    /** The window's latest frame, for the screenshot of a save without the sheet. */
+    val frame: () -> androidx.compose.ui.graphics.ImageBitmap? = { null },
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Any()

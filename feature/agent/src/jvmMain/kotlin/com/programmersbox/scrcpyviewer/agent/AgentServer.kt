@@ -605,6 +605,8 @@ class AgentServer(
             - Macros: list_macros lists the user's recorded macros, each step summarized (typed text is hidden;
               textLeftOut names steps that need text). play_macro plays one on a phone (it needs a session, see
               Sessions) and answers each step's result.
+            - Repro: save_repro saves a repro of a phone's mirror window (screen video, taps, log, requests, a
+              screenshot; typed text is always hidden) and answers the file. It needs the phone's mirror window open.
             - Sessions: the changes below and recording_start need a session on the phone, its mirror window or a
               background session with no window; list_devices shows each phone's session (window, background, or
               none) and the user's sessionMode. Before one of them on a phone with no session: under sessionMode

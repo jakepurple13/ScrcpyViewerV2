@@ -44,7 +44,19 @@ class ReproSaver(
         settings: ReproSettings,
         exchanges: List<Exchange>?,
         screenshot: ImageBitmap?,
-    ): Path = withContext(Dispatchers.IO) {
+    ): Path = saveDetailed(serial, model, snapshot, ticked, note, settings, exchanges, screenshot).file
+
+    /** [save], answering what went in, what was left out and why, and the file's size. */
+    suspend fun saveDetailed(
+        serial: String,
+        model: String,
+        snapshot: ReproSnapshot,
+        ticked: Set<ReproPart>,
+        note: String?,
+        settings: ReproSettings,
+        exchanges: List<Exchange>?,
+        screenshot: ImageBitmap?,
+    ): com.programmersbox.scrcpyviewer.repro.auto.SavedRepro = withContext(Dispatchers.IO) {
         val skipped = mutableMapOf<ReproPart, String>()
         val kept = keptOnly(snapshot, ticked)
         // The window is what the keeper held, whatever is ticked: the log and requests cover it even without the video.
@@ -66,11 +78,14 @@ class ReproSaver(
             kept, note, logcat, har, png, device, layout, offset, settings.hideTypedText, skipped, appVersion, model = model,
         )
         val file = claimReproFile(dir, model, now())
-        try {
+        val written = try {
             ReproWriter.write(file, parts, video).also(onSaved)
         } finally {
             releaseReproFile(file)
         }
+        com.programmersbox.scrcpyviewer.repro.auto.SavedRepro(
+            written, ticked - skipped.keys, skipped.toMap(), runCatching { Files.size(written) }.getOrDefault(0),
+        )
     }
 
     /** Adds [report] to [file] as `bugreport.zip`, rewriting the zip through a temporary file. */

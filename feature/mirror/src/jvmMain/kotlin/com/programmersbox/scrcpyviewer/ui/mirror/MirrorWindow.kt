@@ -352,8 +352,15 @@ fun MirrorWindow(
         onDispose { thread(name = "drag-cache-delete") { DragCache().deleteSession(serial) } }
     }
     // The last minute for a repro: one keeper for the window's life, moved to each new session a Reconnect makes.
-    val reproKeeper = remember(serial, reproKeepers) { reproKeepers?.open(serial) }
+    // The model and the latest frame let a save run without the sheet (auto-save, agents).
+    val reproSession by rememberUpdatedState(session)
+    val reproKeeper = remember(serial, reproKeepers) {
+        reproKeepers?.open(serial, { currentModel }) { Screenshot.copyLatest { reproSession.frames.value } }
+    }
     DisposableEffect(reproKeeper) { onDispose { reproKeeper?.let { reproKeepers?.close(serial, it) } } }
+    // Saves a repro when an app on this phone crashes or stops responding (Settings › Repro, off by default).
+    val reproAutoSave: com.programmersbox.scrcpyviewer.repro.auto.ReproAutoSave? = org.koin.compose.getKoin().getOrNull()
+    LaunchedEffect(serial, reproAutoSave) { reproAutoSave?.watch(serial, this) }
     DisposableEffect(reproKeeper, session) {
         reproKeeper?.attach(session.asReproSource())
         onDispose { reproKeeper?.detach() }

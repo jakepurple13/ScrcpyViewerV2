@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.di
 
+import com.programmersbox.scrcpyviewer.agent.Notice
+import com.programmersbox.scrcpyviewer.agent.NoticeButton
+import com.programmersbox.scrcpyviewer.repro.auto.asWrite
+import com.programmersbox.scrcpyviewer.repro.auto.crashLines
 import com.programmersbox.scrcpyviewer.agent.ChangeLevel
 import com.programmersbox.scrcpyviewer.agent.withLevel
 import com.programmersbox.scrcpyviewer.skins.SkinInbox
@@ -392,6 +396,44 @@ class AdbModule {
             com.programmersbox.scrcpyviewer.repro.ReproReads(client::shell), saveDir.path.parent, onSaved = { library.refresh() },
         )
 
+    /** Repros saved without the sheet: auto-save on a crash, and the save_repro agent tool. */
+    @Singleton
+    fun reproSaves(
+        keepers: com.programmersbox.scrcpyviewer.repro.ReproKeepers,
+        appSettings: AppSettings,
+        scope: AppScope,
+        registry: CaptureRegistry,
+        saver: com.programmersbox.scrcpyviewer.repro.ReproSaver,
+    ): com.programmersbox.scrcpyviewer.repro.auto.ReproSaves = com.programmersbox.scrcpyviewer.repro.auto.ReproSaves(
+        keepers,
+        appSettings.settings.map { it.repro }.stateIn(scope, SharingStarted.Eagerly, appSettings.settings.value.repro),
+        registry,
+        saver.asWrite(),
+    )
+
+    /** Saves a repro when an app on a mirrored phone crashes, and says so in a notification with Open. */
+    @Singleton
+    fun reproAutoSave(
+        saves: com.programmersbox.scrcpyviewer.repro.auto.ReproSaves,
+        appSettings: AppSettings,
+        scope: AppScope,
+        client: AdbClient,
+        notifier: Notifier,
+        windows: com.programmersbox.scrcpyviewer.repro.open.ReproWindows,
+    ): com.programmersbox.scrcpyviewer.repro.auto.ReproAutoSave = com.programmersbox.scrcpyviewer.repro.auto.ReproAutoSave(
+        saves,
+        appSettings.settings.map { it.repro }.stateIn(scope, SharingStarted.Eagerly, appSettings.settings.value.repro),
+        { file, app ->
+            notifier.show(
+                Notice(
+                    "Saved a repro of the crash in $app", file.fileName.toString(),
+                    listOf(NoticeButton("Open") { windows.open(file) }),
+                ) { windows.open(file) },
+            )
+        },
+        { serial -> client.crashLines(serial) },
+    )
+
     /** Open report windows and Recent. Created at start: it must hear every finished job, and those are not replayed. */
     @Singleton(createdAtStart = true)
     fun bugReportWindows(
@@ -699,6 +741,7 @@ class AgentModule {
         windows: DeviceWindows,
         background: BackgroundSessions,
         macroRunner: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner,
+        reproSaves: com.programmersbox.scrcpyviewer.repro.auto.ReproSaves,
     ): AgentTools {
         val dbCache = dataDir.path.resolve(PhoneDeps.DB_CACHE)
         // db_query's private copies from the last run go at start, off the UI thread, as the Data tab's do.
@@ -727,6 +770,7 @@ class AgentModule {
                 dbCacheDir = { dbCache },
                 pushCacheDir = { pushCache },
                 macros = macroRunner,
+                repros = reproSaves,
             ),
             windows = windows,
             sessions = MirrorAgentSessions(mirrors, background) { serial -> deviceName(tracker, serial) },
