@@ -53,6 +53,8 @@ data class Settings(
     val autoStartNetwork: Boolean = false,
     /** Network capture's "Block QUIC": apps fall back to HTTPS, which can be read. Applies from the next Start. */
     val blockQuic: Boolean = true,
+    /** Live layout's "Turn off when this phone disconnects", sent to the companion with each connection. On by default. */
+    val liveLayoutOffOnDisconnect: Boolean = true,
     /** "Let emulator apps reach this computer": 10.0.2.2 reaches loopback on emulators. Off by default. */
     val emulatorHostAccess: Boolean = false,
     /** How the Files tab sorts a folder: "name", "size" or "mtime". A string so an unknown value never corrupts the file. */
