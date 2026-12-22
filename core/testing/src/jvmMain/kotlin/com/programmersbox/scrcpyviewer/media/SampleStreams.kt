@@ -1,7 +1,7 @@
 package com.programmersbox.scrcpyviewer.media
 
 /** Task 12's sample.h264 (320x240) split into the config packet (SPS + PPS) and 5 frame packets. */
-internal class H264Sample(val config: ByteArray, val frames: List<ByteArray>)
+class H264Sample(val config: ByteArray, val frames: List<ByteArray>)
 
 /** Annex B NAL units (start codes kept). */
 private fun nalUnits(data: ByteArray): List<ByteArray> {
@@ -18,7 +18,7 @@ private fun nalUnits(data: ByteArray): List<ByteArray> {
 
 private fun nalType(nal: ByteArray): Int = (if (nal[2] == 1.toByte()) nal[3] else nal[4]).toInt() and 0x1f
 
-internal fun loadH264Sample(): H264Sample {
+fun loadH264Sample(): H264Sample {
     val nals = nalUnits(checkNotNull(H264Sample::class.java.getResourceAsStream("/sample.h264")).readBytes())
     val config = nals.filter { nalType(it) == 7 || nalType(it) == 8 }
     // Each frame packet ends with its VCL NAL (types 1..5); SEI etc. go with the next frame.

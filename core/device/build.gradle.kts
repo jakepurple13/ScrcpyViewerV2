@@ -35,5 +35,9 @@ kotlin {
             implementation("org.bytedeco:javacpp:$javacpp")
             implementation("org.bytedeco:javacpp:$javacpp:$hostClassifier")
         }
+        jvmTest.dependencies {
+            // The H.264 sample and its loader, shared with the repro tests.
+            implementation(project(":core:testing"))
+        }
     }
 }

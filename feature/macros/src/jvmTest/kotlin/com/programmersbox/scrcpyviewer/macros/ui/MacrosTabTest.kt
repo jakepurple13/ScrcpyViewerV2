@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.actions.ActionStore
 import com.programmersbox.scrcpyviewer.actions.StepsAction
+import com.programmersbox.scrcpyviewer.actions.macros.MAX_WAIT_MS
 import com.programmersbox.scrcpyviewer.actions.macros.FakeStepInput
 import com.programmersbox.scrcpyviewer.actions.macros.FakeTree
 import com.programmersbox.scrcpyviewer.actions.macros.Key
@@ -291,14 +292,15 @@ class MacrosTabTest {
 
     @Test
     fun playingListFollowsTheCurrentStep() {
-        store.upsert(macro("m", "Long", *(List<MacroStep>(30) { Type("t$it") } + WaitFor(5_000)).toTypedArray()))
+        // The longest wait a step may have (30 s), far longer than the check, so a slow runner cannot play past it before the list is checked.
+        store.upsert(macro("m", "Long", *(List<MacroStep>(30) { Type("t$it") } + WaitFor(MAX_WAIT_MS)).toTypedArray()))
         val s = state()
         val d = helpScene(360, 500) { Column { MacrosTab(s, 360.dp, motion = false, deviceName = "Pixel 8") } }.also { it.frames(3) }
         until(d, "library") { s.screen.value == MacrosScreen.Library }
         d.click("Play")
         until(d, "the wait") { (s.screen.value as? MacrosScreen.Playing)?.step == 31 }
         d.frames(30)
-        val current = assertNotNull(d.node("Wait 5 s"), "the current step is shown").boundsInRoot
+        val current = assertNotNull(d.node("Wait 30 s"), "the current step is shown").boundsInRoot
         assertTrue(current.bottom <= 500, "current step inside: $current")
         s.stop()
     }

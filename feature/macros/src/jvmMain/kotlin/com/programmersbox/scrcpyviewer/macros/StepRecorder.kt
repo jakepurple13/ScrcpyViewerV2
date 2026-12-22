@@ -13,6 +13,7 @@ import com.programmersbox.scrcpyviewer.actions.macros.WaitForText
 import com.programmersbox.scrcpyviewer.inspect.ScreenNode
 import com.programmersbox.scrcpyviewer.inspect.ScreenTree
 import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
+import com.programmersbox.scrcpyviewer.scrcpy.InputSender
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +27,9 @@ private const val LONG_PRESS_MS = 500L
 /** How far, as a share of the frame's shorter side, a finger may move and still be a tap. */
 private const val SLOP = 0.02
 
+/** When a step started ([atMs], its first message) and who sent that message. */
+data class StepInfo(val atMs: Long, val by: InputSender)
+
 /** A finished layout read: [generation] is the screen generation when the read started; [display] the display in px. */
 data class Snapshot(val tree: ScreenTree, val generation: Long, val display: IntSize)
 
@@ -38,7 +42,16 @@ class StepRecorder {
     private val _steps = MutableStateFlow<List<MacroStep>>(emptyList())
     val steps: StateFlow<List<MacroStep>> = _steps.asStateFlow()
 
+    private val _info = mutableListOf<StepInfo>()
+
+    /** One per step, in order: when it started and who sent it. */
+    val info: List<StepInfo> get() = _info.toList()
+
+    /** The sender of the message being handled. */
+    private var by: InputSender = InputSender.You
+
     private class Gesture(
+        val by: InputSender,
         val pointer: Long, val downAt: Long, val down: Point, val downPx: Pair<Int, Int>, val frame: IntSize,
         val target: StepTarget?, var last: Point, var lastPx: Pair<Int, Int>,
     )
@@ -48,7 +61,8 @@ class StepRecorder {
     /** When the previous step ended, for the next one's delay; null before the first. */
     private var lastEnd: Long? = null
 
-    fun onSent(msg: ControlMessage, at: Long, generation: Long, latest: Snapshot?) {
+    fun onSent(msg: ControlMessage, at: Long, generation: Long, latest: Snapshot?, by: InputSender = InputSender.You) {
+        this.by = by
         when (msg) {
             is ControlMessage.InjectTouch -> touch(msg, at, generation, latest)
             is ControlMessage.InjectKeycode -> if (msg.action == ACTION_DOWN && msg.repeat == 0) keyDown(msg, at)
@@ -91,10 +105,12 @@ class StepRecorder {
 
     fun addWait(text: String, timeoutMs: Long = 10_000) {
         _steps.value += WaitForText(text, timeoutMs)
+        _info += StepInfo(lastEnd ?: 0, InputSender.You)
     }
 
     fun undo() {
         _steps.value = _steps.value.dropLast(1)
+        if (_info.isNotEmpty()) _info.removeAt(_info.lastIndex)
     }
 
     /** Ends a gesture still held (the recording stopped mid-press) and returns the steps. */
@@ -115,7 +131,7 @@ class StepRecorder {
                 g?.let { end(it, at) }
                 val fresh = latest?.takeIf { it.generation == generation }
                 gesture = Gesture(
-                    msg.pointerId, at, point, p.x to p.y, IntSize(p.screenWidth, p.screenHeight),
+                    by, msg.pointerId, at, point, p.x to p.y, IntSize(p.screenWidth, p.screenHeight),
                     fresh?.let { targetAt(it, point) }, point, p.x to p.y,
                 )
             }
@@ -141,13 +157,14 @@ class StepRecorder {
             held > LONG_PRESS_MS -> LongPress(g.down, g.target, held, delay)
             else -> Tap(g.down, g.target, delay)
         }
-        add(step, at)
+        add(step, at, g.downAt, g.by)
     }
 
     private fun delay(start: Long): Long = lastEnd?.let { (start - it).coerceAtLeast(0) } ?: 0
 
-    private fun add(step: MacroStep, end: Long) {
+    private fun add(step: MacroStep, end: Long, start: Long = end, sender: InputSender = by) {
         _steps.value += step
+        _info += StepInfo(start, sender)
         lastEnd = end
     }
 

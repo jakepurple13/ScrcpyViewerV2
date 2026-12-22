@@ -168,7 +168,7 @@ internal object NoMirror : AgentMirror {
 
     override fun model(serial: String): String? = null
 
-    override fun send(serial: String, msg: ControlMessage): Boolean = false
+    override fun send(serial: String, msg: ControlMessage, by: com.programmersbox.scrcpyviewer.scrcpy.InputSender): Boolean = false
 
     override fun frameSize(serial: String): IntSize? = null
 

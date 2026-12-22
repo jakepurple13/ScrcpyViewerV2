@@ -365,6 +365,11 @@ class AdbModule {
     fun bugReportJobs(client: AdbClient, scope: AppScope, saveDir: BugReportSaveDir, telemetry: Telemetry): BugReportJobs =
         BugReportJobs(client, scope, saveDir, telemetry)
 
+    /** Repros save beside the bug reports' folder: Downloads/Scrcpy Vwr. */
+    @Singleton
+    fun reproSaver(client: AdbClient, saveDir: BugReportSaveDir): com.programmersbox.scrcpyviewer.repro.ReproSaver =
+        com.programmersbox.scrcpyviewer.repro.ReproSaver(com.programmersbox.scrcpyviewer.repro.ReproReads(client::shell), saveDir.path.parent)
+
     /** Open report windows and Recent. Created at start: it must hear every finished job, and those are not replayed. */
     @Singleton(createdAtStart = true)
     fun bugReportWindows(

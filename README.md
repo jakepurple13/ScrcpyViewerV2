@@ -210,6 +210,26 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
   The Actions page's export offers the same switch. A file from a newer Scrcpy Vwr imports what this one knows and
   says what it skipped.
 
+### Repros
+
+Every mirror window keeps its last minute in memory: the screen video with its sound, and the taps and keys sent to
+the phone (by you, a macro or an agent). Settings › Repro sets how long (Off, 30 s, 60 s or 2 min), what is kept, and
+what a repro reads when it is saved; it shows the memory this takes.
+
+When something goes wrong, click the Repro button in the title bar (or press ⌘⇧R, Ctrl+Shift+R elsewhere). The sheet
+lists each source with its size: untick what to leave out of this file. Sources off in Settings show "Turn on". Add a
+note on what happened and click Save. The repro is written to Downloads/Scrcpy Vwr as a `.vwrrepro` file, a zip with:
+
+- `manifest.json`: when it was saved, the window's start and end, the phone's clock offset, your note
+- `video.mp4` (and `video-before.mp4` after a Reconnect)
+- `steps.json`: the taps and keys as a macro, with each step's time and who sent it
+- `logcat.txt`: the log for the window and the 5 minutes before it
+- `network.har`: the requests the Network tab captured in the window
+- `screenshot.png`, `device.json`, `layout.xml`, and `bugreport.zip` when ticked (the bug report is added when it
+  finishes)
+
+A part the phone doesn't answer within 10 s is left out and named in the manifest.
+
 ### AI agents
 An AI agent on your computer (Claude Code, Gemini CLI, Codex or Grok CLI) can look at what the Network tab captures
 and, if you let it, start and stop watching. Ask it things like "why did checkout fail?", "did login send the right

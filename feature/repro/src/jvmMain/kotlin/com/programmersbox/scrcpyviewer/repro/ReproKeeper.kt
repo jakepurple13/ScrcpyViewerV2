@@ -2,7 +2,7 @@ package com.programmersbox.scrcpyviewer.repro
 
 import com.programmersbox.scrcpyviewer.media.StreamClock
 import com.programmersbox.scrcpyviewer.scrcpy.AudioSink
-import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
+import com.programmersbox.scrcpyviewer.scrcpy.SentInput
 import com.programmersbox.scrcpyviewer.scrcpy.MediaPacket
 import com.programmersbox.scrcpyviewer.scrcpy.ScrcpySession
 import com.programmersbox.scrcpyviewer.scrcpy.VideoCodecMeta
@@ -22,7 +22,7 @@ interface ReproSource {
     fun removeVideoSink(sink: VideoSink)
     fun addAudioSink(sink: AudioSink)
     fun removeAudioSink(sink: AudioSink)
-    val sent: Flow<ControlMessage>
+    val sent: Flow<SentInput>
 }
 
 fun ScrcpySession.asReproSource(): ReproSource = object : ReproSource {
@@ -30,7 +30,7 @@ fun ScrcpySession.asReproSource(): ReproSource = object : ReproSource {
     override fun removeVideoSink(sink: VideoSink) = this@asReproSource.removeVideoSink(sink)
     override fun addAudioSink(sink: AudioSink) = this@asReproSource.addAudioSink(sink)
     override fun removeAudioSink(sink: AudioSink) = this@asReproSource.removeAudioSink(sink)
-    override val sent: Flow<ControlMessage> get() = this@asReproSource.sent
+    override val sent: Flow<SentInput> get() = this@asReproSource.sent
 }
 
 /** A keeper's contents at one moment, for a save. */
@@ -133,7 +133,7 @@ class ReproKeeper(
             previous = null
         }
         if (src != null && s.keepsSteps()) {
-            if (stepsJob == null) stepsJob = scope.launch { src.sent.collect { stepRing.push(it, nowMs()) } }
+            if (stepsJob == null) stepsJob = scope.launch { src.sent.collect { stepRing.push(it.message, nowMs(), it.by) } }
         } else {
             stepsJob?.cancel()
             stepsJob = null

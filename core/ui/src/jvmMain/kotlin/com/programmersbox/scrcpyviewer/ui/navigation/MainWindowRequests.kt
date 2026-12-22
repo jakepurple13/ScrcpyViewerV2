@@ -25,6 +25,22 @@ class MainWindowRequests {
         _requests.tryEmit(MainWindowRequest(route))
     }
 
+    private val _settingsCategory = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
+    /** A Settings category asked for by name (`SettingsCategoryId`), until the Settings screen takes it. */
+    val settingsCategory: kotlinx.coroutines.flow.StateFlow<String?> = _settingsCategory
+
+    /** The main window on Settings, at the category named [category] (a mirror window's "Turn on" link). */
+    fun showSettings(category: String) {
+        _settingsCategory.value = category
+        _requests.tryEmit(MainWindowRequest(TopLevelRoute.Settings))
+    }
+
+    /** The Settings screen took the asked-for category. */
+    fun settingsCategoryTaken() {
+        _settingsCategory.value = null
+    }
+
     /** The main window on Agents with [serial]'s phone selected (a background session's notice was clicked). */
     fun showAgents(serial: String) {
         _requests.tryEmit(MainWindowRequest(TopLevelRoute.Agents, agentSerial = serial))
