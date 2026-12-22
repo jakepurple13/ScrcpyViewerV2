@@ -121,7 +121,7 @@ fun ReproWindow(
                 val frames = repro.videos.associate { v ->
                     val f = ReproFrames(v.path)
                     scope.launch {
-                        runCatching { f.load() }.onSuccess { timeline.videoLength(v.path, f.durationMs) }
+                        runCatching { f.load() }.onSuccess { timeline.videoLength(v.path, f.durationMs, f.capped) }
                     }
                     v.path to f
                 }

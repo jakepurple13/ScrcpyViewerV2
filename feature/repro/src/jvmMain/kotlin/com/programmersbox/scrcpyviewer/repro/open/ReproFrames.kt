@@ -16,7 +16,7 @@ class ReproFrames(
     private val input: Path,
     private val fps: Int = 15,
     private val width: Int = 480,
-    private val maxSeconds: Int = 120,
+    val maxSeconds: Int = 120,
     private val decode: suspend (Path, Int, Int) -> List<ByteArray> = { p, f, w -> RecordingFrames().jpegFrames(p, f, w, maxSeconds) },
 ) {
     @Volatile
@@ -27,9 +27,17 @@ class ReproFrames(
     /** The video's length as decoded, ms (0 until loaded). */
     val durationMs: Long get() = if (frames.isEmpty()) 0 else ((frames.size - 1) * 1000L + fps - 1) / fps // the last frame's time, rounded up
 
+    /** True when the mp4 lasts longer than [maxSeconds], so frames past the cap are not held (set once loaded). */
+    @Volatile
+    var capped: Boolean = false
+        private set
+
     /** Decodes the video; throws when FFmpeg can't read it. */
     suspend fun load() {
-        frames = decode(input, fps, width).let { if (it.size > maxSeconds * fps) it.subList(0, maxSeconds * fps).toList() else it }
+        val all = decode(input, fps, width)
+        // The decoder stops at the cap itself, so a full-size list means the video may go on past it.
+        capped = all.size >= maxSeconds * fps
+        frames = if (all.size > maxSeconds * fps) all.subList(0, maxSeconds * fps).toList() else all
         _loaded.value = true
     }
 
