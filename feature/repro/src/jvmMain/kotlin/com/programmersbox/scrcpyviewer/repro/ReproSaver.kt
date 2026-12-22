@@ -29,6 +29,7 @@ class ReproSaver(
     private val video: ReproVideoWriter = ::writeReproVideo,
     private val appVersion: String = APP_VERSION,
     private val now: () -> LocalDateTime = LocalDateTime::now,
+    private val onSaved: (Path) -> Unit = {},
 ) {
     /**
      * Writes the repro of [snapshot] with the [ticked] parts. [exchanges] are the phone's captured requests (null
@@ -66,7 +67,7 @@ class ReproSaver(
         )
         val file = claimReproFile(dir, model, now())
         try {
-            ReproWriter.write(file, parts, video)
+            ReproWriter.write(file, parts, video).also(onSaved)
         } finally {
             releaseReproFile(file)
         }

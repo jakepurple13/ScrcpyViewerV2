@@ -72,4 +72,12 @@ class ReproSaverTest {
         saver.addBugReport(file, report)
         assertEquals(setOf("manifest.json", "steps.json", "bugreport.zip"), names(file))
     }
+
+    @Test
+    fun aSaveTellsWhoListens() = runBlocking {
+        val heard = mutableListOf<Path>()
+        val s = ReproSaver(reads, dir, video = { _, _, _, _, out: Path -> out.writeText("mp4"); true }, appVersion = "1.0", now = { LocalDateTime.of(2026, 12, 21, 12, 31) }, onSaved = { heard.add(it) })
+        val file = s.save("S", "Pixel 8", snap, setOf(ReproPart.Steps), null, ReproSettings(), exchanges = null, screenshot = null)
+        assertEquals(listOf(file), heard)
+    }
 }

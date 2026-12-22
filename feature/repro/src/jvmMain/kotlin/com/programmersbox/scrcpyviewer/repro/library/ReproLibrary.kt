@@ -1,5 +1,8 @@
 package com.programmersbox.scrcpyviewer.repro.library
 
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicLong
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.programmersbox.scrcpyviewer.repro.ReproManifest
@@ -118,22 +121,33 @@ fun readReproSummary(file: Path): ReproSummary {
  * the screen shows, and after a save, a drop or a delete). A file whose modified time is unchanged is not read again.
  * Disk work runs on [io].
  */
+private const val PICTURE_DECODES = 3
+
 class ReproLibrary(
     val dir: Path,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val trash: TraceTrash = TraceTrash.System,
     private val read: (Path) -> ReproSummary = ::readReproSummary,
+    private val decode: (ByteArray, Int) -> ImageBitmap? = ::scaledPicture,
 ) {
     private val _entries = MutableStateFlow<List<ReproSummary>>(emptyList())
     val entries: StateFlow<List<ReproSummary>> = _entries.asStateFlow()
 
     private val cache = HashMap<Path, Pair<FileTime, ReproSummary>>()
-    private val pictures = HashMap<Pair<Path, Int>, ImageBitmap?>()
+    // Keyed by file, its modified time and the height; a picture of a replaced file is never shown.
+    private val pictures = HashMap<Triple<Path, FileTime?, Int>, ImageBitmap>()
+
+    // A few decodes at a time: the list asks for every row's picture at once, each a full-size PNG decode.
+    private val decodes = Semaphore(PICTURE_DECODES)
     private var job: Job? = null
+
+    // Counts refreshes: a slow older one (its reads block, so cancelling can't stop it) never writes over a newer list.
+    private val generation = AtomicLong()
 
     fun refresh() {
         job?.cancel()
+        val mine = generation.incrementAndGet()
         job = scope.launch(io) {
             val files = runCatching {
                 Files.list(dir).use { s ->
@@ -146,34 +160,33 @@ class ReproLibrary(
                     synchronized(cache) { cache[f] = time to s }
                 }
             }
-            synchronized(cache) { cache.keys.retainAll(files.toSet()) }
-            _entries.value = found.sortedByDescending { it.atMs }
+            val kept = files.toSet()
+            synchronized(cache) {
+                if (generation.get() != mine) return@launch
+                cache.keys.retainAll(kept)
+                _entries.value = found.sortedByDescending { it.atMs }
+            }
+            synchronized(pictures) { pictures.keys.retainAll { it.first in kept } }
         }
     }
 
     /** [file]'s screenshot, scaled to [heightPx] tall; null without one. Cached. */
     suspend fun screenshot(file: Path, heightPx: Int): ImageBitmap? {
-        val key = file to heightPx
+        val time = withContext(io) { runCatching { file.getLastModifiedTime() }.getOrNull() }
+        val key = Triple(file, time, heightPx)
         synchronized(pictures) { if (key in pictures) return pictures[key] }
-        val bitmap = withContext(io) {
-            runCatching {
-                val png = ZipFile(file.toFile()).use { z -> z.getEntry("screenshot.png")?.let { e -> z.getInputStream(e).use { it.readBytes() } } }
-                    ?: return@runCatching null
-                val image = Image.makeFromEncoded(png)
-                val h = heightPx.coerceAtMost(image.height)
-                val w = (image.width.toLong() * h / image.height).toInt().coerceAtLeast(1)
-                val surface = Surface.makeRasterN32Premul(w, h)
-                surface.canvas.drawImageRect(image, Rect.makeWH(w.toFloat(), h.toFloat()))
-                surface.makeImageSnapshot().toComposeImageBitmap()
-            }.getOrNull()
+        val bitmap = decodes.withPermit {
+            withContext(io) {
+                runCatching {
+                    val png = ZipFile(file.toFile()).use { z -> z.getEntry("screenshot.png")?.let { e -> z.getInputStream(e).use { it.readBytes() } } }
+                        ?: return@runCatching null
+                    decode(png, heightPx)
+                }.getOrNull()
+            }
         }
-        synchronized(pictures) { pictures[key] = bitmap }
+        // Only a picture is kept: a read that failed is tried again the next time the row shows.
+        if (bitmap != null) synchronized(pictures) { pictures[key] = bitmap }
         return bitmap
-    }
-
-    /** Moves [file] to the system trash, then drops its row. */
-    fun delete(file: Path) {
-        scope.launch { trash(file) }
     }
 
     /** Moves [file] to the system trash and drops its row; false when it was kept (the move failed). */
@@ -184,5 +197,15 @@ class ReproLibrary(
             _entries.update { list -> list.filterNot { it.file == file } }
         }
         return gone
+    }
+}
+
+/** [png] scaled to [heightPx] tall; the full-size decode is freed at once, not left to the garbage collector. */
+fun scaledPicture(png: ByteArray, heightPx: Int): ImageBitmap = Image.makeFromEncoded(png).use { image ->
+    val h = heightPx.coerceAtMost(image.height)
+    val w = (image.width.toLong() * h / image.height).toInt().coerceAtLeast(1)
+    Surface.makeRasterN32Premul(w, h).use { surface ->
+        surface.canvas.drawImageRect(image, Rect.makeWH(w.toFloat(), h.toFloat()))
+        surface.makeImageSnapshot().use { it.toComposeImageBitmap() }
     }
 }

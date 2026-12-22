@@ -382,8 +382,15 @@ class AdbModule {
 
     /** Repros save beside the bug reports' folder: Downloads/Scrcpy Vwr. */
     @Singleton
-    fun reproSaver(client: AdbClient, saveDir: BugReportSaveDir): com.programmersbox.scrcpyviewer.repro.ReproSaver =
-        com.programmersbox.scrcpyviewer.repro.ReproSaver(com.programmersbox.scrcpyviewer.repro.ReproReads(client::shell), saveDir.path.parent)
+    fun reproSaver(
+        client: AdbClient,
+        saveDir: BugReportSaveDir,
+        library: com.programmersbox.scrcpyviewer.repro.library.ReproLibrary,
+    ): com.programmersbox.scrcpyviewer.repro.ReproSaver =
+        // A save shows in the Repros tab at once, even while the tab is on screen.
+        com.programmersbox.scrcpyviewer.repro.ReproSaver(
+            com.programmersbox.scrcpyviewer.repro.ReproReads(client::shell), saveDir.path.parent, onSaved = { library.refresh() },
+        )
 
     /** Open report windows and Recent. Created at start: it must hear every finished job, and those are not replayed. */
     @Singleton(createdAtStart = true)

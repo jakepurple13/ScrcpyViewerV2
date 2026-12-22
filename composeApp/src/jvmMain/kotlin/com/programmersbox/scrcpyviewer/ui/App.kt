@@ -618,7 +618,7 @@ fun App(
     }
     // A picked or dropped repro from elsewhere is copied into the Repros folder, then opens in its own window.
     val reproOpener = remember(reproLibrary, reproWindows, snackbar) {
-        com.programmersbox.scrcpyviewer.repro.library.ReproOpener(reproLibrary, reproWindows) { message -> scope.launch { snackbar.showSnackbar(message) } }
+        com.programmersbox.scrcpyviewer.repro.library.ReproOpener(reproLibrary, reproWindows, scope) { message -> scope.launch { snackbar.showSnackbar(message) } }
     }
     // The title bar's Open repro… and the Repros tab's Open…: the picker, then the repro's own window.
     val reproPicker = rememberPickerGuard()

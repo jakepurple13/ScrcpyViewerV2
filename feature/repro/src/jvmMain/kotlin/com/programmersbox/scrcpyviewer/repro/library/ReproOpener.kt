@@ -1,6 +1,10 @@
 package com.programmersbox.scrcpyviewer.repro.library
 
 import com.programmersbox.scrcpyviewer.repro.open.ReproWindows
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.nio.file.Path
 
 /**
@@ -11,16 +15,24 @@ import java.nio.file.Path
 class ReproOpener(
     private val library: ReproLibrary,
     private val windows: ReproWindows,
+    private val scope: CoroutineScope,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val import: (Path, Path) -> ImportedRepro = ::importRepro,
     private val notify: (String) -> Unit,
 ) {
+    /** Returns at once (a drop calls it on the UI thread): a large repro copies on [io], then its window opens. */
     fun open(file: Path) {
-        val target = try {
-            importRepro(file, library.dir).also { if (it.copied) notify("Copied to Downloads › Scrcpy Vwr") }.file
-        } catch (_: Exception) {
-            notify("Couldn't copy it to Downloads › Scrcpy Vwr")
-            file
+        scope.launch(io) {
+            val target = try {
+                import(file, library.dir).also { if (it.copied) notify("Copied to Downloads › Scrcpy Vwr") }.file
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                notify("Couldn't copy it to Downloads › Scrcpy Vwr")
+                file
+            }
+            library.refresh()
+            windows.open(target)
         }
-        library.refresh()
-        windows.open(target)
     }
 }
