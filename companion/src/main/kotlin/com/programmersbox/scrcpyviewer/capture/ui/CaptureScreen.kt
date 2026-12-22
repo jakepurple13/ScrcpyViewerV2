@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.capture.ui
 
+import com.programmersbox.scrcpyviewer.capture.layout.LayoutStatus
+import com.programmersbox.scrcpyviewer.capture.layout.layoutCardText
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateContentSize
@@ -109,6 +111,8 @@ fun CaptureHome(
     onUninstall: () -> Unit,
     version: String,
     modifier: Modifier = Modifier,
+    layout: LayoutStatus = LayoutStatus.Off,
+    onOpenLayoutSettings: () -> Unit = {},
 ) {
     val latest by rememberUpdatedState(state)
     Column(
@@ -136,6 +140,8 @@ fun CaptureHome(
                 }
             }
         }
+        Section("Live layout")
+        Card { LayoutRow(layout, onOpenLayoutSettings) }
         Section("HTTPS")
         Card { CertRow(certState, onOpenCertHelp) }
         Section("About")
@@ -307,6 +313,44 @@ private fun AnimatedCount(count: Int) {
             fontFamily = FontFamily.Monospace,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** Whether live layout is on; the row opens Android's Accessibility settings, where it's turned on or off. */
+@Composable
+private fun LayoutRow(status: LayoutStatus, onOpenSettings: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onOpenSettings).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AnimatedContent(
+            targetState = status,
+            transitionSpec = { stateTransition() },
+            contentKey = { it::class },
+            modifier = Modifier.weight(1f),
+            label = "layout",
+        ) { shown ->
+            val (tag, detail) = layoutCardText(shown)
+            val on = shown is LayoutStatus.On
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (on) "Reading layouts live" else "Open accessibility settings",
+                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                    )
+                    Text(detail, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                }
+                val (bg, fg) = if (on) scheme.primaryContainer to scheme.onPrimaryContainer
+                else scheme.surfaceContainerHighest to scheme.onSurfaceVariant
+                Text(
+                    tag,
+                    Modifier.clip(RoundedCornerShape(50)).background(bg).padding(horizontal = 10.dp, vertical = 4.dp),
+                    color = fg, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
     }
 }
 

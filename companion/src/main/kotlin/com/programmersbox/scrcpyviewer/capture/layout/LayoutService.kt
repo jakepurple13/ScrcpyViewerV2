@@ -25,14 +25,17 @@ class LayoutService : AccessibilityService() {
     private val requests = LayoutRequests(dump = ::dump, send = { link?.send(it) })
     private val throttle = ChangeThrottle(now = System::currentTimeMillis)
     private val handler = Handler(Looper.getMainLooper())
-    private val offOnDisconnect by lazy {
+    private val offOnDisconnectStore by lazy {
         val prefs = getSharedPreferences("layout", MODE_PRIVATE)
+        object : FlagStore {
+            override var offOnDisconnect: Boolean
+                get() = prefs.getBoolean("offOnDisconnect", false)
+                set(value) = prefs.edit().putBoolean("offOnDisconnect", value).apply()
+        }
+    }
+    private val offOnDisconnect by lazy {
         OffOnDisconnect(
-            store = object : FlagStore {
-                override var offOnDisconnect: Boolean
-                    get() = prefs.getBoolean("offOnDisconnect", false)
-                    set(value) = prefs.edit().putBoolean("offOnDisconnect", value).apply()
-            },
+            store = offOnDisconnectStore,
             schedule = { delay, action ->
                 val r = Runnable(action)
                 handler.postDelayed(r, delay)
@@ -44,6 +47,7 @@ class LayoutService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        LayoutStatusHolder.set(LayoutStatus.On(computer = "", offOnDisconnect = offOnDisconnectStore.offOnDisconnect))
         // Armed before the socket opens, so a desktop that connects at once cancels it rather than racing it.
         offOnDisconnect.onServiceConnected()
         link = synchronized(SOCKET_LOCK) {
@@ -64,6 +68,7 @@ class LayoutService : AccessibilityService() {
         when (m) {
             is LayoutMessage.Hello -> {
                 offOnDisconnect.onHello(m.offOnDisconnect)
+                LayoutStatusHolder.set(LayoutStatus.On(m.computer, m.offOnDisconnect))
                 link?.send(LayoutMessage.Hello(appVersion()))
             }
             is LayoutMessage.Dump -> reader.execute { requests.handle(m) }
@@ -106,6 +111,7 @@ class LayoutService : AccessibilityService() {
 
     private fun shutdown() {
         handler.removeCallbacksAndMessages(null)
+        LayoutStatusHolder.set(LayoutStatus.Off)
         synchronized(SOCKET_LOCK) {
             link?.close()
             if (openLink === link) openLink = null
