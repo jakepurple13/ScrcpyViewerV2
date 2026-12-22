@@ -151,4 +151,12 @@ class ReproLibraryTest {
         // A repro without one gives nothing.
         assertNull(extractBugReport(writeTestRepro(dir.resolve("s.vwrrepro"), 2_000), out))
     }
+
+    @Test
+    fun aBigCaptureStillCountsItsRequests() {
+        val body = "x".repeat(17 * 1024 * 1024)
+        val har = """{"log":{"entries":[{"startedDateTime":"2026-12-22T10:00:00.000Z","time":5,"request":{"method":"GET","url":"https://a/b","headers":[]},"response":{"status":200,"headers":[],"content":{"text":"$body"}}}]}}"""
+        val f = writeTestRepro(dir.resolve("big.vwrrepro"), 1_000, entries = mapOf("network.har" to har))
+        assertTrue("Network 1" in readReproSummary(f).parts, readReproSummary(f).parts.toString())
+    }
 }
