@@ -50,7 +50,11 @@ private const val PIN_STAGGER_MS = 70L
 private val PIN_WARNING = Color(0xFFB86E00)
 
 /** The picked node's box colour (the mockup's pink), apart from the hover box's primary. */
-private val PICKED = Color(0xFFE0679A)
+internal val PICKED = Color(0xFFE0679A)
+
+/** The accessibility check's open-issue box colour: the theme's tertiary, apart from Layout's pink and hover primary. */
+@Composable
+internal fun a11yBoxColor(): Color = MaterialTheme.colorScheme.tertiary
 
 /**
  * Layout's boxes over the mirror: the hovered node (with a "Button #add · 96×40dp" tag) and the picked one. [rectOf]
@@ -82,19 +86,25 @@ fun BoxScope.A11yPins(state: InspectState, rectOf: (Bounds) -> Rect?, motion: Bo
     val expanded by a11y.expanded.collectAsState()
     // The last result stays up while checking again; a rotation leaves it pointing at the wrong things.
     val done = run.result?.takeIf { !it.stale } ?: return
-    expanded?.let { NodeBox(it.node, rectOf, motion, PICKED, INSPECT_PICKED_TAG, tag = null) }
+    val boxColor = a11yBoxColor()
+    expanded?.let { NodeBox(it.node, rectOf, motion, boxColor, INSPECT_PICKED_TAG, tag = null) }
     BoxWithConstraints(Modifier.matchParentSize()) {
         val viewW = constraints.maxWidth.toFloat()
         val viewH = constraints.maxHeight.toFloat()
         val pinPx = with(LocalDensity.current) { PIN_SIZE.toPx() }
         var k = 0
+        // How many of the same issue came before: a key of its own for each of two identical issues.
+        val seen = HashMap<A11yIssue, Int>()
         done.issues.forEachIndexed { i, issue ->
+            val occurrence = seen.merge(issue, 1, Int::plus)!!
             if (filter != null && issue.kind != filter) return@forEachIndexed
             val r = rectOf(issue.node.bounds) ?: return@forEachIndexed
+            // Zoomed in, a node scrolled out of the view has no pin: clamped, it would point at the wrong thing.
+            if (r.right < 0f || r.left > viewW || r.bottom < 0f || r.top > viewH) return@forEachIndexed
             val x = (r.right - pinPx).coerceIn(0f, (viewW - pinPx).coerceAtLeast(0f))
             val y = r.top.coerceIn(0f, (viewH - pinPx).coerceAtLeast(0f))
             // Keyed by what the issue is, so a check that finds it again doesn't pop its pin in again.
-            key(issue.kind, issue.node.bounds, issue.node.resourceId, issue.node.text) {
+            key(issue.kind, issue.node.bounds, issue.node.resourceId, issue.node.text, occurrence) {
                 Pin(i + 1, issue, x, y, delayMs = k * PIN_STAGGER_MS, open = issue == expanded, motion = motion) {
                     a11y.expanded.value = if (a11y.expanded.value == issue) null else issue
                 }

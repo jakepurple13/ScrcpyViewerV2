@@ -26,10 +26,17 @@ class FakePerfPhone {
     var memoryMs = 0L
     val calls = mutableListOf<String>()
 
+    /** What `cmd package resolve-activity` answers; swapped to make the launcher lookup fail. */
+    var homeAnswer: () -> String = { "priority=0 preferredOrder=0\n$home/.NexusLauncherActivity\n" }
+
+    /** What `dumpsys display` answers. */
+    var displayDump = ""
+
     fun shell(cmd: String): String {
         calls += cmd
         return when {
-            cmd.startsWith("cmd package") -> "priority=0 preferredOrder=0\n$home/.NexusLauncherActivity\n"
+            cmd.startsWith("cmd package") -> homeAnswer()
+            cmd.startsWith("dumpsys display") -> displayDump
             cmd.startsWith("dumpsys activity") ->
                 "    ResumedActivity: ActivityRecord{ce64417 u0 $pkg/.Main t34}\n@@SVWR@@\n  PID NAME\n" +
                     pids.keys.joinToString("\n") { "$it $pkg" } + "\n"

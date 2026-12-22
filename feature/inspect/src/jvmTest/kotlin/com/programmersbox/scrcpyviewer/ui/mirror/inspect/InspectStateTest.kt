@@ -252,4 +252,40 @@ class InspectStateTest {
         settle()
         assertNull(s.picked.value)
     }
+
+    @Test
+    fun aReadStartedBeforeARotationNeverLands() = runTest {
+        val before = ScreenTree(listOf(node("Before")))
+        val after = ScreenTree(listOf(node("After")))
+        val src = FakeSource(readMs = 500, results = ArrayDeque(listOf(before, after)), tree = after)
+        val s = state(src)
+        s.setOn(InspectTool.Layout, true)
+        advanceTimeBy(100)
+        runCurrent()
+        s.onScreenChanged(true)
+        // The old read ends at 500: its tree is the pre-rotation screen.
+        advanceTimeBy(450)
+        runCurrent()
+        assertEquals(LayoutRead.Reading(null), s.layout.value, "the pre-rotation tree must not land")
+        settle()
+        assertEquals(LayoutRead.Ready(after), s.layout.value)
+    }
+
+    @Test
+    fun rotatingWhileFrozenDropsTheOldTree() = runTest {
+        val src = FakeSource(tree = tree)
+        val s = state(src)
+        s.setOn(InspectTool.Layout, true)
+        settle()
+        s.picked.value = node()
+        s.setFrozen(true)
+        s.onScreenChanged(true)
+        settle()
+        assertEquals(LayoutRead.Reading(null), s.layout.value, "old boxes would point at the wrong places")
+        assertNull(s.picked.value)
+        assertEquals(1, src.calls, "still frozen: no read")
+        s.setFrozen(false)
+        settle()
+        assertEquals(LayoutRead.Ready(tree), s.layout.value)
+    }
 }

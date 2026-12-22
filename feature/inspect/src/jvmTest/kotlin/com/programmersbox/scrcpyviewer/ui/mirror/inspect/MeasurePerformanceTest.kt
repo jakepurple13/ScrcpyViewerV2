@@ -133,4 +133,37 @@ class MeasurePerformanceTest {
         assertEquals("com.android.settings", w.app)
         assertNull(w.cpuPct) // no process was in both the first and last samples
     }
+
+    // Android 10 and 11: framestats has no interval, so a 90 Hz phone is judged against its own refresh rate.
+    @Test
+    fun anOldAndroidsIntervalComesFromTheDisplay() = runTest {
+        phone.displayDump = "DisplayDeviceInfo{1080 x 2400, modeId 2, defaultModeId 1, supportedModes [{id=1, width=1080, height=2400, fps=60.0}, {id=2, width=1080, height=2400, fps=90.0}]"
+        phone.gfx = {
+            val header = "Flags,IntendedVsync,Vsync,OldestInputEvent,NewestInputEvent,HandleInputStart,AnimationStart,PerformTraversalsStart,DrawStart,SyncQueued,SyncStart,IssueDrawCommandsStart,SwapBuffers,FrameCompleted,"
+            // 13 ms frames: fine at 60 Hz (16.7 ms), janky at 90 Hz (11.1 ms).
+            val last = 100 + testScheduler.currentTime * 90 / 1000
+            "Total frames rendered: $last\n---PROFILEDATA---\n$header\n" +
+                (maxOf(1, last - 119)..last).joinToString("\n") { v -> "0,$v,$v,0,0,${v * 11_111_111},0,0,0,0,0,0,0,${v * 11_111_111 + 13_000_000}," } +
+                "\n---PROFILEDATA---\n"
+        }
+        val w = measure(3)
+        assertEquals(11.11, w.intervalMs, 0.01)
+        assertEquals(100.0, assertNotNull(w.jankPct), 0.5)
+        assertEquals(1, phone.calls.count { it.startsWith("dumpsys display") }, "read once")
+    }
+
+    @Test
+    fun aFailedLauncherLookupIsRetriedAndGarbageIsNotTrusted() = runTest {
+        val probe = PerfProbe { phone.shell(it) }
+        phone.pkg = phone.home
+        phone.homeAnswer = { error("device busy") }
+        // The lookup failed: the launcher can't be told apart this time.
+        assertEquals(phone.home, probe.front()?.pkg)
+        // Not a component: an error line is no launcher, so it is asked again.
+        phone.homeAnswer = { "No activity found\n" }
+        assertEquals(phone.home, probe.front()?.pkg)
+        phone.homeAnswer = { "priority=0 preferredOrder=0\n${phone.home}/.NexusLauncherActivity\n" }
+        assertNull(probe.front(), "the launcher is the home screen, not an app")
+        assertEquals(3, phone.calls.count { it.startsWith("cmd package") })
+    }
 }

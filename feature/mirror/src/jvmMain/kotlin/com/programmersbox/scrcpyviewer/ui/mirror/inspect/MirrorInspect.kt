@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.inspect.Bounds
 import com.programmersbox.scrcpyviewer.inspect.ScreenNode
@@ -56,7 +57,12 @@ fun PointerEvent.pickInput(): PickInput = when (type) {
  * Maps between the mirror view and the screen tree: [mapper] places frame pixels in the view, and the tree measures in
  * the screen's pixels (`wm size`, else the tree's own size).
  */
-class InspectMapping(private val state: InspectState, private val mapper: InputMapper) {
+class InspectMapping(
+    private val state: InspectState,
+    private val mapper: InputMapper,
+    /** The frame on screen: the same size the [mapper] maps against, so boxes and picks never disagree. */
+    private val frameSize: () -> IntSize?,
+) {
     private fun screen(tree: ScreenTree): Pair<Int, Int>? =
         state.screenSize.value ?: tree.size?.let { it.right to it.bottom }
 
@@ -69,8 +75,9 @@ class InspectMapping(private val state: InspectState, private val mapper: InputM
         return tree.deepestAt(x, y)
     }
 
-    /** [b] in view pixels, on a [frameW] × [frameH] frame; null before the first frame. */
-    fun viewRect(b: Bounds, frameW: Int, frameH: Int): Rect? {
+    /** [b] in view pixels, on the frame now on screen; null before the first frame. */
+    fun viewRect(b: Bounds): Rect? {
+        val (frameW, frameH) = frameSize()?.let { it.width to it.height } ?: return null
         val tree = state.layout.value.treeOrNull() ?: return null
         val (sw, sh) = screen(tree) ?: return null
         val f = treeToFrame(b, sw, sh, frameW, frameH)
@@ -80,7 +87,7 @@ class InspectMapping(private val state: InspectState, private val mapper: InputM
     }
 
     /** The view point at [node]'s centre (what Tap it presses), or null before the first frame. */
-    fun centerOf(node: ScreenNode, frameW: Int, frameH: Int): Offset? = viewRect(node.bounds, frameW, frameH)?.center
+    fun centerOf(node: ScreenNode): Offset? = viewRect(node.bounds)?.center
 }
 
 /** The chip's width in the title bar: its words, or only its icon when [compact]. */
