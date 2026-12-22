@@ -44,7 +44,7 @@ import kotlin.math.roundToLong
 /** The save sheet over the mirror window: [ReproSaveCard] in a dialog. */
 @Composable
 fun ReproSaveSheet(state: ReproSaveState, model: String, onSave: () -> Unit, onClose: () -> Unit, onTurnOn: () -> Unit, onOpen: (java.nio.file.Path) -> Unit = {}) {
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(dismissOnBackPress = state.canDismiss, dismissOnClickOutside = false, usePlatformDefaultWidth = false)) {
         ReproSaveCard(state, model, onSave, onClose, onTurnOn, onOpen)
     }
 }

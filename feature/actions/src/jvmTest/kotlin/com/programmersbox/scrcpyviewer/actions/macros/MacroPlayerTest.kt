@@ -81,6 +81,38 @@ class MacroPlayerTest {
     }
 
     @Test
+    fun aReadThatFailsAtOnceIsNotRetriedInATightLoop() = runTest {
+        var reads = 0
+        val fast = object : com.programmersbox.scrcpyviewer.inspect.TreeSource {
+            override suspend fun read(serial: String): com.programmersbox.scrcpyviewer.inspect.ScreenTree {
+                check(++reads < 1_000) { "spinning" }
+                throw TreeReadException("null root node")
+            }
+        }
+        val r = MacroPlayer(fast, { IntSize(1080, 2340) }) { testScheduler.currentTime }
+            .play("s", listOf(WaitForText("Added", 3000)), PlayTiming.KeepMyTiming, FakeStepInput())
+        assertEquals(PlayResult.Failed(1, "Step 1: couldn't read the screen (null root node)"), r)
+        assertTrue(reads in 2..20, "$reads reads in 3 s")
+    }
+
+    @Test
+    fun aHungReadDoesNotStretchTheFindWindow() = runTest {
+        val hung = object : com.programmersbox.scrcpyviewer.inspect.TreeSource {
+            override suspend fun read(serial: String): com.programmersbox.scrcpyviewer.inspect.ScreenTree = kotlinx.coroutines.awaitCancellation()
+        }
+        val r = MacroPlayer(hung, { IntSize(1080, 2340) }) { testScheduler.currentTime }
+            .play("s", listOf(Tap(Point(0.5f, 0.2f), add)), PlayTiming.KeepMyTiming, FakeStepInput())
+        assertEquals(PlayResult.Failed(1, "Step 1: couldn't read the screen (the phone took too long to answer)"), r)
+        assertTrue(testScheduler.currentTime <= FIND_TIMEOUT_MS + 3_000, "stopped at ${testScheduler.currentTime}")
+    }
+
+    @Test
+    fun waitForTextIgnoresTextScrolledOffScreen() = runTest {
+        val off = screen(xmlNode("[0,2400][1080,2500]", text = "Added to cart"))
+        assertEquals(PlayResult.Failed(1, "Step 1: “Added” didn't show in 3 s"), play(FakeTree(off), listOf(WaitForText("Added", 3000))))
+    }
+
+    @Test
     fun closedSessionFailsTheStep() = runTest {
         val r = play(FakeTree(empty), listOf(Tap(Point(0.5f, 0.5f))), FakeStepInput(closeAfter = 0))
         assertEquals(PlayResult.Failed(1, "Step 1: the mirror window closed"), r)

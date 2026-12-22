@@ -127,6 +127,7 @@ class MacroToolsTest {
         val e = c.call("play_macro", "macro" to "LOGIN").error()
         assertTrue("a" in e && "b" in e && "id" in e, e)
         assertEquals("\"Wi-Fi\" is a quick action, not a macro. Use run_action.", c.call("play_macro", "macro" to "Wi-Fi").error())
+        assertEquals("\"Wi-Fi\" is a quick action, not a macro. Use run_action.", c.call("play_macro", "macro" to "wi-fi").error())
         assertTrue(input.calls.isEmpty(), "nothing played")
     }
 

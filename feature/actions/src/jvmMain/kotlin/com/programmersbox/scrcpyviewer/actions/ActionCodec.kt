@@ -84,6 +84,14 @@ object ActionCodec {
         var macros = 0
         var others = 0
         val actions = list.mapIndexedNotNull { i, el ->
+            // A missing "type" is a broken file, not a newer app's kind: say where.
+            val obj = el as? JsonObject
+            if ((obj?.get("type") as? JsonPrimitive)?.isString != true) throw ActionFileException("Action ${i + 1}: missing \"type\"")
+            (obj["steps"] as? JsonArray)?.forEachIndexed { j, step ->
+                if (((step as? JsonObject)?.get("type") as? JsonPrimitive)?.isString != true) {
+                    throw ActionFileException("Action ${i + 1}, step ${j + 1}: missing \"type\"")
+                }
+            }
             try {
                 when (val a = json.decodeFromJsonElement(CustomAction.serializer(), el)) {
                     is StepsAction -> a.copy(steps = a.steps.map { it.clamped() })

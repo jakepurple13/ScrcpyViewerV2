@@ -184,7 +184,10 @@ private fun VideoArea(repro: OpenedRepro, timeline: ReproTimeline, frames: Map<P
     Box(Modifier.fillMaxSize().padding(8.dp).background(MaterialTheme.colorScheme.surfaceContainerLowest), contentAlignment = Alignment.Center) {
         if (repro.videos.isEmpty()) return@Box Text(NO_VIDEO, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val segment = timeline.segmentAt(timeline.playheadMs)
-            ?: return@Box Text("Reconnecting…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ?: return@Box Text(
+                if (timeline.cutShortAt(timeline.playheadMs)) "Video shortened to ${shortenedLabel(frames.values.firstOrNull()?.maxSeconds ?: 120)}" else "Reconnecting…",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         val source = frames[segment.path] ?: return@Box CircularProgressIndicator()
         val loaded by source.loaded.collectAsState()
         if (!loaded) return@Box CircularProgressIndicator()
@@ -234,3 +237,6 @@ private fun Panes(
         }
     }
 }
+
+/** [seconds] as the label's span: "2 min" for whole minutes, else "90 s". */
+internal fun shortenedLabel(seconds: Int): String = if (seconds % 60 == 0) "${seconds / 60} min" else "$seconds s"

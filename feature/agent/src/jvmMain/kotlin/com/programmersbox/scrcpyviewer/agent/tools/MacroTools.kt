@@ -124,7 +124,7 @@ private fun AgentToolsImpl.Call.findMacro(actions: List<CustomAction>): StepsAct
     if (found.size > 1) {
         throw BadArgs("${found.size} macros are named like \"${asked.take(CHIP_NAME)}\": pass one id (${found.joinToString { it.id }}).")
     }
-    actions.firstOrNull { it !is StepsAction && (it.id == asked || it.name == asked) }?.let {
+    actions.firstOrNull { it !is StepsAction && (it.id == asked || it.name.equals(asked, ignoreCase = true)) }?.let {
         throw BadArgs("\"${it.name}\" is a quick action, not a macro. Use run_action.")
     }
     val names = macros.joinToString { "\"${it.name}\"" }.ifEmpty { "none yet" }

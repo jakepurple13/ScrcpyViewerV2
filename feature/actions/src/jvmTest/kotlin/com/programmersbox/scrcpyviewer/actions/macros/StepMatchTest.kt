@@ -71,6 +71,15 @@ class StepMatchTest {
     @Test
     fun findTextContains() {
         val tree = screen(xmlNode("[0,100][1080,200]", text = "Added to cart ✓"))
-        assertNotNull(tree.findText("added to cart"))
+        assertNotNull(tree.findText("added to cart", SCREEN))
+    }
+
+    @Test
+    fun findTextIgnoresTextOffScreen() {
+        // A row scrolled below the display is in the dump but isn't showing.
+        val below = screen(xmlNode("[0,2400][1080,2500]", text = "Added to cart"))
+        assertNull(below.findText("Added", SCREEN))
+        val straddling = screen(xmlNode("[0,2300][1080,2500]", text = "Added to cart"))
+        assertNotNull(straddling.findText("Added", SCREEN))
     }
 }
