@@ -52,6 +52,15 @@ import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentPushCache
 import com.programmersbox.scrcpyviewer.agent.windowActivityFrom
 import com.programmersbox.scrcpyviewer.ui.devices.deviceTitle
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
+import com.programmersbox.scrcpyviewer.BuildInfo
+import com.programmersbox.scrcpyviewer.capture.InstallerCompanionSetup
+import com.programmersbox.scrcpyviewer.inspect.ScreenDumper
+import com.programmersbox.scrcpyviewer.inspect.UiAutomatorDumper
+import com.programmersbox.scrcpyviewer.inspect.live.AdbClientLiveAdb
+import com.programmersbox.scrcpyviewer.inspect.live.CompanionSetup
+import com.programmersbox.scrcpyviewer.inspect.live.LiveLayout
+import com.programmersbox.scrcpyviewer.inspect.live.PreferLiveDumper
+import com.programmersbox.scrcpyviewer.inspect.live.followDevices
 import com.programmersbox.scrcpyviewer.adb.DnsSdDiscovery
 import com.programmersbox.scrcpyviewer.adb.WirelessAdb
 import com.programmersbox.scrcpyviewer.adb.optionsKey
@@ -332,6 +341,41 @@ class AdbModule {
         return repair
     }
 
+    /**
+     * The companion's live layout, one connection per phone, kept in step with the device list. Off and unused unless
+     * the service is on for a phone.
+     */
+    @Singleton(createdAtStart = true)
+    fun liveLayout(client: AdbClient, tracker: DeviceTracker, settings: AppSettings, companion: CompanionSetup, scope: AppScope): LiveLayout {
+        // Looked up on first use, off the main thread: getLocalHost can wait seconds on DNS, and Koin starts on main.
+        val computer by lazy { runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrDefault("") }
+        return LiveLayout(
+            adb = AdbClientLiveAdb(client),
+            scope = scope,
+            computer = { computer },
+            offOnDisconnect = { settings.settings.value.liveLayoutOffOnDisconnect },
+            appVersion = com.programmersbox.scrcpyviewer.APP_VERSION,
+            companion = companion,
+        ).also { live ->
+            scope.followDevices(live, tracker.devices)
+            // Quitting leaves no forward on the phones.
+            Runtime.getRuntime().addShutdownHook(Thread(live::shutdownBlocking, "live-layout-shutdown"))
+        }
+    }
+
+    /** Every layout read in the app: live when the companion's service is on for the phone, else `uiautomator dump`. */
+    @Singleton
+    fun screenDumper(live: LiveLayout, client: AdbClient): ScreenDumper = PreferLiveDumper(live, UiAutomatorDumper(client::shell))
+
+    @Singleton
+    fun companionSetup(client: AdbClient, tools: BundledTools): CompanionSetup = InstallerCompanionSetup { serial ->
+        com.programmersbox.scrcpyviewer.capture.CompanionInstaller(
+            client, ShellRunner(client, serial), serial,
+            tools.companionApkOrNull ?: java.nio.file.Path.of("scrcpy-vwr-capture.apk"),
+            BuildInfo.COMPANION_VERSION_CODE.toInt(),
+        )
+    }
+
     /** The device selected on the Devices screen; Presets applies to it. Never an emulator still booting. */
     @Singleton(binds = [SelectedDevice::class])
     fun deviceSelection(tracker: DeviceTracker, launcher: EmulatorLauncher, scope: AppScope): DeviceSelection =
@@ -397,12 +441,13 @@ class AdbModule {
     @Singleton
     fun reproSaver(
         client: AdbClient,
+        dumper: ScreenDumper,
         saveDir: BugReportSaveDir,
         library: com.programmersbox.scrcpyviewer.repro.library.ReproLibrary,
     ): com.programmersbox.scrcpyviewer.repro.ReproSaver =
         // A save shows in the Repros tab at once, even while the tab is on screen.
         com.programmersbox.scrcpyviewer.repro.ReproSaver(
-            com.programmersbox.scrcpyviewer.repro.ReproReads(client::shell), saveDir.path.parent, onSaved = { library.refresh() },
+            com.programmersbox.scrcpyviewer.repro.ReproReads(client::shell, dump = dumper::dump), saveDir.path.parent, onSaved = { library.refresh() },
         )
 
     /** Repros saved without the sheet: auto-save on a crash, and the save_repro agent tool. */
@@ -506,8 +551,8 @@ class MirrorModule {
     fun openMirrors(mirrors: Lazy<MirrorController>): OpenMirrors = OpenMirrors { mirrors.value.open.value.keys }
 
     @Singleton
-    fun macroRunner(mirrors: Lazy<MirrorController>, adb: AdbClient): MacroRunner =
-        MacroRunner({ mirrors.value.open.value[it]?.stepInputOrNull() }, adb::shell)
+    fun macroRunner(mirrors: Lazy<MirrorController>, adb: AdbClient, dumper: ScreenDumper): MacroRunner =
+        MacroRunner({ mirrors.value.open.value[it]?.stepInputOrNull() }, adb::shell, dumper = dumper)
 
     @Singleton
     fun serverLauncher(client: AdbClient, tools: BundledTools): ServerLauncher = ServerLauncher(client, tools)
@@ -754,6 +799,7 @@ class AgentModule {
         inspectFindings: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings,
         macroRunner: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner,
         reproSaves: com.programmersbox.scrcpyviewer.repro.auto.ReproSaves,
+        dumper: ScreenDumper,
     ): AgentTools {
         val dbCache = dataDir.path.resolve(PhoneDeps.DB_CACHE)
         // db_query's private copies from the last run go at start, off the UI thread, as the Data tab's do.
@@ -785,6 +831,7 @@ class AgentModule {
                 inspectFindings = inspectFindings,
                 macros = macroRunner,
                 repros = reproSaves,
+                dumper = dumper,
             ),
             windows = windows,
             sessions = MirrorAgentSessions(mirrors, background) { serial -> deviceName(tracker, serial) },

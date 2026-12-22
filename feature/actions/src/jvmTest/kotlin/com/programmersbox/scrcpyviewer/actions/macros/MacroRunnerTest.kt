@@ -58,4 +58,15 @@ class MacroRunnerTest {
         stopped.cancel(); stopped.join()
         assertEquals(emptySet(), runner.playing.value)
     }
+
+    @Test
+    fun readsTheScreenThroughTheDumper(): Unit = runBlocking {
+        val asked = mutableListOf<String>()
+        val dumper = com.programmersbox.scrcpyviewer.inspect.ScreenDumper { asked += it; screenXml(xmlNode("[0,100][1080,200]", text = "Live")) }
+        val runner = MacroRunner({ null }, shell, dumper = dumper)
+        val result = runner.play("s1", listOf(WaitForText("Live", timeoutMs = 2_000)), PlayTiming.KeepMyTiming)
+        assertEquals(PlayResult.Done, result)
+        assertEquals("s1", asked.first())
+        assertTrue(commands.none { "uiautomator" in it }, commands.toString())
+    }
 }

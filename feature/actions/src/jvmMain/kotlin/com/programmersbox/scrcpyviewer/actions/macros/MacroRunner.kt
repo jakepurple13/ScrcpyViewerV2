@@ -1,7 +1,9 @@
 package com.programmersbox.scrcpyviewer.actions.macros
 
 import androidx.compose.ui.unit.IntSize
-import com.programmersbox.scrcpyviewer.inspect.UiAutomatorSource
+import com.programmersbox.scrcpyviewer.inspect.DumperSource
+import com.programmersbox.scrcpyviewer.inspect.ScreenDumper
+import com.programmersbox.scrcpyviewer.inspect.UiAutomatorDumper
 import com.programmersbox.scrcpyviewer.inspect.parseWmSize
 import com.programmersbox.scrcpyviewer.scrcpy.ScrcpySession
 import com.programmersbox.scrcpyviewer.ui.mirror.inspect.frameSignature
@@ -21,14 +23,15 @@ fun ScrcpySession.stepInputOrNull(): SessionStepInput? = if (!controlEnabled) nu
 
 /**
  * Plays macros on a phone: through its mirror session when one takes input ([sessionInput]), else over adb
- * ([shell]). The screen is read with `uiautomator dump` either way.
+ * ([shell]). The screen is read through [dumper] either way: the app's, live when the companion's service is on.
  */
 class MacroRunner(
     private val sessionInput: (serial: String) -> StepInput?,
     private val shell: suspend (serial: String, cmd: String) -> String,
     private val clock: () -> Long = System::currentTimeMillis,
+    dumper: ScreenDumper = UiAutomatorDumper(shell),
 ) {
-    private val source = UiAutomatorSource(shell)
+    private val source = DumperSource(dumper)
 
     private val _playing = MutableStateFlow<Set<String>>(emptySet())
 

@@ -16,6 +16,14 @@ class ReproReadsTest {
     private val commands = mutableListOf<String>()
 
     @Test
+    fun layoutComesFromTheDumper() = runBlocking {
+        val xml = "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\"></hierarchy>"
+        val reads = ReproReads({ _, cmd -> commands += cmd; "" }, { 0 }, dump = { xml })
+        assertEquals(xml, reads.layout("S"))
+        assertTrue(commands.isEmpty(), commands.toString())
+    }
+
+    @Test
     fun offsetIsHalfTheRoundTrip() = runBlocking {
         val clock = ArrayDeque(listOf(1_000L, 1_040L))
         val reads = ReproReads({ _, _ -> "5020\n" }, { clock.removeFirst() })

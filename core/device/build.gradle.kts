@@ -22,6 +22,8 @@ kotlin {
     sourceSets {
         jvmMain.dependencies {
             implementation(project(":core:common"))
+            // The live layout channel to the companion.
+            implementation(project(":capture-protocol"))
             implementation(libs.kotlinx.serialization.json)
             // Only icon and resource parsing is used: the signing parts (BouncyCastle) and annotations stay out.
             implementation("net.dongliu:apk-parser:${libs.versions.apk.parser.get()}") {
@@ -38,8 +40,6 @@ kotlin {
         jvmTest.dependencies {
             // The H.264 sample and its loader, shared with the repro tests.
             implementation(project(":core:testing"))
-            // The companion's live-layout XML writer, to check it reads like uiautomator's.
-            implementation(project(":capture-protocol"))
         }
     }
 }

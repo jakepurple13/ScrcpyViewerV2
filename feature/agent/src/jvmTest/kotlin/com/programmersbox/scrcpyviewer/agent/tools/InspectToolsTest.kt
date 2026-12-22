@@ -77,13 +77,28 @@ class InspectToolsTest {
         "dumpsys meminfo" to meminfo,
     )
 
-    private suspend fun client(adb: FakeAgentAdb, devices: List<Device> = listOf(device), settings: AgentSettings? = null) = AgentHarness(
+    private suspend fun client(
+        adb: FakeAgentAdb,
+        devices: List<Device> = listOf(device),
+        settings: AgentSettings? = null,
+        dumper: com.programmersbox.scrcpyviewer.inspect.ScreenDumper? = null,
+    ) = AgentHarness(
         PhoneDeps(
             adb, { devices }, null, { Path.of("") }, { Path.of("") }, { emptyList() }, LogcatBuffers { null },
-            inspectFindings = findings,
+            inspectFindings = findings, dumper = dumper,
         ),
         settings,
     ).also { harness = it }.let { it.connect(it.start(), "claude-code") }
+
+    @Test
+    fun accessibilityCheckReadsThroughTheDumper(): Unit = runBlocking {
+        val adb = a11yAdb()
+        val asked = mutableListOf<String>()
+        val r = client(adb, dumper = { asked += it; dump }).call("check_accessibility", "serial" to "serial").ok().obj
+        assertEquals("com.example.app", r["app"]!!.jsonPrimitive.content)
+        assertEquals(listOf("serial"), asked)
+        assertTrue(adb.commands.none { "uiautomator" in it }, adb.commands.toString())
+    }
 
     @Test
     fun checkAccessibilityListsIssues(): Unit = runBlocking {

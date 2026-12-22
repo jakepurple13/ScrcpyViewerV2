@@ -1,0 +1,185 @@
+package com.programmersbox.scrcpyviewer.inspect.live
+
+import com.programmersbox.scrcpyviewer.capture.protocol.LayoutMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class LiveLayoutTest {
+    private val phone = FakeLayoutPhone()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private fun live(readTimeoutMs: Long = LIVE_READ_TIMEOUT_MS) = LiveLayout(
+        adb = phone, scope = scope, computer = { "Studio Mac" }, offOnDisconnect = { true }, appVersion = "1.35.0",
+        readTimeoutMs = readTimeoutMs,
+    )
+
+    @AfterTest
+    fun tearDown() {
+        scope.cancel()
+        phone.close()
+    }
+
+    private fun timed(block: suspend () -> Unit): Long {
+        val start = System.nanoTime()
+        runBlocking { block() }
+        return (System.nanoTime() - start) / 1_000_000
+    }
+
+    @Test
+    fun shutdownRemovesEveryForwardBeforeItReturns(): Unit = runBlocking {
+        val l = live()
+        assertTrue(l.probe("A"))
+        assertTrue(l.probe("B"))
+        // The app scope is already cancelled at exit: nothing launched there would run.
+        scope.cancel()
+        l.shutdownBlocking()
+        assertEquals(2, phone.removed.size, phone.removed.toString())
+        assertEquals(LiveState.Off, l.state("A"))
+    }
+
+    @Test
+    fun aReadThatTimesOutDropsTheConnection(): Unit = runBlocking {
+        phone.answer = { null }
+        val l = live(readTimeoutMs = 300)
+        assertTrue(l.probe("S"))
+        assertNull(l.dump("S"))
+        assertEquals(LiveState.Off, l.state("S"), "a hung reader would add its timeout to every later read")
+        val start = System.nanoTime()
+        assertNull(l.dump("S"))
+        assertTrue((System.nanoTime() - start) / 1_000_000 < 100, "the next read goes straight to the fallback")
+        assertEquals(1, phone.dumps.size)
+    }
+
+    @Test
+    fun aHelloFromAnAppThatIsNotOurServiceIsIgnored(): Unit = runBlocking {
+        // Another app holds the socket name while our service is off: it says Hello, but the setting doesn't list us.
+        phone.shellAnswer = { if (it.startsWith("settings get")) "com.google.android.marvin.talkback/.TalkBackService" else "" }
+        val l = live()
+        assertFalse(l.probe("S"))
+        assertEquals(LiveState.Off, l.state("S"))
+        assertTrue(phone.hellos.isEmpty(), "never connected to it")
+    }
+
+    @Test
+    fun theComputerNameIsReadOffTheCallersThread(): Unit = runBlocking {
+        val caller = Thread.currentThread()
+        var readOn: Thread? = null
+        val l = LiveLayout(phone, scope, { readOn = Thread.currentThread(); "Mac" }, { true }, "1.35.0")
+        assertTrue(l.probe("S"))
+        assertTrue(readOn != null && readOn !== caller, "a slow host name lookup must not block the caller (the UI thread at start)")
+    }
+
+    @Test
+    fun probeTurnsOnWhenThePhoneSaysHello(): Unit = runBlocking {
+        val l = live()
+        assertTrue(l.probe("S"))
+        assertIs<LiveState.On>(l.state("S"))
+    }
+
+    @Test
+    fun probeOfASilentSocketStaysOffWithin3s() {
+        phone.sayHello = false
+        phone.silent = true
+        val l = live()
+        val ms = timed { assertFalse(l.probe("S")) }
+        assertTrue(ms < 4_000, "took $ms ms")
+        assertEquals(LiveState.Off, l.state("S"))
+        runBlocking { withTimeout(2_000) { while (phone.removed.isEmpty()) kotlinx.coroutines.delay(20) } }
+    }
+
+    @Test
+    fun probeWithTheServiceOffAnswersAtOnce() {
+        // adb accepts the forward, then closes it: no 3 s wait.
+        phone.sayHello = false
+        val l = live()
+        val ms = timed { assertFalse(l.probe("S")) }
+        assertTrue(ms < 1_000, "took $ms ms")
+    }
+
+    @Test
+    fun helloCarriesComputerAndFlag(): Unit = runBlocking {
+        live().probe("S")
+        assertEquals(LayoutMessage.Hello("1.35.0", "Studio Mac", offOnDisconnect = true), phone.hellos.single())
+    }
+
+    @Test
+    fun dumpReturnsTheXml(): Unit = runBlocking {
+        val l = live()
+        l.probe("S")
+        assertEquals(FakeLayoutPhone.XML, l.dump("S"))
+        val on = assertIs<LiveState.On>(l.state("S"))
+        assertEquals(1, on.reads)
+        assertTrue(on.lastReadMs != null)
+    }
+
+    @Test
+    fun dumpFailedGivesNull(): Unit = runBlocking {
+        phone.answer = { LayoutMessage.DumpFailed(it.id, "null root node") }
+        val l = live()
+        l.probe("S")
+        assertNull(l.dump("S"))
+        assertIs<LiveState.On>(l.state("S"))
+    }
+
+    @Test
+    fun concurrentReadsGetTheirOwnAnswers(): Unit = runBlocking {
+        phone.holdDumps = 2
+        phone.answer = { LayoutMessage.DumpResult(it.id, "xml ${it.id}") }
+        val l = live()
+        l.probe("S")
+        val a = async { l.dump("S") }
+        val b = async { l.dump("S") }
+        val got = listOf(a.await(), b.await())
+        val ids = phone.dumps.map { it.id }
+        assertEquals(ids.map { "xml $it" }.toSet(), got.toSet())
+        assertTrue(got[0] != got[1])
+    }
+
+    @Test
+    fun aConnectionThatDiesMidReadFallsBackWithin3s() {
+        phone.answer = { phone.drop(); null }
+        val l = live()
+        runBlocking { l.probe("S") }
+        val ms = timed { assertNull(l.dump("S")) }
+        assertTrue(ms < 4_000, "took $ms ms")
+        runBlocking { withTimeout(2_000) { l.states.first { it["S"] == null || it["S"] == LiveState.Off } } }
+        runBlocking { withTimeout(2_000) { while (phone.removed.isEmpty()) kotlinx.coroutines.delay(20) } }
+    }
+
+    @Test
+    fun aPhoneThatNeverAnswersAReadTimesOut() {
+        phone.answer = { null }
+        val l = live(readTimeoutMs = 300)
+        runBlocking { l.probe("S") }
+        val ms = timed { assertNull(l.dump("S")) }
+        assertTrue(ms in 250..2_000, "took $ms ms")
+    }
+
+    @Test
+    fun changesAreRouted(): Unit = runBlocking {
+        val l = live()
+        l.probe("S")
+        val next = async { withTimeout(2_000) { l.changes("S").first() } }
+        kotlinx.coroutines.delay(100)
+        phone.sendChanged(1234)
+        assertEquals(1234, next.await())
+    }
+
+    @Test
+    fun dumpWhenOffSendsNothing(): Unit = runBlocking {
+        assertNull(live().dump("S"))
+        assertTrue(phone.dumps.isEmpty())
+    }
+}
