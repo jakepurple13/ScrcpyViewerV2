@@ -111,9 +111,9 @@ working without it; turning it on only makes things better.
   3. No answer: re-read the setting. If our entry is gone or the service never bound, the phone blocked it (a device
      policy's permitted-services list, or an OEM restriction): state `Blocked`.
   - `turnOff`: remove only our entry (and leave `accessibility_enabled` as it is).
-  - Opening the setting on the phone for `Blocked`:
-    `am start -a android.settings.ACCESSIBILITY_DETAILS_SETTINGS -d package:<companion>` falling back to
-    `android.settings.ACCESSIBILITY_SETTINGS`. The desktop then polls the socket every second until On or the user
+  - Opening the setting on the phone for `Blocked`: `am start -a android.settings.ACCESSIBILITY_SETTINGS`. (The
+    service's own page, `ACCESSIBILITY_DETAILS_SETTINGS`, needs `OPEN_ACCESSIBILITY_DETAILS_SETTINGS`, which neither
+    adb nor the companion holds; found in PR1.) The desktop then polls the socket every second until On or the user
     cancels.
 - Detecting a service turned on from the phone: when a mirror window opens, and while Inspect is shown, try the
   socket once (cheap: an adb forward plus one connect); if it answers, state On without a click.
