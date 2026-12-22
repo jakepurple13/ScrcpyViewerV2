@@ -17,6 +17,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.sample
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /** The Inspect tab's tools, in segment order. [chipName] is how the title-bar chip names one that is on. */
 enum class InspectTool(val label: String, val chipName: String) {
@@ -39,13 +43,17 @@ sealed interface LayoutRead {
     data class Failed(val reason: String, val last: ScreenTree?) : LayoutRead
 }
 
-/** Least time from one read's end to the next start. */
+/** Least time from one read's end to the next start, without live layout. */
 private const val READ_GAP_MS = 1_000L
+
+/** Live layout's change notices are gathered this long before a read. */
+const val LIVE_DEBOUNCE_MS = 100L
 
 /**
  * One mirror window's Inspect tab. Every tool starts off and is never remembered; minimizing the window turns them all
  * off. Layout reads [serial]'s tree from [source] when it turns on, then once per [onScreenChanged], at least
  * [READ_GAP_MS] after the last read ended, one at a time, never while frozen. [shell] runs `wm density` and `wm size`.
+ * While [live] layout is on for the phone, its change notices drive the reads instead, with no gap.
  */
 class InspectState(
     val serial: String,
@@ -55,12 +63,14 @@ class InspectState(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     /** The phone's name, for the accessibility export ("Pixel 8"). */
     val deviceName: () -> String = { serial },
-    wallClock: () -> Long = { System.currentTimeMillis() },
+    private val wallClock: () -> Long = { System.currentTimeMillis() },
     work: kotlin.coroutines.CoroutineContext = kotlinx.coroutines.Dispatchers.Default,
     /** Shows a short message in the window (Save's result). */
     val notify: (String) -> Unit = {},
     /** Agents' accessibility checks, app-wide: this window shows its phone's. */
     findings: InspectFindings = InspectFindings(),
+    /** Live layout for this phone; null keeps snapshot reads only. */
+    val live: com.programmersbox.scrcpyviewer.ui.mirror.inspect.live.LiveLayoutState? = null,
 ) {
     /** The Performance tool. */
     val perf: PerfState = PerfState(scope, shell, clock)
@@ -118,6 +128,15 @@ class InspectState(
         findings = findings,
     )
 
+    private val _lastReadAt = MutableStateFlow<Long?>(null)
+
+    /** When the last read finished (wall clock ms), ready or failed. */
+    val lastReadAt: StateFlow<Long?> = _lastReadAt.asStateFlow()
+
+    private fun isLive() = live?.control?.state?.value is com.programmersbox.scrcpyviewer.inspect.live.LiveState.On
+
+    private fun gapMs() = if (isLive()) 0L else READ_GAP_MS
+
     private var loop: Job? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var lastEnd = Long.MIN_VALUE / 2
@@ -146,6 +165,8 @@ class InspectState(
     fun onScreenChanged(sizeChanged: Boolean) {
         a11y.onScreenChanged(sizeChanged)
         if (InspectTool.Layout !in _on.value) return
+        // While live, the phone's own change notices say when to read; a rotation still reads at once.
+        if (!sizeChanged && isLive()) return
         // A rotation makes the shown tree stale even while frozen: its boxes would sit in the wrong places.
         if (sizeChanged) {
             generation++
@@ -169,12 +190,14 @@ class InspectState(
     private fun startLayout() {
         if (loop?.isActive == true) return
         wake.trySend(Unit)
+        live?.onShown()
         loop = scope.launch {
+            live?.let { l -> launch { followLive(l) } }
             if (_density.value == null) _density.value = readOrNull("wm density")?.let(::parseWmDensity)
             if (_screenSize.value == null) _screenSize.value = readOrNull("wm size")?.let(::parseWmSize)
             for (signal in wake) {
                 if (_frozen.value) continue
-                val wait = lastEnd + READ_GAP_MS - clock()
+                val wait = lastEnd + gapMs() - clock()
                 if (wait > 0) delay(wait)
                 if (_frozen.value) continue
                 // Changes that came while waiting are this read's: only one during the read asks for another.
@@ -193,6 +216,7 @@ class InspectState(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: TreeReadException) {
+                    live?.onSnapshotFailed(e.reason)
                     LayoutRead.Failed(e.reason, current)
                 } catch (e: Exception) {
                     LayoutRead.Failed(e.message ?: "Couldn't reach the phone", current)
@@ -200,15 +224,40 @@ class InspectState(
                 lastEnd = clock()
                 // The screen rotated during the read: this is the old screen's tree, and a new read is already asked for.
                 if (started != generation) continue
+                _lastReadAt.value = wallClock()
                 _layout.value = result
             }
         }
+    }
+
+    /**
+     * While [l] is On, change notices wake reads, at most one per [LIVE_DEBOUNCE_MS] (sampled, not debounced: a screen
+     * that never stops sends a notice every 100 ms and must still read). Going On reads at once.
+     */
+    @OptIn(kotlinx.coroutines.FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private suspend fun followLive(l: com.programmersbox.scrcpyviewer.ui.mirror.inspect.live.LiveLayoutState) {
+        var wasOff = false
+        l.control.state
+            .map { it is com.programmersbox.scrcpyviewer.inspect.live.LiveState.On }
+            .distinctUntilChanged()
+            .collectLatest { on ->
+                if (!on) {
+                    wasOff = true
+                    return@collectLatest
+                }
+                // Off to On: replace the snapshot tree now. Already On when Layout turned on: its first read covers it.
+                if (wasOff && !_frozen.value) wake.trySend(Unit)
+                l.control.changes().sample(LIVE_DEBOUNCE_MS).collect { if (!_frozen.value) wake.trySend(Unit) }
+            }
     }
 
     private fun stopLayout() {
         // Cancelling drops a read in flight: its result never lands.
         loop?.cancel()
         loop = null
+        // A card or menu left open would come back when Layout turns on again.
+        live?.closeSheet()
+        live?.menuOpen?.value = false
         current = null
         hovered.value = null
         picked.value = null

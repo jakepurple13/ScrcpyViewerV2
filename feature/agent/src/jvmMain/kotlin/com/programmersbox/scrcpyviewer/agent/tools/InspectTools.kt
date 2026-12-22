@@ -8,7 +8,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.schema
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
 import com.programmersbox.scrcpyviewer.inspect.TreeReadException
-import com.programmersbox.scrcpyviewer.inspect.UiAutomatorSource
+import com.programmersbox.scrcpyviewer.inspect.DumperSource
 import com.programmersbox.scrcpyviewer.inspect.parseWmDensity
 import com.programmersbox.scrcpyviewer.ui.mirror.inspect.A11yRun
 import com.programmersbox.scrcpyviewer.ui.mirror.inspect.IssueKind
@@ -61,7 +61,7 @@ internal fun AgentToolsImpl.inspectTools(reg: AgentToolsImpl.Registrar) {
     ) {
         val serial = phoneSerial()
         val tree = try {
-            UiAutomatorSource({ s, cmd -> phone.adb.shell(s, cmd) }).read(serial)
+            DumperSource(phone.screenDumper()).read(serial)
         } catch (e: TreeReadException) {
             return@tool AgentToolsImpl.Reply.Error(e.reason, "$serial · no layout")
         }

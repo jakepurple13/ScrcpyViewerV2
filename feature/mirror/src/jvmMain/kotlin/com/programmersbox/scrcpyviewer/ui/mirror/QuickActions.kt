@@ -983,10 +983,21 @@ fun rememberQuickActions(
             send = runner?.let { com.programmersbox.scrcpyviewer.ui.mirror.send.SendState(serial, com.programmersbox.scrcpyviewer.send.SendRunner(it), sendStore, scope, apps = { apps.listed }) },
             inspect = adb?.let { client ->
                 com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState(
-                    serial, com.programmersbox.scrcpyviewer.inspect.UiAutomatorSource(client::shell), scope, { cmd -> client.shell(serial, cmd) },
+                    serial, com.programmersbox.scrcpyviewer.inspect.DumperSource(koin.get<com.programmersbox.scrcpyviewer.inspect.ScreenDumper>()), scope, { cmd -> client.shell(serial, cmd) },
                     deviceName = { currentTitle },
                     notify = { msg -> currentNotify(msg) },
                     findings = inspectFindings,
+                    live = com.programmersbox.scrcpyviewer.ui.mirror.inspect.live.LiveLayoutState(
+                        com.programmersbox.scrcpyviewer.ui.mirror.inspect.live.liveControl(
+                            serial,
+                            koin.get<com.programmersbox.scrcpyviewer.inspect.live.LiveLayout>(),
+                            koin.get<com.programmersbox.scrcpyviewer.inspect.live.CompanionSetup>(),
+                            koin.get<com.programmersbox.scrcpyviewer.state.AppSettings>(),
+                            koin.get<com.programmersbox.scrcpyviewer.adb.DeviceTracker>().devices,
+                        ),
+                        scope,
+                    // Opening the mirror finds a service turned on from the phone (rate-limited).
+                    ).also { it.onShown() },
                 )
             },
             runMany = koin.getOrNull<com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation>(),
@@ -1002,7 +1013,7 @@ fun rememberQuickActions(
                             signature = { s.frames.value?.let(::frameSignature) },
                             frameSize = { s.frameSize.value },
                             display = { macroRunner.displaySize(serial) },
-                            tree = com.programmersbox.scrcpyviewer.inspect.UiAutomatorSource(client::shell),
+                            tree = com.programmersbox.scrcpyviewer.inspect.DumperSource(koin.get<com.programmersbox.scrcpyviewer.inspect.ScreenDumper>()),
                             serial = serial,
                             uhidMouse = s.controlEnabled && e["mouse"] == "uhid",
                             uhidKeyboard = s.controlEnabled && e["keyboard"] == "uhid",

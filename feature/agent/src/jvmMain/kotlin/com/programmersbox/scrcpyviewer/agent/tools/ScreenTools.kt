@@ -5,7 +5,6 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.schema
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
-import com.programmersbox.scrcpyviewer.inspect.uiDumpCommand
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -61,9 +60,9 @@ internal suspend fun AgentToolsImpl.textFieldFocused(serial: String): Boolean? =
     null
 }
 
-/** [serial]'s `uiautomator dump`, checked to parse: [IllegalStateException] with the agent's message when it doesn't. */
+/** [serial]'s screen (live when on, else `uiautomator dump`), checked to parse: [IllegalStateException] with the agent's message when it doesn't. */
 private suspend fun AgentToolsImpl.dumpScreen(serial: String): String {
-    val dump = phone.adb.shell(serial, uiDumpCommand())
+    val dump = phone.screenDumper().dump(serial)
     if ("<hierarchy" !in dump) throw IllegalStateException(DUMP_FAILED)
     val start = listOf(dump.indexOf("<?xml"), dump.indexOf("<hierarchy")).filter { it >= 0 }.min()
     return dump.substring(start)

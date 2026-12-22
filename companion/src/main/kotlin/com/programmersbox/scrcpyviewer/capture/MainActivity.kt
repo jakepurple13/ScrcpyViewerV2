@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.capture
 
 import android.content.ContentValues
 import android.content.Intent
+import com.programmersbox.scrcpyviewer.capture.layout.LayoutStatusHolder
 import android.net.Uri
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
@@ -71,6 +72,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             CaptureTheme {
                 val state by CaptureStateHolder.state.collectAsState()
+                val layout by LayoutStatusHolder.status.collectAsState()
                 var showHelp by rememberSaveable { mutableStateOf(false) }
                 BackHandler(enabled = showHelp) { showHelp = false }
                 val labels = remember { HashMap<String, String>() }
@@ -100,6 +102,8 @@ class MainActivity : ComponentActivity() {
                                         startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName")))
                                     },
                                     version = versionName(),
+                                    layout = layout,
+                                    onOpenLayoutSettings = ::openLayoutSettings,
                                 )
                             }
                         }
@@ -134,6 +138,14 @@ class MainActivity : ComponentActivity() {
             })
             start()
         }
+    }
+
+    /**
+     * Android's Accessibility settings, where live layout is turned on or off. Not the service's own page: that action
+     * needs a permission only system apps hold.
+     */
+    private fun openLayoutSettings() {
+        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
     }
 
     private fun versionName(): String =

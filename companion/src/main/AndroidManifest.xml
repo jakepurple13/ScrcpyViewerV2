@@ -52,5 +52,19 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="VPN that sends the chosen apps' network traffic to Scrcpy Vwr on the connected computer for debugging" />
         </service>
+
+        <!-- Live layout: optional; reads the screen for Scrcpy Vwr on the computer, only when it asks. -->
+        <service
+            android:name=".layout.LayoutService"
+            android:exported="true"
+            android:label="Scrcpy Vwr live layout"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/layout_service" />
+        </service>
     </application>
 </manifest>

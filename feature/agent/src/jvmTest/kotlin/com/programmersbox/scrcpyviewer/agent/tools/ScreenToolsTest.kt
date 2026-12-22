@@ -31,10 +31,23 @@ class ScreenToolsTest {
     private val device = Device("serial", DeviceState.Device, "device", "Pixel", "p", 1, false)
     private val dump = checkNotNull(javaClass.getResource("/agent/window_dump.xml")).readText()
 
-    private fun harness(adb: FakeAgentAdb, settings: AgentSettings? = null) = AgentHarness(
-        PhoneDeps(adb, { listOf(device) }, null, { Path.of("") }, { Path.of("") }, { emptyList() }, LogcatBuffers { null }),
+    private fun harness(
+        adb: FakeAgentAdb,
+        settings: AgentSettings? = null,
+        dumper: com.programmersbox.scrcpyviewer.inspect.ScreenDumper? = null,
+    ) = AgentHarness(
+        PhoneDeps(adb, { listOf(device) }, null, { Path.of("") }, { Path.of("") }, { emptyList() }, LogcatBuffers { null }, dumper = dumper),
         settings,
     ).also { harness = it }
+
+    @Test
+    fun uiTreeComesFromTheDumper(): Unit = runBlocking {
+        val adb = FakeAgentAdb()
+        val h = harness(adb, dumper = { dump })
+        val r = h.connect(h.start(), "claude-code").call("ui_tree", "serial" to "serial").ok().obj
+        assertEquals("5", r["count"]!!.jsonPrimitive.content)
+        assertTrue(adb.commands.none { "uiautomator" in it }, adb.commands.toString())
+    }
 
     @Test
     fun uiTreeReadsTheScreen(): Unit = runBlocking {

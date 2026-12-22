@@ -139,10 +139,10 @@ class MacrosTabTest {
             val s = state()
             val d = scene(s, w)
             d.click("Record a macro")
-            until(d, "recording") { s.screen.value is MacrosScreen.Recording }
-            assertNotNull(d.node("Waiting for your first tap…"), "$w: empty")
+            // The tab gets the state through collectAsState, a moment after the state flow: wait on the scene itself.
+            until(d, "$w: recording shown") { d.node("Waiting for your first tap…") != null }
+            until(what = "$w: recorder listening") { sent.subscriptionCount.value == 1 }
             runBlocking {
-                kotlinx.coroutines.delay(300)
                 sent.emit(ControlMessage.InjectTouch(0, -1, Position(270, 500, 540, 1170), 1f, 0, 0))
                 sent.emit(ControlMessage.InjectTouch(1, -1, Position(270, 500, 540, 1170), 0f, 0, 0))
             }
@@ -151,6 +151,7 @@ class MacrosTabTest {
             d.inside("Stop and review", w)
             d.notSqueezed(w)
             s.stopRecording()
+            until(what = "$w: recorder gone") { sent.subscriptionCount.value == 0 }
         }
     }
 
@@ -197,6 +198,12 @@ class MacrosTabTest {
     }
 
     @Test
+    @com.programmersbox.scrcpyviewer.Flaky(
+        reason = "The same race as playingListFollowsTheCurrentStep: MacrosState plays on Dispatchers.Default, so step " +
+            "changes land while the test thread renders the scene, and Compose threw 'performMeasureAndLayout called " +
+            "during measure layout' on Windows CI (run 51156766300, PR #229)",
+        retries = 1,
+    )
     fun playingShowsProgress() {
         store.upsert(macro("m", "Three waits", WaitFor(400), WaitFor(400), WaitFor(400)))
         val s = state()
@@ -285,6 +292,7 @@ class MacrosTabTest {
         until(d, "first time") { s.screen.value == MacrosScreen.FirstTime }
         s.record()
         until(d, "recording") { s.screen.value is MacrosScreen.Recording }
+        until(d, "recording shown") { d.node("Stop and review") != null }
         repeat(30) { s.addWait("marker $it") }
         until(d, "30 steps") { (s.screen.value as? MacrosScreen.Recording)?.recording?.steps?.value?.size == 30 }
         d.frames(30)
@@ -321,6 +329,7 @@ class MacrosTabTest {
         until(d, "first time") { s.screen.value == MacrosScreen.FirstTime }
         s.record()
         until(d, "recording") { s.screen.value is MacrosScreen.Recording }
+        until(d, "recording shown") { d.node("Stop and review") != null }
         d.click("Add a wait")
         // The buttons sit under the field: they move down as far as the field takes, at once.
         val first = assertNotNull(d.node("Stop and review")).boundsInRoot.top

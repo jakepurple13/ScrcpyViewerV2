@@ -1,6 +1,9 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.inspect
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.dp
@@ -223,5 +226,31 @@ class InspectTabTest {
         assertNotNull(d.node("boom"), "still fading out")
         d.frames(60)
         assertNull(d.node("boom"), "gone once settled")
+    }
+
+    @Test
+    fun aShortPanelScrollsToThePickedViewsDetails() {
+        // The tab is taller than a short panel: it scrolls as a whole, so the details card's last row can be reached.
+        val s = state()
+        ready(s)
+        s.picked.value = add
+        val height = 400
+        val d = helpScene(420, height) {
+            Column(Modifier.fillMaxSize()) { InspectTab(s, 420.dp, motion = false, onTap = {}, onCopy = {}) }
+        }.also { it.frames(5) }
+        val row = { assertNotNull(d.node("Package"), "the details' last row") }
+        assertTrue(row().positionInRoot.y > height, "starts below the fold: ${row().positionInRoot.y}")
+        val scroller = assertNotNull(
+            d.nodes().firstOrNull {
+                it.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) != null &&
+                    it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange)?.let { r -> r.maxValue() > 0f && r.maxValue() < 10_000f } == true &&
+                    it.boundsInRoot.height >= height - 40
+            },
+            "a vertical scroll over the whole tab",
+        )
+        scroller.config[androidx.compose.ui.semantics.SemanticsActions.ScrollBy].action?.invoke(0f, 10_000f)
+        d.frames(5)
+        val r = row()
+        assertTrue(r.positionInRoot.y + r.size.height <= height + 0.5f, "Package reachable: ends at ${r.positionInRoot.y + r.size.height}")
     }
 }

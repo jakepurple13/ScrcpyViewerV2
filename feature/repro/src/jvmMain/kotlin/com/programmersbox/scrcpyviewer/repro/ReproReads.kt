@@ -35,6 +35,8 @@ class ReproReads(
     private val shell: suspend (serial: String, cmd: String) -> String,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val timeoutMs: Long = READ_TIMEOUT_MS,
+    /** The screen's layout: the app's dumper, live when the companion's service is on. */
+    private val dump: suspend (serial: String) -> String = { shell(it, uiDumpCommand()) },
 ) {
     /**
      * How long the log may take: three times a small read, because over Remote ADB a big `logcat -d` (a few MB) takes
@@ -75,7 +77,7 @@ class ReproReads(
     }
 
     /** One `uiautomator dump` of the screen, as XML. */
-    suspend fun layout(serial: String): String? = shell(serial, uiDumpCommand()).takeIf { it.trimStart().startsWith("<?xml") || it.trimStart().startsWith("<hierarchy") }
+    suspend fun layout(serial: String): String? = dump(serial).takeIf { it.trimStart().startsWith("<?xml") || it.trimStart().startsWith("<hierarchy") }
 
     /** Model, Android version, the app on screen and its version, screen size, language and serial, as JSON. */
     suspend fun device(serial: String): String? {

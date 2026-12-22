@@ -54,6 +54,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.programmersbox.scrcpyviewer.capture.CaptureState
+import com.programmersbox.scrcpyviewer.capture.layout.LayoutStatus
+import com.programmersbox.scrcpyviewer.capture.layout.layoutCardText
 
 // Material path data, same glyphs as the approved mockup.
 private const val EYE = "M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"
@@ -109,6 +111,8 @@ fun CaptureHome(
     onUninstall: () -> Unit,
     version: String,
     modifier: Modifier = Modifier,
+    layout: LayoutStatus = LayoutStatus.Off,
+    onOpenLayoutSettings: () -> Unit = {},
 ) {
     val latest by rememberUpdatedState(state)
     Column(
@@ -136,6 +140,8 @@ fun CaptureHome(
                 }
             }
         }
+        Section("Live layout")
+        Card { LayoutRow(layout, onOpenLayoutSettings) }
         Section("HTTPS")
         Card { CertRow(certState, onOpenCertHelp) }
         Section("About")
@@ -307,6 +313,45 @@ private fun AnimatedCount(count: Int) {
             fontFamily = FontFamily.Monospace,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** Whether live layout is on; the row opens Android's Accessibility settings, where it's turned on or off. */
+@Composable
+private fun LayoutRow(status: LayoutStatus, onOpenSettings: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onOpenSettings).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AnimatedContent(
+            targetState = status,
+            transitionSpec = { stateTransition() },
+            // Keyed by what the card says: the computer's name arriving, or the tick changing, slides like a state change.
+            contentKey = { layoutCardText(it) },
+            modifier = Modifier.weight(1f),
+            label = "layout",
+        ) { shown ->
+            val (tag, detail) = layoutCardText(shown)
+            val on = shown is LayoutStatus.On
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (on) "Reading layouts live" else "Open accessibility settings",
+                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                    )
+                    Text(detail, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                }
+                val (bg, fg) = if (on) scheme.primaryContainer to scheme.onPrimaryContainer
+                else scheme.surfaceContainerHighest to scheme.onSurfaceVariant
+                Text(
+                    tag,
+                    Modifier.clip(RoundedCornerShape(50)).background(bg).padding(horizontal = 10.dp, vertical = 4.dp),
+                    color = fg, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
     }
 }
 
