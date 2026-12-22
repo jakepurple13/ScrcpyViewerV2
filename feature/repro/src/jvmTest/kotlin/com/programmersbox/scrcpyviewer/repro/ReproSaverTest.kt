@@ -95,7 +95,8 @@ class ReproSaverTest {
 
     @Test
     fun aSlowLogcatStillMakesItIn() = runBlocking {
-        val slow = ReproReads({ _, cmd -> if (cmd.startsWith("logcat")) { kotlinx.coroutines.delay(150); "  1000.700  1  1 I T: hi\n" } else "1001000" }, { 1_001_000 }, timeoutMs = 80)
+        // Slower than a small read (200 ms), well inside the log's own allowance (600 ms): a slow runner has room.
+        val slow = ReproReads({ _, cmd -> if (cmd.startsWith("logcat")) { kotlinx.coroutines.delay(300); "  1000.700  1  1 I T: hi\n" } else "1001000" }, { 1_001_000 }, timeoutMs = 200)
         val s = ReproSaver(slow, dir, video = { _, _, _, _, out: Path -> out.writeText("mp4"); true }, appVersion = "1.0", now = { LocalDateTime.of(2026, 12, 21, 12, 33) })
         val saved = s.saveDetailed("S", "Pixel 8", snap, setOf(ReproPart.Logcat), null, ReproSettings(), exchanges = null, screenshot = null)
         assertEquals(setOf(ReproPart.Logcat), saved.parts, saved.skipped.toString())
