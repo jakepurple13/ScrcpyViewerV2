@@ -1,0 +1,1555 @@
+Activity Resolver Table:
+  Full MIME Types:
+      vnd.android.cursor.item/telephony-carrier:
+        fdf2b6b com.android.settings/.Settings$ApnEditorActivity filter 10246c8
+          Action: "android.intent.action.VIEW"
+          Action: "android.intent.action.EDIT"
+          Category: "android.intent.category.DEFAULT"
+          StaticType: "vnd.android.cursor.item/telephony-carrier"
+      vnd.android.document/root:
+        9c6ade5 com.android.settings/.Settings$PublicVolumeSettingsActivity filter 6b200ba
+          Action: "android.provider.action.DOCUMENT_ROOT_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "content"
+          Authority: "com.android.externalstorage.documents": -1
+          StaticType: "vnd.android.document/root"
+      vnd.android.cursor.dir/telephony-carrier:
+        fdf2b6b com.android.settings/.Settings$ApnEditorActivity filter 6394361
+          Action: "android.intent.action.INSERT"
+          Category: "android.intent.category.DEFAULT"
+          StaticType: "vnd.android.cursor.dir/telephony-carrier"
+
+  Base MIME Types:
+      vnd.android.document:
+        9c6ade5 com.android.settings/.Settings$PublicVolumeSettingsActivity filter 6b200ba
+          Action: "android.provider.action.DOCUMENT_ROOT_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "content"
+          Authority: "com.android.externalstorage.documents": -1
+          StaticType: "vnd.android.document/root"
+      vnd.android.cursor.dir:
+        fdf2b6b com.android.settings/.Settings$ApnEditorActivity filter 6394361
+          Action: "android.intent.action.INSERT"
+          Category: "android.intent.category.DEFAULT"
+          StaticType: "vnd.android.cursor.dir/telephony-carrier"
+      vnd.android.cursor.item:
+        fdf2b6b com.android.settings/.Settings$ApnEditorActivity filter 10246c8
+          Action: "android.intent.action.VIEW"
+          Action: "android.intent.action.EDIT"
+          Category: "android.intent.category.DEFAULT"
+          StaticType: "vnd.android.cursor.item/telephony-carrier"
+
+  Schemes:
+      printjob:
+        6efc85e com.android.settings/.Settings$PrintJobSettingsActivity filter 9d9243f
+          Action: "android.settings.ACTION_PRINT_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "printjob"
+          Path: "PatternMatcher{GLOB: *}"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      package:
+        2d8142 com.android.settings/.datausage.AppDataUsageActivity filter bce5553
+          Action: "android.settings.IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        60bce90 com.android.settings/.fuelgauge.RequestIgnoreBatteryOptimizations filter f570389
+          Action: "android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        743bc com.android.settings/.applications.InstalledAppDetails filter 9234f45
+          Action: "android.settings.APPLICATION_DETAILS_SETTINGS"
+          Action: "android.intent.action.AUTO_REVOKE_PERMISSIONS"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        a8df69a com.android.settings/.applications.InstalledAppOpenByDefaultActivity filter 4b11bcb
+          Action: "android.settings.APP_OPEN_BY_DEFAULT_SETTINGS"
+          Action: "com.android.settings.APP_OPEN_BY_DEFAULT_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        df84fd9 com.android.settings/.Settings$AppUsageAccessSettingsActivity filter 5e44d9e
+          Action: "android.settings.USAGE_ACCESS_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+        61997f7 com.android.settings/.Settings$AppPictureInPictureSettingsActivity filter 53d2664
+          Action: "android.settings.PICTURE_IN_PICTURE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+        245bc93 com.android.settings/.Settings$AppInteractAcrossProfilesSettingsActivity filter 3d844d0
+          Action: "android.settings.MANAGE_CROSS_PROFILE_ACCESS"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+        ecdcc9 com.android.settings/.Settings$ZenAccessDetailSettingsActivity filter c956fce
+          Action: "android.settings.NOTIFICATION_POLICY_ACCESS_DETAIL_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+        868f094 com.android.settings/.Settings$PremiumSmsAccessActivity filter 473b73d
+          Action: "android.settings.PREMIUM_SMS_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+        6de0aeb com.android.settings/.Settings$OverlaySettingsActivity filter 635eee1
+          Action: "android.settings.action.MANAGE_OVERLAY_PERMISSION"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        6c57406 com.android.settings/.Settings$AppDrawOverlaySettingsActivity filter e106ac7
+          Action: "android.settings.MANAGE_APP_OVERLAY_PERMISSION"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        a34ca92 com.android.settings/.Settings$AppWriteSettingsActivity filter d1eec63
+          Action: "android.settings.action.MANAGE_WRITE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        fd0fdde com.android.settings/.Settings$AlarmsAndRemindersAppActivity filter 109ebbf
+          Action: "android.settings.REQUEST_SCHEDULE_EXACT_ALARM"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        86b19ea com.android.settings/.Settings$ManageAppExternalSourcesActivity filter c7b84db
+          Action: "android.settings.MANAGE_UNKNOWN_APP_SOURCES"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        b31d724 com.android.settings/.Settings$AppManageExternalStorageActivity filter d9dc28d
+          Action: "android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        1474190 com.android.settings/.Settings$AppMediaManagementAppsActivity filter 6b0fa89
+          Action: "android.settings.REQUEST_MANAGE_MEDIA"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        2235acb com.android.settings/.fuelgauge.AdvancedPowerUsageDetailActivity filter 2b9b2a8
+          Action: "android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+        cb62ec0 com.android.settings/.applications.autofill.AutofillPickerTrampolineActivity filter 45097f9
+          Action: "android.settings.REQUEST_SET_AUTOFILL_SERVICE"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "package"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      DPP:
+        5bbc3a2 com.android.settings/.wifi.dpp.WifiDppConfiguratorActivity filter 212c7f0
+          Action: "android.settings.PROCESS_WIFI_EASY_CONNECT_URI"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "DPP"
+      content:
+        9c6ade5 com.android.settings/.Settings$PublicVolumeSettingsActivity filter 6b200ba
+          Action: "android.provider.action.DOCUMENT_ROOT_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "content"
+          Authority: "com.android.externalstorage.documents": -1
+          StaticType: "vnd.android.document/root"
+      settings:
+        166f8e com.android.settings/.slices.SliceDeepLinkSpringBoard filter 55ef3af
+          Action: "android.intent.action.VIEW"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.BROWSABLE"
+          Scheme: "settings"
+          Authority: "com.android.settings.slices": -1
+
+  Non-Data Actions:
+      android.settings.FINGERPRINT_SETUP:
+        43f410a com.android.settings/.biometrics.fingerprint.SetupFingerprintEnrollIntroduction filter c7bed7b
+          Action: "android.settings.FINGERPRINT_SETUP"
+          Category: "android.intent.category.DEFAULT"
+      android.net.wifi.PICK_WIFI_NETWORK:
+        8009bc5 com.android.settings/.wifi.WifiPickerActivity filter 716891a
+          Action: "android.net.wifi.PICK_WIFI_NETWORK"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.SHOW_REGULATORY_INFO:
+        f554771 com.android.settings/.RegulatoryInfoDisplayActivity filter 57a0956
+          Action: "android.settings.SHOW_REGULATORY_INFO"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION:
+        ed8eab6 com.android.settings/.Settings$ManageExternalStorageActivity filter 8a393b7
+          Action: "android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.action.SUPPORT_SETTINGS:
+        4d4f9f2 com.android.settings/.support.SupportDashboardActivity filter 6025843
+          Action: "com.android.settings.action.SUPPORT_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.SHOW_MANUAL:
+        dbbecfb com.android.settings/.ManualDisplayActivity filter 5a9118
+          Action: "android.settings.SHOW_MANUAL"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.NETWORK_OPERATOR_SETTINGS:
+        2fb3212 com.android.settings/.network.telephony.MobileNetworkActivity filter a21fde3
+          Action: "android.telephony.ims.action.SHOW_CAPABILITY_DISCOVERY_OPT_IN"
+          Action: "android.settings.NETWORK_OPERATOR_SETTINGS"
+          Action: "android.settings.DATA_ROAMING_SETTINGS"
+          Action: "android.settings.MMS_MESSAGE_SETTING"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.action.SETTINGS:
+        6ef6e86 com.android.settings/.Settings$DevelopmentSettingsDashboardActivity filter 1590774
+          Action: "com.android.settings.action.SETTINGS"
+        93ffb88 com.android.settings/.Settings$UserSettingsActivity filter 87a1146
+          Action: "com.android.settings.action.SETTINGS"
+      android.net.wifi.action.REQUEST_ENABLE:
+        2525dd7 com.android.settings/.wifi.RequestToggleWiFiActivity filter f3a6c4
+          Action: "android.net.wifi.action.REQUEST_ENABLE"
+          Action: "android.net.wifi.action.REQUEST_DISABLE"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS:
+        6e0b3a0 com.android.settings/.Settings$NotificationAccessSettingsActivity filter 2276b59
+          Action: "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.USER_SETTINGS:
+        93ffb88 com.android.settings/.Settings$UserSettingsActivity filter 211b921
+          Action: "android.settings.USER_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.USER_DICTIONARY_INSERT:
+        a87dfda com.android.settings/.inputmethod.UserDictionaryAddWordActivity filter eaaec0b
+          Action: "com.android.settings.USER_DICTIONARY_INSERT"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.DISPLAY_SETTINGS:
+        56b69e2 com.android.settings/.Settings$DisplaySettingsActivity filter fcb2173
+          Action: "com.android.settings.DISPLAY_SETTINGS"
+          Action: "android.settings.DISPLAY_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.DATA_SAVER_SETTINGS:
+        fba40d2 com.android.settings/.Settings$DataSaverSummaryActivity filter 679c5a3
+          Action: "android.settings.DATA_SAVER_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.google.android.settings.security.SECURITY_ADVANCED_SETTINGS:
+        d964a8b com.android.settings/com.google.android.settings.security.SecurityAdvancedSettingsActivity filter 6364768
+          Action: "com.google.android.settings.security.SECURITY_ADVANCED_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.BLUETOOTH_DEVICE_DETAIL_SETTINGS:
+        8f9bab5 com.android.settings/.Settings$BluetoothDeviceDetailActivity filter 635d54a
+          Action: "com.android.settings.BLUETOOTH_DEVICE_DETAIL_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.google.android.settings.future.AWARE_ASSIST_SETTINGS:
+        7ff6c13 com.android.settings/com.google.android.settings.aware.AwareAssistSettingsActivity filter 460fe50
+          Action: "com.google.android.settings.future.AWARE_ASSIST_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.LOCATION_SOURCE_SETTINGS:
+        c8113ec com.android.settings/.Settings$LocationSettingsActivity filter b8f93b5
+          Action: "android.settings.LOCATION_SOURCE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.BLUETOOTH_SETTINGS:
+        19f465b com.android.settings/.Settings$ConnectedDeviceDashboardActivity filter da2def8
+          Action: "android.settings.BLUETOOTH_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.telephony.ims.action.SHOW_CAPABILITY_DISCOVERY_OPT_IN:
+        2fb3212 com.android.settings/.network.telephony.MobileNetworkActivity filter a21fde3
+          Action: "android.telephony.ims.action.SHOW_CAPABILITY_DISCOVERY_OPT_IN"
+          Action: "android.settings.NETWORK_OPERATOR_SETTINGS"
+          Action: "android.settings.DATA_ROAMING_SETTINGS"
+          Action: "android.settings.MMS_MESSAGE_SETTING"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.credentials.INSTALL:
+        68dd425 com.android.settings/.security.CredentialStorage filter aa4c9fa
+          Action: "com.android.credentials.INSTALL"
+          Action: "com.android.credentials.RESET"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.APPLICATION_DEVELOPMENT_SETTINGS:
+        6ef6e86 com.android.settings/.Settings$DevelopmentSettingsDashboardActivity filter 9431347
+          Action: "android.settings.APPLICATION_DEVELOPMENT_SETTINGS"
+          Action: "com.android.settings.APPLICATION_DEVELOPMENT_SETTINGS"
+          Action: "android.service.quicksettings.action.QS_TILE_PREFERENCES"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        ae5b49d com.android.settings/.development.DevelopmentSettingsDisabledActivity filter f43ed12
+          Action: "android.settings.APPLICATION_DEVELOPMENT_SETTINGS"
+          Action: "com.android.settings.APPLICATION_DEVELOPMENT_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=-1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.SETTINGS:
+        94c6386 com.android.settings/.homepage.SettingsHomepageActivity filter b7d6447
+          Action: "android.settings.SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.SETUP_LOCK_SCREEN:
+        21863d6 com.android.settings/.password.SetupChooseLockGeneric filter 51e657
+          Action: "com.android.settings.SETUP_LOCK_SCREEN"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.HARD_KEYBOARD_SETTINGS:
+        b5de364 com.android.settings/.Settings$PhysicalKeyboardActivity filter 59a79cd
+          Action: "android.settings.HARD_KEYBOARD_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.VR_LISTENER_SETTINGS:
+        d39332a com.android.settings/.Settings$VrListenersSettingsActivity filter b6dc51b
+          Action: "android.settings.VR_LISTENER_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.sim.SIM_SUB_INFO_SETTINGS:
+        f565d5e com.android.settings/.Settings$NetworkDashboardActivity filter cec953f
+          Action: "android.settings.WIRELESS_SETTINGS"
+          Action: "android.settings.AIRPLANE_MODE_SETTINGS"
+          Action: "com.android.settings.sim.SIM_SUB_INFO_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.ADD_ACCOUNT_SETTINGS:
+        16e01b1 com.android.settings/.accounts.AddAccountSettings filter 40d696
+          Action: "android.settings.ADD_ACCOUNT_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.google.android.settings.action.CONFIRM_FACE_ENROLLMENT:
+        f4e6038 com.android.settings/com.google.android.settings.biometrics.face.FaceEnrollConfirmation filter 9003811
+          Action: "com.google.android.settings.action.CONFIRM_FACE_ENROLLMENT"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.MANAGED_PROFILE_SETTINGS:
+        c190d3b com.android.settings/.Settings$ManagedProfileSettingsActivity filter f54cc58
+          Action: "android.settings.MANAGED_PROFILE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.USAGE_ACCESS_SETTINGS:
+        5b29523 com.android.settings/.Settings$UsageAccessSettingsActivity filter 28c5a20
+          Action: "android.settings.USAGE_ACCESS_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.bluetooth.device.action.CONNECTION_ACCESS_CANCEL:
+        3540810 com.android.settings/.bluetooth.BluetoothPermissionActivity filter 19c7f09
+          Action: "android.bluetooth.device.action.CONNECTION_ACCESS_REQUEST"
+          Action: "android.bluetooth.device.action.CONNECTION_ACCESS_CANCEL"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.TRUSTED_CREDENTIALS_USER:
+        90ec8a2 com.android.settings/.Settings$TrustedCredentialsSettingsActivity filter bb8f933
+          Action: "com.android.settings.TRUSTED_CREDENTIALS"
+          Action: "com.android.settings.TRUSTED_CREDENTIALS_USER"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.BIOMETRIC_ENROLL:
+        eaaf2fe com.android.settings/.biometrics.BiometricEnrollActivity filter 3470a5f
+          Action: "android.settings.BIOMETRIC_ENROLL"
+          Category: "android.intent.category.DEFAULT"
+      android.app.action.CONFIRM_FRP_CREDENTIAL:
+        8d66526 com.android.settings/.password.ConfirmDeviceCredentialActivity filter 77ed567
+          Action: "android.app.action.CONFIRM_DEVICE_CREDENTIAL"
+          Action: "android.app.action.CONFIRM_FRP_CREDENTIAL"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.app.action.ADD_DEVICE_ADMIN:
+        3f70787 com.android.settings/.applications.specialaccess.deviceadmin.DeviceAdminAdd filter de386b4
+          Action: "android.app.action.ADD_DEVICE_ADMIN"
+          Category: "android.intent.category.DEFAULT"
+      android.bluetooth.device.action.CONNECTION_ACCESS_REQUEST:
+        3540810 com.android.settings/.bluetooth.BluetoothPermissionActivity filter 19c7f09
+          Action: "android.bluetooth.device.action.CONNECTION_ACCESS_REQUEST"
+          Action: "android.bluetooth.device.action.CONNECTION_ACCESS_CANCEL"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.WIFI_TETHER_SETTINGS:
+        9e89c7a com.android.settings/.Settings$WifiTetherSettingsActivity filter 813fc2b
+          Action: "com.android.settings.WIFI_TETHER_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.LICENSE:
+        866219 com.android.settings/.SettingsLicenseActivity filter 37192de
+          Action: "android.settings.LICENSE"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.nfc.cardemulation.action.ACTION_CHANGE_DEFAULT:
+        b5fbd2 com.android.settings/.nfc.PaymentDefaultDialog filter 6a264a3
+          Action: "android.nfc.cardemulation.action.ACTION_CHANGE_DEFAULT"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.NOTIFICATION_ASSISTANT_SETTINGS:
+        a2d69cc com.android.settings/.Settings$NotificationAssistantSettingsActivity filter b5a6415
+          Action: "android.settings.NOTIFICATION_ASSISTANT_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.ACTION_OTHER_SOUND_SETTINGS:
+        d47cb32 com.android.settings/.Settings$SoundSettingsActivity filter 226f083
+          Action: "com.android.settings.SOUND_SETTINGS"
+          Action: "android.settings.SOUND_SETTINGS"
+          Action: "android.settings.ACTION_OTHER_SOUND_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.ACCOUNT_SYNC_SETTINGS:
+        b052735 com.android.settings/.Settings$AccountSyncSettingsActivity filter b2207ca
+          Action: "android.settings.ACCOUNT_SYNC_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.net.action.PROMPT_UNVALIDATED:
+        452626c com.android.settings/.wifi.WifiNoInternetDialog filter c990035
+          Action: "android.net.action.PROMPT_UNVALIDATED"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.LOCATION_SCANNING_SETTINGS:
+        3248dbb com.android.settings/.Settings$ScanningSettingsActivity filter 36182d8
+          Action: "android.settings.LOCATION_SCANNING_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.intent.action.MAIN:
+        edb8474 com.android.settings/.Settings filter b8aed9d
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.LAUNCHER"
+        f565d5e com.android.settings/.Settings$NetworkDashboardActivity filter 3eeee0c
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+        a18afd1 com.android.settings/.Settings$BluetoothSettingsActivity filter ebaba36
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=10, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        27e25d3 com.android.settings/.Settings$WifiSettingsActivity filter 1e08809
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        602da0e com.android.settings/.Settings$NetworkProviderSettingsActivity filter b0ff23c
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        67a7c4b com.android.settings/.Settings$ConfigureWifiSettingsActivity filter 8542f41
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.VOICE_LAUNCH"
+          Category: "android.intent.category.DEFAULT"
+        ffa4cd4 com.android.settings/.Settings$WifiInfoActivity filter f37e7d
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEVELOPMENT_PREFERENCE"
+          Category: "android.intent.category.DEFAULT"
+        9e52172 com.android.settings/.wifi.WifiConfigInfo filter 6ec29c3
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEVELOPMENT_PREFERENCE"
+          Category: "android.intent.category.DEFAULT"
+        7196240 com.android.settings/.Settings$WifiAPITestActivity filter f3e8579
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEVELOPMENT_PREFERENCE"
+          Category: "android.intent.category.DEFAULT"
+        edfe2be com.android.settings/.wifi.WifiStatusTest filter 95d9f1f
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEVELOPMENT_PREFERENCE"
+          Category: "android.intent.category.DEFAULT"
+        4470e3b com.android.settings/.Settings$ApnSettingsActivity filter ae66ab1
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+        e93e9c com.android.settings/.Settings$TetherSettingsActivity filter d0b60a5
+          Action: "android.intent.action.MAIN"
+          Action: "android.settings.TETHER_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+        9e89c7a com.android.settings/.Settings$WifiTetherSettingsActivity filter b99a888
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=4, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        2f66221 com.android.settings/.Settings$WifiP2pSettingsActivity filter b540646
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+        cd43007 com.android.settings/.Settings$VpnSettingsActivity filter e35ff5d
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=5, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        b2300a0 com.android.settings/.Settings$DateTimeSettingsActivity filter 8d7981e
+          Action: "android.intent.action.MAIN"
+          Action: "android.intent.action.QUICK_CLOCK"
+          Category: "android.intent.category.VOICE_LAUNCH"
+          Category: "android.intent.category.DEFAULT"
+        95918ff com.android.settings/.Settings$LocalePickerActivity filter 1cebd15
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+        5e1182a com.android.settings/.Settings$LanguageAndInputSettingsActivity filter b0461b
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.VOICE_LAUNCH"
+          Category: "android.intent.category.DEFAULT"
+        5708282 com.android.settings/.Settings$SpellCheckersSettingsActivity filter b375d93
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.VOICE_LAUNCH"
+          Category: "android.intent.category.DEFAULT"
+        7c7d1d0 com.android.settings/.inputmethod.InputMethodAndSubtypeEnablerActivity filter ea844ce
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.VOICE_LAUNCH"
+          Category: "android.intent.category.DEFAULT"
+        7f03fef com.android.settings/.Settings$UserDictionarySettingsActivity filter f1a1585
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+        e340ae8 com.android.settings/.Settings$ZenModeSettingsActivity filter d1a3de7
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=41, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        ab2ed94 com.android.settings/.notification.zen.ZenSuggestionActivity filter 70a703d
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.ZEN"
+        ab2ed94 com.android.settings/.notification.zen.ZenSuggestionActivity filter 9d29032
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.FIRST_IMPRESSION"
+        fe65b2c com.android.settings/.wallpaper.WallpaperSuggestionActivity filter 4e469f5
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.FIRST_IMPRESSION"
+        fe65b2c com.android.settings/.wallpaper.WallpaperSuggestionActivity filter 607f38a
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.PERSONALIZE"
+        452edfb com.android.settings/.wallpaper.StyleSuggestionActivity filter 6f3fe18
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.FIRST_IMPRESSION"
+        bdeb071 com.android.settings/.Settings$ZenModeScheduleRuleSettingsActivity filter 1d86ed7
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+        56b69e2 com.android.settings/.Settings$DisplaySettingsActivity filter fa07830
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=30, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        111fca9 com.android.settings/.Settings$SmartAutoRotateSettingsActivity filter b2c61cf
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=32, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        ccce75c com.android.settings/.Settings$NightDisplaySettingsActivity filter ee4ba65
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=32, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        5b74beb com.android.settings/.Settings$DarkThemeSettingsActivity filter aef1d48
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=32, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        f1c6906 com.android.settings/.Settings$NightDisplaySuggestionActivity filter 7bcbbc7
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.FIRST_IMPRESSION"
+        f7cc5f4 com.android.settings/.Settings$MyDeviceInfoActivity filter 9860f92
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=71, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        49206d5 com.android.settings/.Settings$ManageApplicationsActivity filter 8a705db
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=20, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        fe2dfa8 com.android.settings/.Settings$RunningServicesActivity filter 7ae9ac1
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.MONKEY"
+          Category: "android.intent.category.VOICE_LAUNCH"
+        ac4e266 com.android.settings/.Settings$StorageUseActivity filter f5a4e54
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.MONKEY"
+          Category: "android.intent.category.VOICE_LAUNCH"
+        64921fd com.android.settings/.Settings$NotificationStationActivity filter c2cbef2
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=22, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        2673943 com.android.settings/.notification.history.NotificationHistoryActivity filter b0ae0f9
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+        c8113ec com.android.settings/.Settings$LocationSettingsActivity filter e213a4a
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=52, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        172b631 com.android.settings/.Settings$SecurityDashboardActivity filter a844a97
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+        a21d4f0 com.android.settings/.Settings$PrivacySettingsActivity filter e8fa69
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+        ec8da1 com.android.settings/.Settings$DeviceAdminSettingsActivity filter 3658bc6
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+        80f607f com.android.settings/.Settings$IccLockSettingsActivity filter f2cf84c
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+        951095 com.android.settings/.Settings$AccessibilitySettingsActivity filter 543859b
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=60, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        bd004e4 com.android.settings/.FontSizeSettingsForSetupWizardActivity filter 567bd4d
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.DISPLAY_SETTINGS"
+        f674002 com.android.settings/.Settings$AccessibilityDaltonizerSettingsActivity filter 6fa8b50
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+        effe149 com.android.settings/.Settings$ReduceBrightColorsSettingsActivity filter a87676f
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+        bb3adb2 com.android.settings/.SetupRedactionInterstitial filter 4196103
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.LOCK_SCREEN_REDACTION"
+        b41c798 com.android.settings/.SetupFingerprintSuggestionActivity filter d627bf1
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.FINGERPRINT_ENROLL"
+        e8ee762 com.android.settings/.password.ScreenLockSuggestionActivity filter 52490f3
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.FIRST_IMPRESSION"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        3adf1b0 com.android.settings/.biometrics.fingerprint.FingerprintEnrollSuggestionActivity filter ed3b829
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.FIRST_IMPRESSION"
+          mPriority=2, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        af817ae com.android.settings/.Settings$StorageDashboardActivity filter 9f878dc
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=50, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        139ce3 com.android.settings/.Settings$PrintSettingsActivity filter 5edfd99
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+        9754fd4 com.android.settings/.UsageStatsActivity filter 73dc57d
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEVELOPMENT_PREFERENCE"
+        3275c72 com.android.settings/.Settings$PowerUsageSummaryActivity filter c19540
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=51, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        b014217 com.android.settings/.CryptKeeper filter 6765604
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.HOME"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=10, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        9b007ed com.android.settings/.FallbackHome filter abc622
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.HOME"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=-1000, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        49235e9 com.android.settings/.Settings$DataUsageSummaryActivity filter 7b45d0f
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=3, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        f60df07 com.android.settings/.Settings$PaymentSettingsActivity filter 92fc65d
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+        dad56b8 com.android.settings/.Settings$PictureInPictureSettingsActivity filter 68f57f6
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+        25d7c85 com.android.settings/.Settings$ConfigureNotificationSettingsActivity filter f462b0b
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=21, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        d47cb32 com.android.settings/.Settings$SoundSettingsActivity filter 2e8200
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=40, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        be473a9 com.android.settings/.sim.SimDialogActivity filter 938ed2e
+          Action: "android.intent.action.MAIN"
+        51530cf com.android.settings/.Settings$WifiCallingSettingsActivity filter dff0a5c
+          Action: "android.intent.action.MAIN"
+          Action: "android.settings.WIFI_CALLING_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+        9e7a165 com.android.settings/.wifi.calling.WifiCallingSuggestionActivity filter 3eaae3a
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.FIRST_IMPRESSION"
+        4a69a8e com.android.settings/.backup.UserBackupSettingsActivity filter 5db42af
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+        37071c1 com.android.settings/.Settings$AccountDashboardActivity filter f8ad8a7
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=53, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        44b5154 com.android.settings/.Settings$SystemDashboardActivity filter 1d168fd
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=70, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        94fc48f com.android.settings/.Settings$WifiCallingDisclaimerActivity filter a74731c
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+        465e4a1 com.android.settings/.Settings$GestureNavigationSettingsActivity filter 9196c6
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.SHORTCUT"
+          mPriority=32, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        e200d20 com.android.settings/com.google.android.settings.gestures.assist.AssistGestureTrainingIntroActivity filter 526b89e
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.ASSIST_GESTURE"
+        5f0ef7f com.android.settings/com.google.android.settings.gestures.AssistGestureSuggestion filter bc8db4c
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.FIRST_IMPRESSION"
+          mPriority=30, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        1eb795 com.android.settings/com.google.android.settings.gestures.columbus.ColumbusGestureTrainingIntroActivity filter 12f049b
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.COLUMBUS_GESTURE"
+        4533d76 com.android.settings/com.google.android.settings.aware.AwareSettingsActivity filter da547e4
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.FIRST_IMPRESSION"
+        99f444d com.android.settings/com.google.android.settings.aware.WakeScreenSuggestionActivity filter 2dbb02
+          Action: "android.intent.action.MAIN"
+          Category: "com.android.settings.suggested.category.FIRST_IMPRESSION"
+        14e4781 com.android.settings/com.google.android.settings.games.GameSettingsActivity filter 59d0467
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+      android.settings.TETHER_SETTINGS:
+        e93e9c com.android.settings/.Settings$TetherSettingsActivity filter d0b60a5
+          Action: "android.intent.action.MAIN"
+          Action: "android.settings.TETHER_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+      android.settings.NOTIFICATION_POLICY_ACCESS_SETTINGS:
+        b058eef com.android.settings/.Settings$ZenAccessSettingsActivity filter ec4ddfc
+          Action: "android.settings.NOTIFICATION_POLICY_ACCESS_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.intent.action.MANAGE_PACKAGE_STORAGE:
+        ac4e266 com.android.settings/.Settings$StorageUseActivity filter 3b3a9a7
+          Action: "android.intent.action.MANAGE_PACKAGE_STORAGE"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.ZEN_MODE_ONBOARDING:
+        f42d183 com.android.settings/.notification.zen.ZenOnboardingActivity filter 99b4f00
+          Action: "android.settings.ZEN_MODE_ONBOARDING"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.INTERNAL_STORAGE_SETTINGS:
+        af817ae com.android.settings/.Settings$StorageDashboardActivity filter 16d494f
+          Action: "android.settings.INTERNAL_STORAGE_SETTINGS"
+          Action: "android.settings.MEMORY_CARD_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.WIFI_ADD_NETWORKS:
+        18fb784 com.android.settings/.wifi.addappnetworks.AddAppNetworksActivity filter 8338b6d
+          Action: "android.settings.WIFI_ADD_NETWORKS"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.MANAGE_APPLICATIONS_SETTINGS:
+        49206d5 com.android.settings/.Settings$ManageApplicationsActivity filter dfffeea
+          Action: "android.settings.APPLICATION_SETTINGS"
+          Action: "android.settings.MANAGE_APPLICATIONS_SETTINGS"
+          Action: "android.settings.MANAGE_ALL_APPLICATIONS_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.LOCK_SCREEN_SETTINGS:
+        3bf4d63 com.android.settings/.Settings$LockScreenSettingsActivity filter f9a4d60
+          Action: "android.settings.LOCK_SCREEN_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.SHOW_REMOTE_BUGREPORT_DIALOG:
+        dddbec2 com.android.settings/.RemoteBugreportActivity filter 39584d3
+          Action: "android.settings.SHOW_REMOTE_BUGREPORT_DIALOG"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.SYNC_SETTINGS:
+        37071c1 com.android.settings/.Settings$AccountDashboardActivity filter 5cf6d66
+          Action: "android.settings.SYNC_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.NETWORK_PROVIDER_SETTINGS:
+        602da0e com.android.settings/.Settings$NetworkProviderSettingsActivity filter 27b4c2f
+          Action: "android.settings.NETWORK_PROVIDER_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.GESTURE_NAVIGATION_SETTINGS:
+        465e4a1 com.android.settings/.Settings$GestureNavigationSettingsActivity filter d11b687
+          Action: "com.android.settings.GESTURE_NAVIGATION_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.app.action.SET_PROFILE_OWNER:
+        2362dd com.android.settings/.applications.specialaccess.deviceadmin.ProfileOwnerAdd filter b1e9e52
+          Action: "android.app.action.SET_PROFILE_OWNER"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1000, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.WEBVIEW_SETTINGS:
+        239d10c com.android.settings/.WebViewImplementation filter b97da55
+          Action: "android.settings.WEBVIEW_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.NFC_PAYMENT_SETTINGS:
+        f60df07 com.android.settings/.Settings$PaymentSettingsActivity filter 69d4834
+          Action: "android.settings.NFC_PAYMENT_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.TTS_SETTINGS:
+        9e8cd5a com.android.settings/.Settings$TextToSpeechSettingsActivity filter 44d0b8b
+          Action: "com.android.settings.TTS_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.ACTION_APP_NOTIFICATION_REDACTION:
+        5af6880 com.android.settings/.notification.RedactionSettingsStandalone filter 86aeb9
+          Action: "android.settings.ACTION_APP_NOTIFICATION_REDACTION"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.MEMORY_CARD_SETTINGS:
+        af817ae com.android.settings/.Settings$StorageDashboardActivity filter 16d494f
+          Action: "android.settings.INTERNAL_STORAGE_SETTINGS"
+          Action: "android.settings.MEMORY_CARD_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.ACCESSIBILITY_SETTINGS:
+        951095 com.android.settings/.Settings$AccessibilitySettingsActivity filter 2c3a5aa
+          Action: "android.settings.ACCESSIBILITY_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.REQUEST_SCHEDULE_EXACT_ALARM:
+        9c30060 com.android.settings/.Settings$AlarmsAndRemindersActivity filter c649919
+          Action: "android.settings.REQUEST_SCHEDULE_EXACT_ALARM"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.WIFI_CALLING_SETTINGS:
+        51530cf com.android.settings/.Settings$WifiCallingSettingsActivity filter dff0a5c
+          Action: "android.intent.action.MAIN"
+          Action: "android.settings.WIFI_CALLING_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE_LAUNCH"
+      android.settings.REVERSE_CHARGING_SETTINGS:
+        ca8d849 com.android.settings/com.google.android.settings.fuelgauge.reversecharging.ReverseChargingTrampoline filter 740854e
+          Action: "android.settings.REVERSE_CHARGING_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.DARK_THEME_SETTINGS:
+        5b74beb com.android.settings/.Settings$DarkThemeSettingsActivity filter 6b97e1
+          Action: "android.settings.DARK_THEME_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.bluetooth.adapter.action.REQUEST_ENABLE:
+        cb68536 com.android.settings/.bluetooth.RequestPermissionActivity filter 4115c37
+          Action: "android.bluetooth.adapter.action.REQUEST_DISCOVERABLE"
+          Action: "android.bluetooth.adapter.action.REQUEST_ENABLE"
+          Action: "android.bluetooth.adapter.action.REQUEST_DISABLE"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.MOBILE_NETWORK_LIST:
+        28b3355 com.android.settings/.Settings$MobileNetworkListActivity filter 7a6f16a
+          Action: "android.settings.MOBILE_NETWORK_LIST"
+          Action: "android.settings.MANAGE_ALL_SIM_PROFILES_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.PRIVACY_SETTINGS:
+        5b4ccee com.android.settings/.Settings$PrivacyDashboardActivity filter 27ff58f
+          Action: "android.settings.PRIVACY_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+      com.android.settings.ADVANCED_CONNECTED_DEVICE_SETTINGS:
+        834c33e com.android.settings/.Settings$AdvancedConnectedDeviceActivity filter 82f76ec
+          Action: "com.android.settings.ADVANCED_CONNECTED_DEVICE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.ALL_APPS_NOTIFICATION_SETTINGS:
+        b698a39 com.android.settings/.Settings$NotificationAppListActivity filter 523687e
+          Action: "android.settings.ALL_APPS_NOTIFICATION_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.MONITORING_CERT_INFO:
+        d7f484 com.android.settings/.MonitoringCertInfoActivity filter a8b846d
+          Action: "com.android.settings.MONITORING_CERT_INFO"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.MMS_MESSAGE_SETTING:
+        2fb3212 com.android.settings/.network.telephony.MobileNetworkActivity filter a21fde3
+          Action: "android.telephony.ims.action.SHOW_CAPABILITY_DISCOVERY_OPT_IN"
+          Action: "android.settings.NETWORK_OPERATOR_SETTINGS"
+          Action: "android.settings.DATA_ROAMING_SETTINGS"
+          Action: "android.settings.MMS_MESSAGE_SETTING"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.MOBILE_DATA_USAGE:
+        4c0619c com.android.settings/.Settings$MobileDataUsageListActivity filter e4f47a5
+          Action: "android.settings.MOBILE_DATA_USAGE"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.NOTIFICATION_HISTORY:
+        2673943 com.android.settings/.notification.history.NotificationHistoryActivity filter 637fbc0
+          Action: "android.settings.NOTIFICATION_HISTORY"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.WIRELESS_SETTINGS:
+        f565d5e com.android.settings/.Settings$NetworkDashboardActivity filter cec953f
+          Action: "android.settings.WIRELESS_SETTINGS"
+          Action: "android.settings.AIRPLANE_MODE_SETTINGS"
+          Action: "com.android.settings.sim.SIM_SUB_INFO_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.USER_DICTIONARY_SETTINGS:
+        7f03fef com.android.settings/.Settings$UserDictionarySettingsActivity filter 6a03afc
+          Action: "android.settings.USER_DICTIONARY_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.NOTIFICATION_LISTENER_DETAIL_SETTINGS:
+        d54031e com.android.settings/.Settings$NotificationAccessDetailsActivity filter ceca7ff
+          Action: "android.settings.NOTIFICATION_LISTENER_DETAIL_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.WIFI_IP_SETTINGS:
+        67a7c4b com.android.settings/.Settings$ConfigureWifiSettingsActivity filter 107f628
+          Action: "android.settings.WIFI_IP_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.APPLICATION_SETTINGS:
+        49206d5 com.android.settings/.Settings$ManageApplicationsActivity filter dfffeea
+          Action: "android.settings.APPLICATION_SETTINGS"
+          Action: "android.settings.MANAGE_APPLICATIONS_SETTINGS"
+          Action: "android.settings.MANAGE_ALL_APPLICATIONS_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.bluetooth.device.action.PAIRING_REQUEST:
+        938f1f8 com.android.settings/.bluetooth.BluetoothPairingDialog filter 4c8c6d1
+          Action: "android.bluetooth.device.action.PAIRING_REQUEST"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.service.quicksettings.action.QS_TILE_PREFERENCES:
+        6ef6e86 com.android.settings/.Settings$DevelopmentSettingsDashboardActivity filter 9431347
+          Action: "android.settings.APPLICATION_DEVELOPMENT_SETTINGS"
+          Action: "com.android.settings.APPLICATION_DEVELOPMENT_SETTINGS"
+          Action: "android.service.quicksettings.action.QS_TILE_PREFERENCES"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.TRUSTED_CREDENTIALS:
+        90ec8a2 com.android.settings/.Settings$TrustedCredentialsSettingsActivity filter bb8f933
+          Action: "com.android.settings.TRUSTED_CREDENTIALS"
+          Action: "com.android.settings.TRUSTED_CREDENTIALS_USER"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.credentials.UNLOCK:
+        172b631 com.android.settings/.Settings$SecurityDashboardActivity filter c40b116
+          Action: "android.settings.SECURITY_SETTINGS"
+          Action: "android.credentials.UNLOCK"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.ZEN_MODE_PRIORITY_SETTINGS:
+        e340ae8 com.android.settings/.Settings$ZenModeSettingsActivity filter c941fa6
+          Action: "android.settings.ZEN_MODE_PRIORITY_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.intent.action.QUICK_CLOCK:
+        b2300a0 com.android.settings/.Settings$DateTimeSettingsActivity filter 8d7981e
+          Action: "android.intent.action.MAIN"
+          Action: "android.intent.action.QUICK_CLOCK"
+          Category: "android.intent.category.VOICE_LAUNCH"
+          Category: "android.intent.category.DEFAULT"
+      com.android.settings.action.FACTORY_RESET:
+        6805952 com.android.settings/.Settings$FactoryResetActivity filter 7493423
+          Action: "com.android.settings.action.FACTORY_RESET"
+          Category: "android.intent.category.DEFAULT"
+      com.android.settings.action.AWARE_SETTING:
+        4533d76 com.android.settings/com.google.android.settings.aware.AwareSettingsActivity filter 36f4f77
+          Action: "com.android.settings.action.AWARE_SETTING"
+          Category: "android.intent.category.DEFAULT"
+      android.net.vpn.SETTINGS:
+        cd43007 com.android.settings/.Settings$VpnSettingsActivity filter 964c534
+          Action: "android.settings.VPN_SETTINGS"
+          Action: "android.net.vpn.SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.ZEN_MODE_AUTOMATION_SETTINGS:
+        332d339 com.android.settings/.Settings$ZenModeAutomationSettingsActivity filter 157d7e
+          Action: "android.settings.ZEN_MODE_AUTOMATION_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.DEVICE_INFO_SETTINGS:
+        f7cc5f4 com.android.settings/.Settings$MyDeviceInfoActivity filter b28d11d
+          Action: "android.settings.DEVICE_INFO_SETTINGS"
+          Action: "android.settings.DEVICE_NAME"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.FINGERPRINT_SETTINGS:
+        8e4cb22 com.android.settings/.Settings$FingerprintSettingsActivity filter d9b09b3
+          Action: "android.settings.FINGERPRINT_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+      com.android.credentials.RESET:
+        68dd425 com.android.settings/.security.CredentialStorage filter aa4c9fa
+          Action: "com.android.credentials.INSTALL"
+          Action: "com.android.credentials.RESET"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.net.wifi.action.REQUEST_SCAN_ALWAYS_AVAILABLE:
+        f0735a4 com.android.settings/.wifi.WifiScanModeActivity filter 941ff0d
+          Action: "android.net.wifi.action.REQUEST_SCAN_ALWAYS_AVAILABLE"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.REQUEST_MANAGE_MEDIA:
+        380fc42 com.android.settings/.Settings$MediaManagementAppsActivity filter 7d3b453
+          Action: "android.settings.REQUEST_MANAGE_MEDIA"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.SECURITY_SETTINGS:
+        172b631 com.android.settings/.Settings$SecurityDashboardActivity filter c40b116
+          Action: "android.settings.SECURITY_SETTINGS"
+          Action: "android.credentials.UNLOCK"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.intent.action.POWER_USAGE_SUMMARY:
+        3275c72 com.android.settings/.Settings$PowerUsageSummaryActivity filter 81948c3
+          Action: "android.intent.action.POWER_USAGE_SUMMARY"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.panel.action.NFC:
+        d248cbb com.android.settings/.panel.SettingsPanelActivity filter 8d84d31
+          Action: "android.settings.panel.action.NFC"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.SHOW_ADMIN_SUPPORT_DETAILS:
+        f747b78 com.android.settings/.enterprise.ActionDisabledByAdminDialog filter 9075251
+          Action: "android.settings.SHOW_ADMIN_SUPPORT_DETAILS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.google.android.settings.COLUMBUS_GESTURE_TRAINING:
+        1eb795 com.android.settings/com.google.android.settings.gestures.columbus.ColumbusGestureTrainingIntroActivity filter b41c0aa
+          Action: "com.google.android.settings.COLUMBUS_GESTURE_TRAINING"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.ZEN_MODE_SETTINGS:
+        e340ae8 com.android.settings/.Settings$ZenModeSettingsActivity filter eeb8501
+          Action: "android.settings.ZEN_MODE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.VPN_SETTINGS:
+        cd43007 com.android.settings/.Settings$VpnSettingsActivity filter 964c534
+          Action: "android.settings.VPN_SETTINGS"
+          Action: "android.net.vpn.SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.intent.action.PICK_ACTIVITY:
+        84d050e com.android.settings/.ActivityPicker filter 7299b2f
+          Action: "android.intent.action.PICK_ACTIVITY"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.AUTO_ROTATE_SETTINGS:
+        111fca9 com.android.settings/.Settings$SmartAutoRotateSettingsActivity filter 35a422e
+          Action: "android.settings.AUTO_ROTATE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.BUGREPORT_HANDLER_SETTINGS:
+        6ec0c6a com.android.settings/.Settings$BugReportHandlerPickerActivity filter 245c55b
+          Action: "android.settings.BUGREPORT_HANDLER_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+      android.net.wifi.action.REQUEST_DISABLE:
+        2525dd7 com.android.settings/.wifi.RequestToggleWiFiActivity filter f3a6c4
+          Action: "android.net.wifi.action.REQUEST_ENABLE"
+          Action: "android.net.wifi.action.REQUEST_DISABLE"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.CONVERSATION_SETTINGS:
+        77fdde8 com.android.settings/.Settings$ConversationListSettingsActivity filter 7e5c01
+          Action: "android.settings.CONVERSATION_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.MANAGE_ALL_APPLICATIONS_SETTINGS:
+        49206d5 com.android.settings/.Settings$ManageApplicationsActivity filter dfffeea
+          Action: "android.settings.APPLICATION_SETTINGS"
+          Action: "android.settings.MANAGE_APPLICATIONS_SETTINGS"
+          Action: "android.settings.MANAGE_ALL_APPLICATIONS_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.WIFI_DPP_CONFIGURATOR_QR_CODE_GENERATOR:
+        5bbc3a2 com.android.settings/.wifi.dpp.WifiDppConfiguratorActivity filter 7d9d833
+          Action: "android.settings.WIFI_DPP_CONFIGURATOR_QR_CODE_SCANNER"
+          Action: "android.settings.WIFI_DPP_CONFIGURATOR_QR_CODE_GENERATOR"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.REQUEST_ENABLE_CONTENT_CAPTURE:
+        5b4ccee com.android.settings/.Settings$PrivacyDashboardActivity filter 8e7501c
+          Action: "android.settings.REQUEST_ENABLE_CONTENT_CAPTURE"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.ASSIST_GESTURE_SETTINGS:
+        e838b96 com.android.settings/.Settings$AssistGestureSettingsActivity filter e8e5317
+          Action: "android.settings.ASSIST_GESTURE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.ENTERPRISE_PRIVACY_SETTINGS:
+        6d47468 com.android.settings/.Settings$EnterprisePrivacySettingsActivity filter 45d7081
+          Action: "android.settings.ENTERPRISE_PRIVACY_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.WIFI_SETTINGS:
+        27e25d3 com.android.settings/.Settings$WifiSettingsActivity filter 36e9510
+          Action: "android.settings.WIFI_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.bluetooth.adapter.action.REQUEST_DISCOVERABLE:
+        cb68536 com.android.settings/.bluetooth.RequestPermissionActivity filter 4115c37
+          Action: "android.bluetooth.adapter.action.REQUEST_DISCOVERABLE"
+          Action: "android.bluetooth.adapter.action.REQUEST_ENABLE"
+          Action: "android.bluetooth.adapter.action.REQUEST_DISABLE"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.APP_NOTIFICATION_SETTINGS:
+        95e11df com.android.settings/.Settings$AppNotificationSettingsActivity filter 7f9be2c
+          Action: "android.settings.APP_NOTIFICATION_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.AIRPLANE_MODE_SETTINGS:
+        f565d5e com.android.settings/.Settings$NetworkDashboardActivity filter cec953f
+          Action: "android.settings.WIRELESS_SETTINGS"
+          Action: "android.settings.AIRPLANE_MODE_SETTINGS"
+          Action: "com.android.settings.sim.SIM_SUB_INFO_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.MANAGE_UNKNOWN_APP_SOURCES:
+        bc7c28c com.android.settings/.Settings$ManageExternalSourcesActivity filter 59cadd5
+          Action: "android.settings.MANAGE_UNKNOWN_APP_SOURCES"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.panel.action.INTERNET_CONNECTIVITY:
+        d248cbb com.android.settings/.panel.SettingsPanelActivity filter f1315d8
+          Action: "android.settings.panel.action.INTERNET_CONNECTIVITY"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.MODULE_LICENSES:
+        7cf5cbf com.android.settings/.Settings$ModuleLicensesActivity filter c46df8c
+          Action: "android.settings.MODULE_LICENSES"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.SOUND_SETTINGS:
+        d47cb32 com.android.settings/.Settings$SoundSettingsActivity filter 226f083
+          Action: "com.android.settings.SOUND_SETTINGS"
+          Action: "android.settings.SOUND_SETTINGS"
+          Action: "android.settings.ACTION_OTHER_SOUND_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.VOICE_CONTROL_DO_NOT_DISTURB_MODE:
+        dc3d83e com.android.settings/.notification.zen.ZenModeVoiceActivity filter 63a269f
+          Action: "android.settings.VOICE_CONTROL_DO_NOT_DISTURB_MODE"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE"
+      android.settings.VOICE_INPUT_SETTINGS:
+        2508cf6 com.android.settings/.Settings$ManageAssistActivity filter 38328f7
+          Action: "android.settings.VOICE_INPUT_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.MANAGE_DOMAIN_URLS:
+        5486878 com.android.settings/.Settings$ManageDomainUrlsActivity filter 4793b51
+          Action: "android.settings.MANAGE_DOMAIN_URLS"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.APP_MEMORY_USAGE:
+        9571fb6 com.android.settings/.Settings$AppMemoryUsageActivity filter 28624b7
+          Action: "android.settings.APP_MEMORY_USAGE"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.action.MANAGE_OVERLAY_PERMISSION:
+        6de0aeb com.android.settings/.Settings$OverlaySettingsActivity filter a07048
+          Action: "android.settings.action.MANAGE_OVERLAY_PERMISSION"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.WIFI_SAVED_NETWORK_SETTINGS:
+        f841ce6 com.android.settings/.Settings$SavedAccessPointsSettingsActivity filter bf29227
+          Action: "android.settings.WIFI_SAVED_NETWORK_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.VOICE_CONTROL_AIRPLANE_MODE:
+        601ed37 com.android.settings/.AirplaneModeVoiceActivity filter 4a2f2a4
+          Action: "android.settings.VOICE_CONTROL_AIRPLANE_MODE"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE"
+      com.google.android.settings.fuelgauge.REVERSE_CHARGING_TOOL_SETTINGS:
+        9db005 com.android.settings/com.google.android.settings.fuelgauge.reversecharging.ReverseChargingToolTrampoline filter 7a3a85a
+          Action: "com.google.android.settings.fuelgauge.REVERSE_CHARGING_TOOL_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.DATA_ROAMING_SETTINGS:
+        2fb3212 com.android.settings/.network.telephony.MobileNetworkActivity filter a21fde3
+          Action: "android.telephony.ims.action.SHOW_CAPABILITY_DISCOVERY_OPT_IN"
+          Action: "android.settings.NETWORK_OPERATOR_SETTINGS"
+          Action: "android.settings.DATA_ROAMING_SETTINGS"
+          Action: "android.settings.MMS_MESSAGE_SETTING"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.NFCSHARING_SETTINGS:
+        f59953c com.android.settings/.Settings$AndroidBeamSettingsActivity filter d0502c5
+          Action: "android.settings.NFCSHARING_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.ZEN_MODE_SCHEDULE_RULE_SETTINGS:
+        bdeb071 com.android.settings/.Settings$ZenModeScheduleRuleSettingsActivity filter ff9be56
+          Action: "android.settings.ZEN_MODE_SCHEDULE_RULE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.MANAGE_CROSS_PROFILE_ACCESS:
+        21400cd com.android.settings/.Settings$InteractAcrossProfilesSettingsActivity filter 650fd82
+          Action: "android.settings.MANAGE_CROSS_PROFILE_ACCESS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.NIGHT_DISPLAY_SETTINGS:
+        ccce75c com.android.settings/.Settings$NightDisplaySettingsActivity filter 74c533a
+          Action: "android.settings.NIGHT_DISPLAY_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.google.android.settings.ASSIST_GESTURE_TRAINING:
+        e200d20 com.android.settings/com.google.android.settings.gestures.assist.AssistGestureTrainingIntroActivity filter e6586d9
+          Action: "com.google.android.settings.ASSIST_GESTURE_TRAINING"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.ACCESSIBILITY_SETTINGS_FOR_SUW:
+        28e7276 com.android.settings/.accessibility.AccessibilitySettingsForSetupWizardActivity filter acae077
+          Action: "android.settings.ACCESSIBILITY_SETTINGS_FOR_SUW"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.ACTION_POWER_MENU_SETTINGS:
+        48e1aab com.android.settings/.Settings$PowerMenuSettingsActivity filter 7e3a508
+          Action: "android.settings.ACTION_POWER_MENU_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+      android.app.action.CONFIRM_DEVICE_CREDENTIAL:
+        8d66526 com.android.settings/.password.ConfirmDeviceCredentialActivity filter 77ed567
+          Action: "android.app.action.CONFIRM_DEVICE_CREDENTIAL"
+          Action: "android.app.action.CONFIRM_FRP_CREDENTIAL"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.NOTIFICATION_SETTINGS:
+        25d7c85 com.android.settings/.Settings$ConfigureNotificationSettingsActivity filter 19cbada
+          Action: "android.settings.NOTIFICATION_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.DATA_USAGE_SETTINGS:
+        49235e9 com.android.settings/.Settings$DataUsageSummaryActivity filter 9e4226e
+          Action: "android.settings.DATA_USAGE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.DREAM_SETTINGS:
+        e33f77a com.android.settings/.Settings$DreamSettingsActivity filter 3e3bb2b
+          Action: "android.settings.DREAM_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.wifi.action.NETWORK_REQUEST:
+        f750073 com.android.settings/.wifi.NetworkRequestDialogActivity filter 6e66b30
+          Action: "com.android.settings.wifi.action.NETWORK_REQUEST"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.action.MANAGE_WRITE_SETTINGS:
+        a7048f4 com.android.settings/.Settings$WriteSettingsActivity filter 8c1981d
+          Action: "android.settings.action.MANAGE_WRITE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.REVERSE_CHARGING_BOTTOM_SHEET:
+        76ab66f com.android.settings/com.google.android.settings.fuelgauge.reversecharging.BottomSheetActivity filter 4dfaf7c
+          Action: "android.settings.REVERSE_CHARGING_BOTTOM_SHEET"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.bluetooth.adapter.action.REQUEST_DISABLE:
+        cb68536 com.android.settings/.bluetooth.RequestPermissionActivity filter 4115c37
+          Action: "android.bluetooth.adapter.action.REQUEST_DISCOVERABLE"
+          Action: "android.bluetooth.adapter.action.REQUEST_ENABLE"
+          Action: "android.bluetooth.adapter.action.REQUEST_DISABLE"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.INPUT_METHOD_SUBTYPE_SETTINGS:
+        7c7d1d0 com.android.settings/.inputmethod.InputMethodAndSubtypeEnablerActivity filter 8e1e5c9
+          Action: "android.settings.INPUT_METHOD_SUBTYPE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.CAST_SETTINGS:
+        b58641a com.android.settings/.Settings$WifiDisplaySettingsActivity filter 93ebb4b
+          Action: "android.settings.CAST_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.ACCESSIBILITY_COLOR_SPACE_SETTINGS:
+        f674002 com.android.settings/.Settings$AccessibilityDaltonizerSettingsActivity filter 8030d13
+          Action: "com.android.settings.ACCESSIBILITY_COLOR_SPACE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.panel.action.VOLUME:
+        d248cbb com.android.settings/.panel.SettingsPanelActivity filter e053997
+          Action: "android.settings.panel.action.VOLUME"
+          Category: "android.intent.category.DEFAULT"
+      com.android.settings.APPLICATION_DEVELOPMENT_SETTINGS:
+        6ef6e86 com.android.settings/.Settings$DevelopmentSettingsDashboardActivity filter 9431347
+          Action: "android.settings.APPLICATION_DEVELOPMENT_SETTINGS"
+          Action: "com.android.settings.APPLICATION_DEVELOPMENT_SETTINGS"
+          Action: "android.service.quicksettings.action.QS_TILE_PREFERENCES"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+        ae5b49d com.android.settings/.development.DevelopmentSettingsDisabledActivity filter f43ed12
+          Action: "android.settings.APPLICATION_DEVELOPMENT_SETTINGS"
+          Action: "com.android.settings.APPLICATION_DEVELOPMENT_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=-1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.WIFI_DIALOG:
+        425e9ad com.android.settings/.wifi.WifiDialogActivity filter a2564e2
+          Action: "com.android.settings.WIFI_DIALOG"
+          Category: "android.intent.category.DEFAULT"
+      com.android.settings.BATTERY_SAVER_SCHEDULE_SETTINGS:
+        24fbb25 com.android.settings/.Settings$BatterySaverScheduleSettingsActivity filter a9624fa
+          Action: "com.android.settings.BATTERY_SAVER_SCHEDULE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.ACTION_PRINT_SETTINGS:
+        139ce3 com.android.settings/.Settings$PrintSettingsActivity filter cb926e0
+          Action: "android.settings.ACTION_PRINT_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.app.action.START_ENCRYPTION:
+        fcde8b3 com.android.settings/.Settings$CryptKeeperSettingsActivity filter 504ce70
+          Action: "android.app.action.START_ENCRYPTION"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.WIFI_DPP_CONFIGURATOR_QR_CODE_SCANNER:
+        5bbc3a2 com.android.settings/.wifi.dpp.WifiDppConfiguratorActivity filter 7d9d833
+          Action: "android.settings.WIFI_DPP_CONFIGURATOR_QR_CODE_SCANNER"
+          Action: "android.settings.WIFI_DPP_CONFIGURATOR_QR_CODE_GENERATOR"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.REDUCE_BRIGHT_COLORS_SETTINGS:
+        effe149 com.android.settings/.Settings$ReduceBrightColorsSettingsActivity filter 10d5a4e
+          Action: "android.settings.REDUCE_BRIGHT_COLORS_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.INPUT_METHOD_SETTINGS:
+        44c43b8 com.android.settings/.Settings$AvailableVirtualKeyboardActivity filter 96b1591
+          Action: "android.settings.INPUT_METHOD_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.DISPLAY_SETTINGS:
+        56b69e2 com.android.settings/.Settings$DisplaySettingsActivity filter fcb2173
+          Action: "com.android.settings.DISPLAY_SETTINGS"
+          Action: "android.settings.DISPLAY_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.google.android.settings.games.GAME_SETTINGS:
+        14e4781 com.android.settings/com.google.android.settings.games.GameSettingsActivity filter 6e3f026
+          Action: "com.google.android.settings.games.GAME_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.LOCALE_SETTINGS:
+        95918ff com.android.settings/.Settings$LocalePickerActivity filter 4c786cc
+          Action: "android.settings.LOCALE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.app.action.SET_NEW_PASSWORD:
+        557c544 com.android.settings/.password.SetNewPasswordActivity filter b11e62d
+          Action: "android.app.action.SET_NEW_PASSWORD"
+          Action: "android.app.action.SET_NEW_PARENT_PROFILE_PASSWORD"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.appwidget.action.APPWIDGET_BIND:
+        588a7e6 com.android.settings/.AllowBindAppWidgetActivity filter 3bc127
+          Action: "android.appwidget.action.APPWIDGET_BIND"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.appwidget.action.APPWIDGET_PICK:
+        3c8c928 com.android.settings/.AppWidgetPickActivity filter 6b80641
+          Action: "android.appwidget.action.APPWIDGET_PICK"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.net.action.PROMPT_LOST_VALIDATION:
+        452626c com.android.settings/.wifi.WifiNoInternetDialog filter 9336cca
+          Action: "android.net.action.PROMPT_LOST_VALIDATION"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS:
+        ed79424 com.android.settings/.Settings$HighPowerApplicationsActivity filter 8c53b8d
+          Action: "android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.TETHER_PROVISIONING_UI:
+        d28776e com.android.settings/.network.TetherProvisioningActivity filter bb28e0f
+          Action: "android.settings.TETHER_PROVISIONING_UI"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.APN_SETTINGS:
+        4470e3b com.android.settings/.Settings$ApnSettingsActivity filter 5393958
+          Action: "android.settings.APN_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.action.IA_SETTINGS:
+        4a69a8e com.android.settings/.backup.UserBackupSettingsActivity filter f06e6bc
+          Action: "com.android.settings.action.IA_SETTINGS"
+      android.security.MANAGE_CREDENTIALS:
+        f105bab com.android.settings/.security.RequestManageCredentials filter 7275208
+          Action: "android.security.MANAGE_CREDENTIALS"
+          Category: "android.intent.category.DEFAULT"
+      android.app.action.CONFIRM_DEVICE_CREDENTIAL_WITH_USER:
+        ab06f14 com.android.settings/.password.ConfirmDeviceCredentialActivity$InternalActivity filter c6f93bd
+          Action: "android.app.action.CONFIRM_DEVICE_CREDENTIAL_WITH_USER"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      com.android.settings.SEARCH_RESULT_TRAMPOLINE:
+        e27780d com.android.settings/.search.SearchResultTrampoline filter 47043c2
+          Action: "com.android.settings.SEARCH_RESULT_TRAMPOLINE"
+          Category: "android.intent.category.DEFAULT"
+      com.android.settings.SOUND_SETTINGS:
+        d47cb32 com.android.settings/.Settings$SoundSettingsActivity filter 226f083
+          Action: "com.android.settings.SOUND_SETTINGS"
+          Action: "android.settings.SOUND_SETTINGS"
+          Action: "android.settings.ACTION_OTHER_SOUND_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.CAPTIONING_SETTINGS:
+        c050c7c com.android.settings/.Settings$CaptioningSettingsActivity filter bdc4905
+          Action: "android.settings.CAPTIONING_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.ZEN_MODE_EVENT_RULE_SETTINGS:
+        c36e3c4 com.android.settings/.Settings$ZenModeEventRuleSettingsActivity filter a5ce2ad
+          Action: "android.settings.ZEN_MODE_EVENT_RULE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.FACE_SETTINGS:
+        ab49304 com.android.settings/.Settings$FaceSettingsActivity filter cc600ed
+          Action: "android.settings.FACE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+      android.intent.action.CREATE_SHORTCUT:
+        c6673e0 com.android.settings/.Settings$CreateShortcutActivity filter e2dc699
+          Action: "android.intent.action.CREATE_SHORTCUT"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.CHANNEL_NOTIFICATION_SETTINGS:
+        f4f90f5 com.android.settings/.notification.app.ChannelPanelActivity filter 5898e8a
+          Action: "android.settings.CHANNEL_NOTIFICATION_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.ACTION_CONDITION_PROVIDER_SETTINGS:
+        332d339 com.android.settings/.Settings$ZenModeAutomationSettingsActivity filter 2d702df
+          Action: "android.settings.ACTION_CONDITION_PROVIDER_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.FINGERPRINT_ENROLL:
+        ee28cac com.android.settings/.biometrics.fingerprint.FingerprintEnrollIntroduction filter 65a7d75
+          Action: "android.settings.FINGERPRINT_ENROLL"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.DEVICE_NAME:
+        f7cc5f4 com.android.settings/.Settings$MyDeviceInfoActivity filter b28d11d
+          Action: "android.settings.DEVICE_INFO_SETTINGS"
+          Action: "android.settings.DEVICE_NAME"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.MANAGE_ALL_SIM_PROFILES_SETTINGS:
+        28b3355 com.android.settings/.Settings$MobileNetworkListActivity filter 7a6f16a
+          Action: "android.settings.MOBILE_NETWORK_LIST"
+          Action: "android.settings.MANAGE_ALL_SIM_PROFILES_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.bluetooth.devicepicker.action.LAUNCH:
+        b69db70 com.android.settings/.bluetooth.DevicePickerActivity filter 58ebee9
+          Action: "android.bluetooth.devicepicker.action.LAUNCH"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.ACCESSIBILITY_DETAILS_SETTINGS:
+        1574d38 com.android.settings/.Settings$AccessibilityDetailsSettingsActivity filter d032111
+          Action: "android.settings.ACCESSIBILITY_DETAILS_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.DATE_SETTINGS:
+        b2300a0 com.android.settings/.Settings$DateTimeSettingsActivity filter 3d83459
+          Action: "android.settings.DATE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.panel.action.WIFI:
+        d248cbb com.android.settings/.panel.SettingsPanelActivity filter 83fc16
+          Action: "android.settings.panel.action.WIFI"
+          Category: "android.intent.category.DEFAULT"
+      android.app.action.SET_NEW_PARENT_PROFILE_PASSWORD:
+        557c544 com.android.settings/.password.SetNewPasswordActivity filter b11e62d
+          Action: "android.app.action.SET_NEW_PASSWORD"
+          Action: "android.app.action.SET_NEW_PARENT_PROFILE_PASSWORD"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.VOICE_CONTROL_BATTERY_SAVER_MODE:
+        9bdae1f com.android.settings/.fuelgauge.BatterySaverModeVoiceActivity filter bcac56c
+          Action: "android.settings.VOICE_CONTROL_BATTERY_SAVER_MODE"
+          Category: "android.intent.category.DEFAULT"
+          Category: "android.intent.category.VOICE"
+      android.settings.WIFI_DPP_ENROLLEE_QR_CODE_SCANNER:
+        e8a7169 com.android.settings/.wifi.dpp.WifiDppEnrolleeActivity filter fb677ee
+          Action: "android.settings.WIFI_DPP_ENROLLEE_QR_CODE_SCANNER"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.BATTERY_SAVER_SETTINGS:
+        d663c79 com.android.settings/.Settings$BatterySaverSettingsActivity filter 98acdbe
+          Action: "android.settings.BATTERY_SAVER_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.PICTURE_IN_PICTURE_SETTINGS:
+        dad56b8 com.android.settings/.Settings$PictureInPictureSettingsActivity filter d8a2c91
+          Action: "android.settings.PICTURE_IN_PICTURE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.ACTION_MEDIA_CONTROLS_SETTINGS:
+        99209b4 com.android.settings/.Settings$MediaControlsSettingsActivity filter 75b29dd
+          Action: "android.settings.ACTION_MEDIA_CONTROLS_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+      android.settings.NFC_SETTINGS:
+        834c33e com.android.settings/.Settings$AdvancedConnectedDeviceActivity filter 1e8359f
+          Action: "android.settings.NFC_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.STORAGE_MANAGER_SETTINGS:
+        1a5b645 com.android.settings/.Settings$AutomaticStorageManagerSettingsActivity filter f75d19a
+          Action: "android.settings.STORAGE_MANAGER_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+      android.settings.APP_NOTIFICATION_BUBBLE_SETTINGS:
+        f9baaa6 com.android.settings/.Settings$AppBubbleNotificationSettingsActivity filter 5aa6ce7
+          Action: "android.settings.APP_NOTIFICATION_BUBBLE_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          mPriority=1, mOrder=0, mHasStaticPartialTypes=false, mHasDynamicPartialTypes=false
+
+  MIME Typed Actions:
+      android.intent.action.EDIT:
+        fdf2b6b com.android.settings/.Settings$ApnEditorActivity filter 10246c8
+          Action: "android.intent.action.VIEW"
+          Action: "android.intent.action.EDIT"
+          Category: "android.intent.category.DEFAULT"
+          StaticType: "vnd.android.cursor.item/telephony-carrier"
+      android.intent.action.VIEW:
+        fdf2b6b com.android.settings/.Settings$ApnEditorActivity filter 10246c8
+          Action: "android.intent.action.VIEW"
+          Action: "android.intent.action.EDIT"
+          Category: "android.intent.category.DEFAULT"
+          StaticType: "vnd.android.cursor.item/telephony-carrier"
+      android.provider.action.DOCUMENT_ROOT_SETTINGS:
+        9c6ade5 com.android.settings/.Settings$PublicVolumeSettingsActivity filter 6b200ba
+          Action: "android.provider.action.DOCUMENT_ROOT_SETTINGS"
+          Category: "android.intent.category.DEFAULT"
+          Scheme: "content"
+          Authority: "com.android.externalstorage.documents": -1
+          StaticType: "vnd.android.document/root"
+      android.intent.action.INSERT:
+        fdf2b6b com.android.settings/.Settings$ApnEditorActivity filter 6394361
+          Action: "android.intent.action.INSERT"
+          Category: "android.intent.category.DEFAULT"
+          StaticType: "vnd.android.cursor.dir/telephony-carrier"
+
+Receiver Resolver Table:
+  Schemes:
+      android_secret_code:
+        97eddfe com.android.settings/.TestingSettingsBroadcastReceiver filter 31c195f
+          Action: "android.telephony.action.SECRET_CODE"
+          Scheme: "android_secret_code"
+          Authority: "4636": -1
+
+  Non-Data Actions:
+      android.telephony.action.PRIMARY_SUBSCRIPTION_LIST_CHANGED:
+        c3e5a98 com.android.settings/.sim.SimSelectNotification filter fb712f1
+          Action: "android.telephony.action.PRIMARY_SUBSCRIPTION_LIST_CHANGED"
+          Action: "android.settings.ENABLE_MMS_DATA_REQUEST"
+      android.settings.ENABLE_MMS_DATA_REQUEST:
+        c3e5a98 com.android.settings/.sim.SimSelectNotification filter fb712f1
+          Action: "android.telephony.action.PRIMARY_SUBSCRIPTION_LIST_CHANGED"
+          Action: "android.settings.ENABLE_MMS_DATA_REQUEST"
+      settings.intelligence.battery.action.FETCH_BATTERY_USAGE_DATA:
+        4f65bba com.android.settings/com.google.android.settings.fuelgauge.BatteryBroadcastReceiver filter 8b3ea6b
+          Action: "settings.intelligence.battery.action.FETCH_BATTERY_USAGE_DATA"
+      android.bluetooth.device.action.CONNECTION_ACCESS_CANCEL:
+        f189b80 com.android.settings/.bluetooth.BluetoothPermissionRequest filter 1db65b9
+          Action: "android.bluetooth.device.action.CONNECTION_ACCESS_REQUEST"
+          Action: "android.bluetooth.device.action.CONNECTION_ACCESS_CANCEL"
+      android.bluetooth.device.action.CONNECTION_ACCESS_REQUEST:
+        f189b80 com.android.settings/.bluetooth.BluetoothPermissionRequest filter 1db65b9
+          Action: "android.bluetooth.device.action.CONNECTION_ACCESS_REQUEST"
+          Action: "android.bluetooth.device.action.CONNECTION_ACCESS_CANCEL"
+      android.net.wifi.wsu.action.WSU_POST_PROVISIONING:
+        fc999c8 com.android.settings/com.google.android.wifitrackerlib.WsuPostProvisioningReceiver filter e619a61
+          Action: "android.net.wifi.wsu.action.WSU_POST_PROVISIONING"
+      android.telephony.action.SIM_SLOT_STATUS_CHANGED:
+        e2ee262 com.android.settings/.sim.receivers.SimSlotChangeReceiver filter cbc6ff3
+          Action: "android.telephony.action.SIM_SLOT_STATUS_CHANGED"
+      com.google.android.settings.routines.RoutinesActionBroadcastReceiver.RINGER_MODE_SILENCE_ACTION:
+        ee09bdc com.android.settings/com.google.android.settings.routines.RoutinesActionBroadcastReceiver filter d4794e5
+          Action: "com.google.android.settings.routines.RoutinesActionBroadcastReceiver.RINGER_MODE_SILENCE_ACTION"
+      android.intent.action.USER_INITIALIZE:
+        9dc7214 com.android.settings/.SettingsInitialize filter d16dabd
+          Action: "android.intent.action.USER_INITIALIZE"
+          Action: "android.intent.action.PRE_BOOT_COMPLETED"
+      android.bluetooth.device.action.PAIRING_REQUEST:
+        48ee8b2 com.android.settings/.bluetooth.BluetoothPairingRequest filter 76b8003
+          Action: "android.bluetooth.device.action.PAIRING_REQUEST"
+      android.provider.Contacts.PROFILE_CHANGED:
+        fe6dc0a com.android.settings/.users.ProfileUpdateReceiver filter 612ec7b
+          Action: "android.provider.Contacts.PROFILE_CHANGED"
+      com.google.android.setupwizard.SETUP_WIZARD_FINISHED:
+        f49e4b0 com.android.settings/.sim.receivers.SuwFinishReceiver filter 6442f29
+          Action: "com.google.android.setupwizard.SETUP_WIZARD_FINISHED"
+      android.bluetooth.intent.DISCOVERABLE_TIMEOUT:
+        12befac com.android.settings/com.android.settingslib.bluetooth.BluetoothDiscoverableTimeoutReceiver filter dc3a475
+          Action: "android.bluetooth.intent.DISCOVERABLE_TIMEOUT"
+      android.intent.action.PRE_BOOT_COMPLETED:
+        9dc7214 com.android.settings/.SettingsInitialize filter d16dabd
+          Action: "android.intent.action.USER_INITIALIZE"
+          Action: "android.intent.action.PRE_BOOT_COMPLETED"
+      android.intent.action.BOOT_COMPLETED:
+        1eaed6 com.android.settings/.fuelgauge.batterytip.AnomalyConfigReceiver filter 5d9d557
+          Action: "android.app.action.STATSD_STARTED"
+          Action: "android.intent.action.BOOT_COMPLETED"
+        41cc2ae com.android.settings/.sim.receivers.SimCompleteBootReceiver filter 424184f
+          Action: "android.intent.action.BOOT_COMPLETED"
+      com.android.settings.action.LAUNCH_BLUETOOTH_PAIRING:
+        50a8844 com.android.settings/.media.BluetoothPairingReceiver filter 398ed2d
+          Action: "com.android.settings.action.LAUNCH_BLUETOOTH_PAIRING"
+      android.app.action.STATSD_STARTED:
+        1eaed6 com.android.settings/.fuelgauge.batterytip.AnomalyConfigReceiver filter 5d9d557
+          Action: "android.app.action.STATSD_STARTED"
+          Action: "android.intent.action.BOOT_COMPLETED"
+

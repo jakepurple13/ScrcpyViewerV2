@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.ui.mirror
 
 import com.programmersbox.scrcpyviewer.ui.mirror.inspect.A11yPins
 import com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectOverlay
+import com.programmersbox.scrcpyviewer.ui.mirror.inspect.PerfHud
 import com.programmersbox.scrcpyviewer.ui.mirror.inspect.pickInput
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -545,6 +546,19 @@ fun MirrorWindow(
     val a11yRun by (inspect?.a11y?.run ?: NO_A11Y_RUN).collectAsState()
     val a11yAuto by (inspect?.a11y?.autoCheck ?: NO_A11Y_AUTO).collectAsState()
     val a11yPins = a11yOn && a11yRun.result?.stale == false
+    val perfOn = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Performance in inspectTools
+    // Record trace (10 s) opens this window's record dialog with the app in front filled in.
+    LaunchedEffect(inspect, traceDialog) {
+        inspect?.onRecordTrace = { pkg ->
+            traceDialog.open(
+                serial,
+                com.programmersbox.scrcpyviewer.traces.record.TraceRecordOptions(
+                    app = pkg,
+                    length = com.programmersbox.scrcpyviewer.traces.record.TraceLength.S10,
+                ),
+            )
+        }
+    }
     val inspectFrameSize by session.frameSize.collectAsState()
     // Contrast reads the frame the mirror already decoded.
     LaunchedEffect(inspect, session) { inspect?.frameSource = { session.frames.value } }
@@ -1129,6 +1143,7 @@ fun MirrorWindow(
                         filesTab = filesTab,
                         logcat = quickActions.logcat,
                         links = quickActions.links,
+                        send = quickActions.send,
                         database = quickActions.database,
                         network = quickActions.network,
                         inspect = inspect,
@@ -1162,6 +1177,8 @@ fun MirrorWindow(
                                 if (layoutOn) InspectOverlay(inspect, rectOf = rectOf, motion = !reduceMotion)
                                 if (a11yPins) A11yPins(inspect, rectOf, motion = !reduceMotion)
                             }
+                            // Over the mirror whatever tab is open; drawn here, so never in screenshots or recordings.
+                            if (inspect != null && perfOn) PerfHud(inspect.perf, motion = !reduceMotion)
                             ScreenshotFlash(screenshotFlash, motion = !reduceMotion)
                             ScreenshotThumbnail(
                                 thumbnail,

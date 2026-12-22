@@ -2407,6 +2407,42 @@ class NarrowWidthsTest {
     }
 
     @Test
+    fun `Inspect - Performance at every sheet width`() {
+        val source = object : com.programmersbox.scrcpyviewer.inspect.TreeSource {
+            override suspend fun read(serial: String) = com.programmersbox.scrcpyviewer.inspect.ScreenTree(emptyList())
+        }
+        val frames = List(48) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.Frame(it.toLong(), if (it % 7 == 0) 24.0 else 9.0, it % 7 == 0) }
+        for (width in listOf(280, 340, 420, 600)) onEdt {
+            val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+            try {
+                // The phone never answers: the reading is set by hand.
+                val state = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState("s", source, scope, shell = { kotlinx.coroutines.awaitCancellation() })
+                state.segment.value = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Performance
+                val off = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    off.frames(5)
+                    check(off, "Turn on", width, "Performance off at $width")
+                } finally {
+                    off.scene.close()
+                }
+                state.setOn(com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Performance, true)
+                state.perf.setReadingForTest(
+                    com.programmersbox.scrcpyviewer.ui.mirror.inspect.PerfReading("com.android.settings", 58, 7.5, 18.4, 182, frames, 16.67, noFrameData = false),
+                )
+                val on = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    on.frames(5)
+                    check(on, "Record trace (10 s)", width, "Performance on at $width")
+                } finally {
+                    on.scene.close()
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
     fun `Inspect - Accessibility check at every sheet width`() {
         fun node(cls: String, id: String?, text: String?, b: com.programmersbox.scrcpyviewer.inspect.Bounds, kids: List<com.programmersbox.scrcpyviewer.inspect.ScreenNode> = emptyList()) =
             com.programmersbox.scrcpyviewer.inspect.ScreenNode(cls, id, text, null, b, "com.trailhead", id != null, false, false, false, false, true, false, kids)
@@ -2420,7 +2456,8 @@ class NarrowWidthsTest {
         for (width in listOf(280, 340, 420, 600)) onEdt {
             val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
             try {
-                val state = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState("s", source, scope, shell = { "Physical density: 480" })
+                val findings = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings()
+                val state = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState("s", source, scope, shell = { "Physical density: 480" }, findings = findings)
                 state.segment.value = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Accessibility
                 val off = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
                 try {
@@ -2442,6 +2479,16 @@ class NarrowWidthsTest {
                     check(on, "Check again", width, "Accessibility check at $width")
                 } finally {
                     on.scene.close()
+                }
+                // An agent's check shows under the user's list, with its Dismiss.
+                findings.put("s", "Claude Code", (state.a11y.run.value as com.programmersbox.scrcpyviewer.ui.mirror.inspect.A11yRun.Done))
+                // Taller than the others: the card sits under the user's whole list, where the real sheet scrolls.
+                val agent = sheet(width, height = 1400) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    agent.frames(5)
+                    check(agent, "Dismiss", width, "Checked by an agent at $width")
+                } finally {
+                    agent.scene.close()
                 }
             } finally {
                 scope.cancel()
@@ -2678,6 +2725,73 @@ class NarrowWidthsTest {
                 d.scene.close()
             }
         }
+    }
+
+    @Test
+    fun `Send - Notification's Send at every sheet width`() {
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        for (width in listOf(280, 340, 420, 600)) onEdt {
+            val send = com.programmersbox.scrcpyviewer.ui.mirror.send.SendState(
+                "d1", com.programmersbox.scrcpyviewer.send.SendRunner(MatrixRunner()),
+                com.programmersbox.scrcpyviewer.send.SendStore(Files.createTempDirectory("send-matrix").resolve("send.json")), scope, clock = { 1L },
+            ).also {
+                it.pick(com.programmersbox.scrcpyviewer.ui.mirror.send.SendSegment.Notification)
+                it.edit(com.programmersbox.scrcpyviewer.ui.mirror.send.NotificationForm("Order shipped", "Your tent is on its way."))
+            }
+            val d = SceneDriver(ImageComposeScene(700, 1200, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    Surface(Modifier.fillMaxHeight()) {
+                        CompositionLocalProvider(LocalReduceMotion provides true) {
+                            Box(Modifier.width(width.dp).fillMaxHeight()) {
+                                com.programmersbox.scrcpyviewer.ui.mirror.send.SendTab(send, motion = false) {}
+                            }
+                        }
+                    }
+                }
+            }).also { it.frames(30) }
+            try {
+                check(d, "Send", width, "Send at $width")
+            } finally {
+                d.scene.close()
+            }
+        }
+        scope.cancel()
+    }
+
+    @Test
+    fun `Send - Broadcast and Activity at every sheet width`() {
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        val extra = listOf(Extra(ExtraType.Int, "count", "3"))
+        for (segment in listOf(com.programmersbox.scrcpyviewer.ui.mirror.send.SendSegment.Broadcast, com.programmersbox.scrcpyviewer.ui.mirror.send.SendSegment.Activity)) {
+            for (width in listOf(280, 340, 420, 600)) onEdt {
+                val send = com.programmersbox.scrcpyviewer.ui.mirror.send.SendState(
+                    "d1", com.programmersbox.scrcpyviewer.send.SendRunner(MatrixRunner()),
+                    com.programmersbox.scrcpyviewer.send.SendStore(Files.createTempDirectory("send-matrix").resolve("send.json")), scope, clock = { 1L },
+                ).also {
+                    it.pick(segment)
+                    it.edit(com.programmersbox.scrcpyviewer.ui.mirror.send.BroadcastForm("com.example.DEBUG_PUSH", "com.example/.PushReceiver", extra))
+                    it.edit(com.programmersbox.scrcpyviewer.ui.mirror.send.ActivityForm("com.example/.MainActivity", data = "https://example.com/item/42", extras = extra))
+                }
+                val d = SceneDriver(ImageComposeScene(700, 1600, Density(1f)) {
+                    ScrcpyViewerTheme(ThemeMode.Light) {
+                        Surface(Modifier.fillMaxHeight()) {
+                            CompositionLocalProvider(LocalReduceMotion provides true) {
+                                Box(Modifier.width(width.dp).fillMaxHeight()) {
+                                    com.programmersbox.scrcpyviewer.ui.mirror.send.SendTab(send, motion = false, onSave = { _, _ -> }) {}
+                                }
+                            }
+                        }
+                    }
+                }).also { it.frames(30) }
+                try {
+                    check(d, "Send", width, "Send $segment at $width")
+                    assertTrue(d.text("Key").isNotEmpty() || d.described("Remove extra count").isNotEmpty(), "Send $segment at $width: the extras row shows")
+                } finally {
+                    d.scene.close()
+                }
+            }
+        }
+        scope.cancel()
     }
 
     @Test

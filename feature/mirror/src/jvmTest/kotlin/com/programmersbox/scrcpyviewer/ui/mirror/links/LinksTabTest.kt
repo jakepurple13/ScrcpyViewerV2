@@ -295,12 +295,12 @@ class LinksTabTest {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 Surface(Modifier.fillMaxSize()) {
                     QuickActionsPanel(
-                        QuickActionsUiState(open = true, enabled = true, tab = SheetTab.Links), { events += it }, console = null, links = l,
+                        QuickActionsUiState(open = true, enabled = true, tab = SheetTab.Send), { events += it }, console = null, links = l,
                     )
                 }
             }
         }).also { it.frames(20) }
-        assertNotNull(d.text("Open a link or intent on this device"))
+        assertNotNull(d.text("Open a link, post a notification, or send an intent"))
         // Focus sits in the sheet but not in the field: Tab from the field moves it on to the next control.
         d.click(checkNotNull(d.described("Link or intent")).boundsInRoot.center)
         d.frames(3)
@@ -393,12 +393,12 @@ class LinksTabTest {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 Surface(Modifier.fillMaxSize()) {
                     QuickActionsPanel(
-                        QuickActionsUiState(open = true, enabled = true, tab = SheetTab.Links), { events += it }, console = null, links = l,
+                        QuickActionsUiState(open = true, enabled = true, tab = SheetTab.Send), { events += it }, console = null, links = l,
                     )
                 }
             }
         }).also { it.frames(20) }
-        assertNotNull(d.text("Open a link or intent on this device"))
+        assertNotNull(d.text("Open a link, post a notification, or send an intent"))
         val field = checkNotNull(d.described("Link or intent"))
         d.click(field.boundsInRoot.center)
         d.frames(5)

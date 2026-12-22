@@ -1185,7 +1185,7 @@ class MirrorScreenshotTest {
         val scope = CoroutineScope(Dispatchers.Unconfined + kotlinx.coroutines.Job())
         val links = com.programmersbox.scrcpyviewer.ui.mirror.links.LinksState("R5CX12GDWPZ", LinksShotRunner(answer), store, { apps }, scope)
         setUp(links)
-        val state = QuickActionsUiState(open = true, enabled = true, tab = SheetTab.Links, apps = AppsUiState(apps = apps))
+        val state = QuickActionsUiState(open = true, enabled = true, tab = SheetTab.Send, apps = AppsUiState(apps = apps))
         val out = outDir.resolve(name)
         try {
             renderToPng(com.programmersbox.scrcpyviewer.ui.mirror.QUICK_ACTIONS_LINKS_WIDTH.value.toInt(), 900, out, settleMillis = 1_000) {
