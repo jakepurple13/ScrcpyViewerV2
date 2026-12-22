@@ -29,11 +29,15 @@ sealed interface TopLevelRoute : NavKey {
     @Serializable
     data object Traces : TopLevelRoute
 
+    /** The saved repros (`.vwrrepro`) in Downloads › Scrcpy Vwr. */
+    @Serializable
+    data object Repros : TopLevelRoute
+
     @Serializable
     data object Settings : TopLevelRoute
 
     companion object {
         /** Rail order. */
-        val all: List<TopLevelRoute> get() = listOf(Devices, Presets, Actions, RunMany, Agents, Reports, Traces, Settings)
+        val all: List<TopLevelRoute> get() = listOf(Devices, Presets, Actions, RunMany, Agents, Reports, Traces, Repros, Settings)
     }
 }

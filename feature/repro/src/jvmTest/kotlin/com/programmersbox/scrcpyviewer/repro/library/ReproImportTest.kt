@@ -1,0 +1,41 @@
+package com.programmersbox.scrcpyviewer.repro.library
+
+import java.nio.file.Files
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class ReproImportTest {
+    private val root = Files.createTempDirectory("import")
+    private val dir = Files.createDirectories(root.resolve("Scrcpy Vwr"))
+    private val elsewhere = Files.createDirectories(root.resolve("Desktop"))
+
+    @Test
+    fun fileInTheFolderIsNotCopied() {
+        val f = dir.resolve("a.vwrrepro").also { it.writeText("a") }
+        assertEquals(ImportedRepro(f, copied = false), importRepro(f, dir))
+        assertEquals(1, Files.list(dir).use { it.count() })
+    }
+
+    @Test
+    fun copyKeepsTheOriginal() {
+        val f = elsewhere.resolve("a.vwrrepro").also { it.writeText("from desk") }
+        val got = importRepro(f, dir)
+        assertEquals(ImportedRepro(dir.resolve("a.vwrrepro"), copied = true), got)
+        assertEquals("from desk", got.file.readText())
+        assertTrue(Files.exists(f))
+    }
+
+    @Test
+    fun takenNameGetsANumber() {
+        dir.resolve("a.vwrrepro").writeText("mine")
+        dir.resolve("a (2).vwrrepro").writeText("mine too")
+        val f = elsewhere.resolve("a.vwrrepro").also { it.writeText("theirs") }
+        val got = importRepro(f, dir)
+        assertEquals(dir.resolve("a (3).vwrrepro"), got.file)
+        assertEquals("mine", dir.resolve("a.vwrrepro").readText())
+        assertEquals("theirs", got.file.readText())
+    }
+}
