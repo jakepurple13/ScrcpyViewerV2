@@ -17,6 +17,8 @@ import kotlin.io.path.deleteIfExists
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -137,5 +139,16 @@ class ReproLibraryTest {
         slow.countDown()
         kotlinx.coroutines.delay(300)
         assertEquals(listOf("b.vwrrepro", "a.vwrrepro"), lib.entries.value.map { it.file.fileName.toString() })
+    }
+
+    @Test
+    fun theBugReportInsideIsUnpackedToOpen() = kotlinx.coroutines.runBlocking {
+        val f = writeTestRepro(dir.resolve("r.vwrrepro"), 1_000, entries = mapOf("bugreport.zip" to "PK-the-report"))
+        val out = java.nio.file.Files.createTempDirectory("bugreports")
+        val zip = assertNotNull(extractBugReport(f, out))
+        assertEquals(out.resolve("r-bugreport.zip"), zip)
+        assertEquals("PK-the-report", java.nio.file.Files.readString(zip))
+        // A repro without one gives nothing.
+        assertNull(extractBugReport(writeTestRepro(dir.resolve("s.vwrrepro"), 2_000), out))
     }
 }

@@ -18,6 +18,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
@@ -363,9 +365,10 @@ internal fun Rail(
     val skinPill = skinSlotModifier(SkinSlot.RailItem, setOf(SkinState.Selected), RoundedCornerShape(50), pill)
     // Set during placement, before the items report their positions.
     val railCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    // A short window scrolls the rail. The pill and the items scroll together, so a scroll never moves the pill.
+    Box(Modifier.fillMaxHeight().then(skinRail ?: Modifier.background(container))) {
     Box(
-        Modifier.fillMaxHeight()
-            .then(skinRail ?: Modifier.background(container))
+        Modifier.verticalScroll(rememberScrollState())
             .onPlaced { railCoordinates[0] = it }
             .drawBehind {
                 if (!indicator.placed || skinPill != null) return@drawBehind
@@ -466,6 +469,7 @@ internal fun Rail(
             }
         }
     }
+    }
 }
 
 /** Material 3's rail indicator size, centered on the icon. */
@@ -507,6 +511,7 @@ fun App(
     skinInbox: SkinInbox = koinInject(),
     bugReportJobs: BugReportJobs = koinInject(),
     bugReportWindows: BugReportWindows = koinInject(),
+    bugReportCacheDir: com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir = koinInject(),
     reproWindows: com.programmersbox.scrcpyviewer.repro.open.ReproWindows = koinInject(),
     reproLibrary: com.programmersbox.scrcpyviewer.repro.library.ReproLibrary = koinInject(),
     traceLibrary: TraceLibrary = koinInject(),
@@ -879,6 +884,18 @@ fun App(
                                         onOpenFile = openReproFile,
                                         onOpenAsMacro = com.programmersbox.scrcpyviewer.repro.open.rememberOpenFileAsMacro(),
                                         picture = reproLibrary::screenshot,
+                                        // The report is unpacked into the cache, then opens in its own window.
+                                        onOpenBugReport = { file ->
+                                            scope.launch {
+                                                val dir = bugReportCacheDir.path.resolve("repro-bugreports")
+                                                val zip = com.programmersbox.scrcpyviewer.repro.library.extractBugReport(file, dir)
+                                                if (zip != null) {
+                                                    bugReportWindows.open(zip)
+                                                } else {
+                                                    snackbar.showSnackbar("Couldn't read the bug report in ${file.fileName}")
+                                                }
+                                            }
+                                        },
                                         panes = reprosPanes,
                                     )
                                 }

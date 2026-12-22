@@ -113,7 +113,8 @@ private fun ReproSummary.matches(q: String): Boolean = q.isBlank() ||
 /**
  * The Repros rail destination, a task screen ([AdaptiveListDetail]): the saved repros in Downloads › Scrcpy Vwr,
  * newest first and grouped by day, each with its screenshot, phone, time, note and parts; search and Open…. The
- * detail shows the picked one with Open, Open as macro, Show in folder, Share and Delete (Undo in the snackbar).
+ * detail shows the picked one with Open, Open as macro, Open bug report (when it holds one), Show in folder, Share and
+ * Delete (Undo in the snackbar).
  * [picture] gives a repro's screenshot at a height in px.
  */
 @Composable
@@ -125,6 +126,8 @@ fun ReprosScreen(
     onOpenAsMacro: (Path) -> Unit,
     picture: suspend (Path, Int) -> ImageBitmap?,
     modifier: Modifier = Modifier,
+    /** Opens the bug report a repro holds in the bug report window. */
+    onOpenBugReport: (Path) -> Unit = {},
     panes: ListDetailPanes = rememberListDetailPanes(),
     today: () -> LocalDate = { LocalDate.now() },
     zone: ZoneId = ZoneId.systemDefault(),
@@ -169,6 +172,7 @@ fun ReprosScreen(
                         repro, onBack, zone, today(), picture,
                         onOpen = { onOpen(repro.file) },
                         onOpenAsMacro = { onOpenAsMacro(repro.file) },
+                        onOpenBugReport = { onOpenBugReport(repro.file) },
                         onDelete = {
                             onBack?.invoke()
                             state.delete(repro.file, snackbar, ui)
@@ -326,6 +330,7 @@ private fun ReproDetail(
     picture: suspend (Path, Int) -> ImageBitmap?,
     onOpen: () -> Unit,
     onOpenAsMacro: () -> Unit,
+    onOpenBugReport: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val share = rememberShareLauncher()
@@ -381,6 +386,8 @@ private fun ReproDetail(
             if (!r.unreadable) {
                 Button(onClick = onOpen) { Text("Open", maxLines = 1) }
                 OutlinedButton(onClick = onOpenAsMacro, enabled = r.parts.any { it.startsWith("Steps") }) { Text("Open as macro", maxLines = 1) }
+                // Only a repro saved with a bug report has one to open.
+                if ("Bug report" in r.parts) OutlinedButton(onClick = onOpenBugReport) { Text("Open bug report", maxLines = 1) }
             }
             OutlinedButton(onClick = { revealInFolder(r.file) }) { Text("Show in folder", maxLines = 1) }
             if (!r.unreadable) OutlinedButton(onClick = { share.share { file(r.file.toString(), "application/zip") } }) { Text("Share", maxLines = 1) }
