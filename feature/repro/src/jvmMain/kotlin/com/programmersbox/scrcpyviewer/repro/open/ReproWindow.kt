@@ -157,6 +157,16 @@ fun ReproWindow(
             snackbar.showSnackbar(message)
         }
     }
+    // A bug report inside the repro opens in the bug report window, unpacked into the cache first.
+    val bugReportWindows = org.koin.compose.getKoin().getOrNull<com.programmersbox.scrcpyviewer.bugreport.BugReportWindows>()
+    val bugReportCache = org.koin.compose.getKoin().getOrNull<com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir>()
+    val openBugReport: (Path) -> Unit = { file ->
+        scope.launch {
+            val opened = bugReportWindows != null && bugReportCache != null &&
+                com.programmersbox.scrcpyviewer.repro.library.openReproBugReport(file, bugReportCache, bugReportWindows)
+            if (!opened) toast("Couldn't read the bug report in ${file.fileName}")
+        }
+    }
     LocalNucleusApplicationScope.current.AppWindow(
         onCloseRequest = { if (motion) closing = true else close() },
         title = title,
@@ -204,6 +214,7 @@ fun ReproWindow(
                         is WindowState.Ready -> ReproWindowContent(
                             s.loaded.repro, s.loaded.timeline, s.loaded.frames, s.loaded.logcat,
                             onOpenAsMacro = { toast(onOpenAsMacro(s.loaded.repro)) }, motion = motion, toast = toast,
+                            onOpenBugReport = { openBugReport(s.loaded.repro.file) },
                         )
                     }
                 }

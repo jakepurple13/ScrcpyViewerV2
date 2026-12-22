@@ -51,13 +51,23 @@ class ReproWindowContentTest {
         macroSteps = emptyList(),
     )
 
-    private fun scene(width: Int, timeline: ReproTimeline = ReproTimeline(repro, emptyList(), emptyList()), onMacro: () -> Unit = {}, block: SceneDriver.() -> Unit) = onEdt {
+    private fun scene(
+        width: Int,
+        timeline: ReproTimeline = ReproTimeline(repro, emptyList(), emptyList()),
+        onMacro: () -> Unit = {},
+        shown: OpenedRepro = repro,
+        onBugReport: () -> Unit = {},
+        block: SceneDriver.() -> Unit,
+    ) = onEdt {
         val d = SceneDriver(ImageComposeScene(width, 700, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides true) {
                     Surface {
                         Box(Modifier.size(width.dp, 700.dp)) {
-                            ReproWindowContent(repro, timeline, frames = emptyMap(), logcat = null, onOpenAsMacro = onMacro, motion = false)
+                            ReproWindowContent(
+                                shown, timeline, frames = emptyMap(), logcat = null, onOpenAsMacro = onMacro, motion = false,
+                                onOpenBugReport = onBugReport,
+                            )
                         }
                     }
                 }
@@ -176,5 +186,23 @@ class ReproWindowContentTest {
             // Under 420 dp the pane picker is icons only: check a step row instead.
             assertTrue(text("Tap at 540, 1170").bounds().right <= w, "$w: panes inside")
         }
+    }
+
+    @Test
+    fun aBugReportInsideOpensFromTheHeader() {
+        val withReport = OpenedRepro(
+            repro.file, repro.manifest, repro.videos, repro.steps, repro.logFile, repro.requests, repro.device, repro.screenshot,
+            repro.layout, repro.skippedOnOpen, repro.macroSteps, hasBugReport = true,
+        )
+        for (w in listOf(360, 1000)) {
+            var opened = 0
+            scene(w, shown = withReport, onBugReport = { opened++ }) {
+                val b = text("Open bug report").bounds()
+                assertTrue(b.right <= w && b.left >= 0, "inside the window at $w: $b")
+                click(text("Open bug report"))
+                assertEquals(1, opened)
+            }
+        }
+        scene(1000) { assertTrue(nodes().none { "Open bug report" in it.texts() }, "no button without a bug report") }
     }
 }

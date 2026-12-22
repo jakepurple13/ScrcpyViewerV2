@@ -29,3 +29,17 @@ suspend fun extractBugReport(repro: Path, dir: Path): Path? = withContext(Dispat
         }
     }.getOrNull()
 }
+
+/**
+ * Opens the bug report [repro] holds in the bug report window, unpacked under [cacheDir]; false when there is none or
+ * it can't be read (the caller says so).
+ */
+suspend fun openReproBugReport(
+    repro: Path,
+    cacheDir: com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir,
+    windows: com.programmersbox.scrcpyviewer.bugreport.BugReportWindows,
+): Boolean {
+    val zip = extractBugReport(repro, cacheDir.path.resolve("repro-bugreports")) ?: return false
+    windows.open(zip)
+    return true
+}

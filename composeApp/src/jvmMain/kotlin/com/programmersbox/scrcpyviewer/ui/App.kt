@@ -887,11 +887,7 @@ fun App(
                                         // The report is unpacked into the cache, then opens in its own window.
                                         onOpenBugReport = { file ->
                                             scope.launch {
-                                                val dir = bugReportCacheDir.path.resolve("repro-bugreports")
-                                                val zip = com.programmersbox.scrcpyviewer.repro.library.extractBugReport(file, dir)
-                                                if (zip != null) {
-                                                    bugReportWindows.open(zip)
-                                                } else {
+                                                if (!com.programmersbox.scrcpyviewer.repro.library.openReproBugReport(file, bugReportCacheDir, bugReportWindows)) {
                                                     snackbar.showSnackbar("Couldn't read the bug report in ${file.fileName}")
                                                 }
                                             }
