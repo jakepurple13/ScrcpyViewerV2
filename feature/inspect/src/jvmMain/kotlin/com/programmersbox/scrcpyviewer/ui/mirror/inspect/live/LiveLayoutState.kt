@@ -42,7 +42,12 @@ enum class LiveBusy(val label: String) {
  * Inspect's live layout controls for one phone: the card, the busy chip, the Live menu and the hint. One job at a time
  * (turn on, install, wait); a second request while one runs is ignored.
  */
-class LiveLayoutState(val control: LiveControl, private val scope: CoroutineScope, private val pollMs: Long = LIVE_WAIT_POLL_MS) {
+class LiveLayoutState(
+    val control: LiveControl,
+    private val scope: CoroutineScope,
+    private val pollMs: Long = LIVE_WAIT_POLL_MS,
+    private val waitLimitMs: Long = LIVE_WAIT_LIMIT_MS,
+) {
     private val _sheet = MutableStateFlow<LiveSheet?>(null)
     val sheet: StateFlow<LiveSheet?> = _sheet.asStateFlow()
     private val _busy = MutableStateFlow<LiveBusy?>(null)
@@ -128,7 +133,7 @@ class LiveLayoutState(val control: LiveControl, private val scope: CoroutineScop
         control.openSettingsOnPhone()
         _sheet.value = LiveSheet.Waiting
         _busy.value = LiveBusy.Waiting
-        val on = withTimeoutOrNull(LIVE_WAIT_LIMIT_MS) {
+        val on = withTimeoutOrNull(waitLimitMs) {
             while (true) {
                 delay(pollMs)
                 if (control.probeNow()) break
