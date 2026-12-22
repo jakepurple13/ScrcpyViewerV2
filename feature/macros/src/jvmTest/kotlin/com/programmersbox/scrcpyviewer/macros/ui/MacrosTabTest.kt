@@ -291,6 +291,12 @@ class MacrosTabTest {
     }
 
     @Test
+    @com.programmersbox.scrcpyviewer.Flaky(
+        reason = "MacrosState plays on Dispatchers.Default, so step changes land while the test thread renders the scene: " +
+            "Compose threw 'performMeasureAndLayout called during measure layout' once locally on feat/repros-tab " +
+            "(2026-12-22 full jvmTest); three reruns passed",
+        retries = 1,
+    )
     fun playingListFollowsTheCurrentStep() {
         // The longest wait a step may have (30 s), far longer than the check, so a slow runner cannot play past it before the list is checked.
         store.upsert(macro("m", "Long", *(List<MacroStep>(30) { Type("t$it") } + WaitFor(MAX_WAIT_MS)).toTypedArray()))
