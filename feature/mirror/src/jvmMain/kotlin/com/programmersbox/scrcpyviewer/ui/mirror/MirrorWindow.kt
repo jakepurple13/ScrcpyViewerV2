@@ -537,6 +537,8 @@ fun MirrorWindow(
     var windowHandle by remember { mutableStateOf<MirrorWindowHandle?>(null) }
     // The video view's top-left in window pixels (it moves as a zoomed stage scrolls); read by the capture only.
     val viewOrigin = remember { arrayOf(Offset.Zero) }
+    // The same origin as state, for the Inspect boxes that must follow a scrolling stage.
+    var viewOriginState by remember { mutableStateOf(Offset.Zero) }
     val capture = remember(session) {
         hidMouse?.let {
             WindowPointerCapture(
@@ -570,7 +572,14 @@ fun MirrorWindow(
     val conditionChip = rememberConditionChip(quickActions.network, reduceMotion)
     // Inspect: the title chip, Layout's picking on the mirror, and its screen-change watch.
     val inspect = quickActions.inspect
-    val inspectMap = remember(inspect, mapper) { inspect?.let { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectMapping(it, mapper) } }
+    // The same frame size the mapper maps against: boxes, picks and Tap it never see two sizes during a rotation.
+    val inspectMap = remember(inspect, mapper, session) {
+        inspect?.let {
+            com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectMapping(it, mapper) {
+                session.frames.value?.let { f -> IntSize(f.width, f.height) } ?: session.frameSize.value
+            }
+        }
+    }
     val pickGate = remember(session) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.PickGate<androidx.compose.ui.input.pointer.PointerEvent>() }
     val inspectChip by (inspect?.chip ?: NO_INSPECT_CHIP).collectAsState()
     val inspectTools by (inspect?.on ?: NO_INSPECT_TOOLS).collectAsState()
@@ -1187,8 +1196,7 @@ fun MirrorWindow(
                         inspect = inspect,
                         macrosTab = macrosTab,
                         onInspectTap = { node ->
-                            val size = inspectFrameSize
-                            val at = size?.let { inspectMap?.centerOf(node, it.width, it.height) }
+                            val at = inspectMap?.centerOf(node)
                             if ("no-control" !in e && at != null) {
                                 val msgs = mapper.press(at, androidx.compose.ui.input.pointer.PointerButton.Primary) +
                                     mapper.release(at, androidx.compose.ui.input.pointer.PointerButton.Primary)
@@ -1197,21 +1205,24 @@ fun MirrorWindow(
                             }
                         },
                         onStageBounds = { stageBounds = it },
-                        onViewOrigin = { viewOrigin[0] = it },
+                        onViewOrigin = {
+                            viewOrigin[0] = it
+                            if (viewOriginState != it) viewOriginState = it
+                        },
                         clickIndicator = clickIndicator,
                         followIndicator = followRings,
                         onSheetBounds = { sheetBounds[0] = it },
                         screenshotButton = cameraButton,
                         stageOverlay = {
                             if (inspect != null && inspectMap != null && (layoutOn || a11yPins)) {
-                                val size = inspectFrameSize
-                                // The view's corner in the stage: the zoomed canvas can sit off the stage's corner.
-                                val shift = stageBounds?.let { viewOrigin[0] - it.topLeft } ?: Offset.Zero
+                                // The frame's size is state: a rotation places the boxes again.
+                                inspectFrameSize
+                                // The view's corner in the stage: the zoomed canvas can sit off the stage's corner. State,
+                                // so the boxes follow the stage as a zoomed canvas scrolls.
+                                val shift = stageBounds?.let { viewOriginState - it.topLeft } ?: Offset.Zero
                                 // Read so a resize places the boxes again.
                                 viewSize
-                                val rectOf = { b: com.programmersbox.scrcpyviewer.inspect.Bounds ->
-                                    size?.let { inspectMap.viewRect(b, it.width, it.height)?.translate(shift) }
-                                }
+                                val rectOf = { b: com.programmersbox.scrcpyviewer.inspect.Bounds -> inspectMap.viewRect(b)?.translate(shift) }
                                 if (layoutOn) InspectOverlay(inspect, rectOf = rectOf, motion = !reduceMotion)
                                 if (a11yPins) A11yPins(inspect, rectOf, motion = !reduceMotion)
                             }

@@ -124,6 +124,9 @@ class InspectState(
     private var lastEnd = Long.MIN_VALUE / 2
     private var current: ScreenTree? = null
 
+    /** Counts rotations: a read that began before one holds the old screen and is dropped when it ends. */
+    private var generation = 0
+
     fun setOn(tool: InspectTool, on: Boolean) {
         _on.value = if (on) _on.value + tool else _on.value - tool
         val names = InspectTool.entries.filter { it in _on.value }.map { it.chipName }
@@ -143,14 +146,16 @@ class InspectState(
     /** The mirror's picture changed; [sizeChanged] (a rotation) makes the shown tree stale at once. */
     fun onScreenChanged(sizeChanged: Boolean) {
         a11y.onScreenChanged(sizeChanged)
-        if (InspectTool.Layout !in _on.value || _frozen.value) return
+        if (InspectTool.Layout !in _on.value) return
+        // A rotation makes the shown tree stale even while frozen: its boxes would sit in the wrong places.
         if (sizeChanged) {
+            generation++
             current = null
             hovered.value = null
             picked.value = null
             _layout.value = LayoutRead.Reading(null)
         }
-        wake.trySend(Unit)
+        if (!_frozen.value) wake.trySend(Unit)
     }
 
     /** Minimizing (or hiding) the window turns every tool off; restoring leaves them off. */
@@ -176,8 +181,11 @@ class InspectState(
                 // Changes that came while waiting are this read's: only one during the read asks for another.
                 wake.tryReceive()
                 _layout.value = LayoutRead.Reading(current)
+                val started = generation
                 val result = try {
                     LayoutRead.Ready(source.read(serial)).also {
+                        // A rotation during the read made it the old screen's tree: nothing of it is kept.
+                        if (started != generation) return@also
                         current = it.tree
                         // The same elements in the new tree (they may have moved); gone ones drop.
                         picked.value = picked.value?.let { old -> it.tree.match(old) }
@@ -191,6 +199,8 @@ class InspectState(
                     LayoutRead.Failed(e.message ?: "Couldn't reach the phone", current)
                 }
                 lastEnd = clock()
+                // The screen rotated during the read: this is the old screen's tree, and a new read is already asked for.
+                if (started != generation) continue
                 _layout.value = result
             }
         }
