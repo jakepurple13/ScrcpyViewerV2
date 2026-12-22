@@ -88,7 +88,7 @@ class AgentSettingsNarrowTest {
             }
         })
         try {
-            d.settle(150)
+            d.framesUntilStill(150)
             d.block(content)
         } finally {
             d.scene.close()
@@ -121,7 +121,7 @@ class AgentSettingsNarrowTest {
     private fun SceneDriver.open(tab: String) {
         val node = assertNotNull(tabs().firstOrNull { it.described(tab) }, "no $tab tab")
         node.config[SemanticsActions.OnClick].action?.invoke()
-        settle(150)
+        framesUntilStill(150)
     }
 
     /** The labels the tabs show as text, visible and at least half drawn. */
@@ -263,7 +263,7 @@ class AgentSettingsNarrowTest {
             // Opening every other group shows the Changes switches too.
             for (g in listOf("Screen", "Apps", "Files", "Device", "Quick actions")) {
                 assertNotNull(nodes().firstOrNull { it.described("Show $g tools") }, "$where: $g opens").config[SemanticsActions.OnClick].action?.invoke()
-                settle(150)
+                framesUntilStill(150)
             }
             for (title in listOf(
                 "Clear logcat", "Screenshots", "Screen recording", "Tap, swipe and type", "App databases", "Open, stop and reset apps",

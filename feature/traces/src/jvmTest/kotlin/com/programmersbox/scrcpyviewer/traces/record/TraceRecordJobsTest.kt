@@ -32,6 +32,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Collections
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -563,12 +564,13 @@ class TraceRecordJobsTest {
 
 /** A phone running `perfetto`: it prints [startOutput], the poll answers while [alive], `kill -TERM` ends it. */
 class FakeTraceAdb : AdbClient(adbPath = { error("no real adb in tests") }) {
-    val shells: MutableList<String> = Collections.synchronizedList(mutableListOf())
-    val execs: MutableList<List<String>> = Collections.synchronizedList(mutableListOf())
+    // Copy-on-write: tests read these while the job's threads still add to them.
+    val shells: MutableList<String> = CopyOnWriteArrayList()
+    val execs: MutableList<List<String>> = CopyOnWriteArrayList()
 
     /** (config text, phone path) of each `adb push`. */
-    val pushes: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
-    val pulls: MutableList<List<String>> = Collections.synchronizedList(mutableListOf())
+    val pushes: MutableList<Pair<String, String>> = CopyOnWriteArrayList()
+    val pulls: MutableList<List<String>> = CopyOnWriteArrayList()
     val pullGate = CompletableDeferred<Unit>()
 
     @Volatile var alive = false

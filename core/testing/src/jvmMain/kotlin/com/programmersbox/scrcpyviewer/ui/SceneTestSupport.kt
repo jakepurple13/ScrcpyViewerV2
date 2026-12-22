@@ -65,7 +65,7 @@ fun org.jetbrains.skia.Image.pixelsAndClose(): androidx.compose.ui.graphics.Pixe
 /**
  * A scene's coroutine context (`ImageComposeScene(…, coroutineContext = endlessAnimationsHeld)`) in which endless
  * animations, such as a pulsing dot, stay at their start, as in Compose's own test rule. With one running, the scene
- * is never still and [SceneDriver.settle] draws every frame.
+ * is never still and [SceneDriver.framesUntilStill] draws every frame.
  */
 val endlessAnimationsHeld: CoroutineContext = Dispatchers.Unconfined + object : InfiniteAnimationPolicy {
     override suspend fun <R> onInfiniteOperation(block: suspend () -> R): R = awaitCancellation()
@@ -91,7 +91,7 @@ class SceneDriver(val scene: ImageComposeScene) {
      * whose state the test sets itself: idle frames take no real time here, so work on another thread (a flow on
      * Dispatchers.Default, a delay) gets no time to arrive. Use [frames] for those.
      */
-    fun settle(count: Int) = repeat(count) {
+    fun framesUntilStill(count: Int) = repeat(count) {
         // render() sends these itself; without it a state the test just wrote doesn't count as work yet.
         Snapshot.sendApplyNotifications()
         if (scene.hasInvalidations()) frame() else time += 16_000_000

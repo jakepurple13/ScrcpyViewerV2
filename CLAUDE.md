@@ -113,7 +113,7 @@ may change; wide layouts stay as they are.
   (in `composeApp`): its primary action is shown and inside the window, and no text is squeezed under 40 px.
 - `ImageComposeScene` doesn't update `LocalWindowInfo.containerSize` when the scene is resized. Build a new scene
   per width, or provide a test `WindowInfo` (see `SettingsNarrowTest`).
-- To let a scene come to rest, prefer `SceneDriver.settle(150)` over `frames(150)` when the test sets all the state
+- To let a scene come to rest, prefer `SceneDriver.framesUntilStill(150)` over `frames(150)` when the test sets all the state
   itself: it skips frames that have nothing to draw. Pass `endlessAnimationsHeld` as the scene's `coroutineContext`
   when it shows an endless animation, or it is never still. Keep `frames` when work on another thread must arrive.
 - CI on macOS and Windows reports reduce motion on. Always pass `motion` or `LocalReduceMotion` explicitly in tests.
