@@ -245,6 +245,11 @@ by note or phone. Pick one to see its timeline marks and parts, and to open it, 
 its folder, share it, or delete it (to the Trash, with Undo). A repro you open or drop from another folder is copied
 into Downloads › Scrcpy Vwr first, so it stays in the list.
 
+**Save a repro when an app crashes or stops responding** (Settings › Repro, off by default) saves one on its own
+while a phone's mirror window is open: with every source that is on except the bug report, at most one per phone
+every 30 seconds, so a crash loop makes one file. A notification says "Saved a repro of the crash in <app>", with
+Open. Agents can save one too, with `save_repro` (see AI agents).
+
 ### AI agents
 An AI agent on your computer (Claude Code, Gemini CLI, Codex or Grok CLI) can look at what the Network tab captures
 and, if you let it, start and stop watching. Ask it things like "why did checkout fail?", "did login send the right
