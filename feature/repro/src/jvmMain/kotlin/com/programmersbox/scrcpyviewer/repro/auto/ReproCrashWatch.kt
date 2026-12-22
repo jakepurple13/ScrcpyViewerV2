@@ -13,10 +13,11 @@ enum class CrashKind { Crash, Native, Anr }
 data class CrashSeen(val pkg: String, val kind: CrashKind)
 
 /**
- * The crash buffer's Java and native crashes and the events buffer's ANRs, from now on (`-T 1` skips what the
- * buffers already hold, so an old crash never saves a repro).
+ * The crash buffer's Java and native crashes and the events buffer's ANRs, from the phone's now on: `-T` with the
+ * phone's own time skips everything the buffers already hold (`-T 1` would print their newest entry, which can be an
+ * old crash). `$(date …)` runs in the phone's shell.
  */
-const val CRASH_WATCH_COMMAND = "logcat -b crash -b events -v epoch -T 1 -s AndroidRuntime:E DEBUG:F am_anr:I"
+const val CRASH_WATCH_COMMAND = "logcat -b crash -b events -v epoch -T \"\$(date +%s).000\" -s AndroidRuntime:E DEBUG:F am_anr:I"
 
 private val PROCESS = Regex("""^Process: ([^,\s]+)""")
 private val NATIVE = Regex(""">>> (\S+) <<<""")

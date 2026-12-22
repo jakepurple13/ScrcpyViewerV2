@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.state.ReproSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
@@ -19,6 +20,9 @@ fun interface ReproNotices {
     fun saved(file: Path, app: String)
 }
 
+/** How long the watch waits before starting again after its stream ended. */
+private const val RETRY_MS = 5_000L
+
 /** One auto-save per phone per this long; a crash loop makes one repro, not dozens. */
 const val AUTO_SAVE_GAP_MS = 30_000L
 
@@ -32,6 +36,7 @@ class ReproAutoSave(
     private val notices: ReproNotices,
     private val lines: (String) -> Flow<String>,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val retryMs: Long = RETRY_MS,
 ) {
     // Per phone: when its last auto-save started (a save in flight counts).
     private val last = ConcurrentHashMap<String, Long>()
@@ -40,8 +45,12 @@ class ReproAutoSave(
     fun watch(serial: String, scope: CoroutineScope): Job = scope.launch {
         settings.map { it.autoSaveOnCrash }.distinctUntilChanged().collectLatest { on ->
             if (!on) return@collectLatest
-            // The stream ending (phone unplugged, logcat exited) or failing ends the watch until the setting flips.
-            crashes(lines(serial)).catch { }.collect { crash -> onCrash(serial, crash, scope) }
+            // The stream ends or fails when the connection drops (a Reconnect, a replug, an adb restart) while the
+            // window stays: watch again, a few seconds apart so an offline phone isn't asked in a tight loop.
+            while (true) {
+                crashes(lines(serial)).catch { }.collect { crash -> onCrash(serial, crash, scope) }
+                delay(retryMs)
+            }
         }
     }
 

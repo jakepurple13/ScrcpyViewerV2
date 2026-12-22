@@ -5,7 +5,9 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ReproCrashWatchTest {
     private val javaLines = listOf(
@@ -42,5 +44,12 @@ class ReproCrashWatchTest {
     @Test
     fun crashesFlowEndsWhenTheStreamEnds() = runBlocking {
         assertEquals(2, crashes(flowOf(*(javaLines + anrLine).toTypedArray())).toList().size)
+    }
+
+    @Test
+    fun watchStartsAtThePhonesNowNotTheBuffersLastEntry() {
+        // -T 1 prints the newest entry already in the buffers: an old crash would save a repro when the window opens.
+        assertTrue("-T \"\$(date +%s).000\"" in CRASH_WATCH_COMMAND, CRASH_WATCH_COMMAND)
+        assertFalse("-T 1 " in CRASH_WATCH_COMMAND)
     }
 }

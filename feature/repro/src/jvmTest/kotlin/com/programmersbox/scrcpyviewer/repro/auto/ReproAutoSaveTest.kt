@@ -98,4 +98,15 @@ class ReproAutoSaveTest {
         assertTrue(requests.isEmpty())
         assertTrue(notices.isEmpty())
     }
+
+    @Test
+    fun aStreamThatEndsIsWatchedAgainWhileTheWindowIsOpen() = runBlocking {
+        // A Reconnect, a USB replug or an adb restart ends the stream; the window stays and must keep watching.
+        val subscriptions = java.util.concurrent.atomic.AtomicInteger()
+        val ending = kotlinx.coroutines.flow.flow<String> { subscriptions.incrementAndGet() }
+        val again = ReproAutoSave(saves, settings, { f, app -> notices += f to app }, { ending }, clock = { now }, retryMs = 20)
+        keepers.open("S", { "Pixel 8" }) { null }
+        again.watch("S", scope)
+        withTimeout(5_000) { while (subscriptions.get() < 3) delay(5) }
+    }
 }

@@ -50,10 +50,11 @@ internal fun AgentToolsImpl.reproTools(reg: AgentToolsImpl.Registrar) {
             }
         }?.toSet()
         val asked = phoneSerial()
-        if (!repros.isOpen(asked)) return@tool AgentToolsImpl.Reply.Refused(PermissionGate.noSession(asked))
+        // A background session keeps no repro: the window it needs is the user's to open.
+        if (!repros.isOpen(asked)) return@tool AgentToolsImpl.Reply.Refused(PermissionGate.noWindow(asked))
         val serial = change(AgentSwitch.SaveRepros, "save a repro").serialOr { return@tool it }
         val saved = repros.save(serial, string("note")?.takeIf { it.isNotBlank() }, include, hideTypedText = true)
-            ?: return@tool AgentToolsImpl.Reply.Refused(PermissionGate.noSession(serial))
+            ?: return@tool AgentToolsImpl.Reply.Refused(PermissionGate.noWindow(serial))
         val dto = SavedReproDto(
             saved.file.toAbsolutePath().toString(), saved.parts.map { it.name }.sorted(),
             saved.skipped.mapKeys { it.key.name }, saved.bytes,

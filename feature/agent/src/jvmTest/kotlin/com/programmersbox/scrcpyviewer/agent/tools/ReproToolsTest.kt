@@ -104,7 +104,8 @@ class ReproToolsTest {
     @Test
     fun noWindowIsRefused(): Unit = runBlocking {
         val e = client(window = false).call("save_repro").error()
-        assertEquals(PermissionGate.noSession("serial"), e)
+        // A background session never keeps a repro: the agent is told to ask for the window, not start_session.
+        assertEquals(PermissionGate.noWindow("serial"), e)
         assertTrue(requests.isEmpty())
     }
 
@@ -135,5 +136,11 @@ class ReproToolsTest {
         h.onUi { h.controller.allowAgentControl(h.controller.confirm!!) }
         withTimeout(10_000) { call.await() }.ok()
         assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun anOffSwitchIsSaidEvenWithoutAWindow(): Unit = runBlocking {
+        val e = client(window = false) { it.withLevel(AgentSwitch.SaveRepros, ChangeLevel.Off) }.call("save_repro").error()
+        assertTrue("Off in Scrcpy Vwr Settings" in e, e)
     }
 }
