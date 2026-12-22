@@ -38,6 +38,48 @@ class LiveLayoutTest {
     }
 
     @Test
+    fun resendingHelloCarriesTheNewDisconnectChoice(): Unit = runBlocking {
+        var off = true
+        val l = LiveLayout(phone, scope, { "Mac" }, { off }, "1.35.0")
+        assertTrue(l.probe("S"))
+        off = false
+        assertTrue(l.sendOffOnDisconnect("S"))
+        withTimeout(2_000) { while (phone.hellos.size < 2) kotlinx.coroutines.delay(10) }
+        assertEquals(false, phone.hellos.last().offOnDisconnect)
+        assertEquals(2, phone.hellos.size)
+        assertIs<LiveState.On>(l.state("S"))
+    }
+
+    @Test
+    fun resendingHelloWhenNotConnectedIsFalse(): Unit = runBlocking {
+        assertFalse(live().sendOffOnDisconnect("S"))
+        assertTrue(phone.hellos.isEmpty())
+    }
+
+    @Test
+    fun probeSoonWaitsTenSecondsBetweenProbes(): Unit = runBlocking {
+        phone.sayHello = false
+        var now = 0L
+        val l = LiveLayout(phone, scope, { "Mac" }, { true }, "1.35.0", clock = { now })
+        assertFalse(l.probeSoon("S"))
+        assertEquals(1, phone.forwards.size)
+        now = 9_999
+        assertFalse(l.probeSoon("S"))
+        assertEquals(1, phone.forwards.size, "no probe inside the gap")
+        now = LIVE_PROBE_GAP_MS
+        assertFalse(l.probeSoon("S"))
+        assertEquals(2, phone.forwards.size)
+    }
+
+    @Test
+    fun probeSoonIsTrueAtOnceWhenOn(): Unit = runBlocking {
+        val l = live()
+        assertTrue(l.probe("S"))
+        assertTrue(l.probeSoon("S"))
+        assertEquals(1, phone.forwards.size)
+    }
+
+    @Test
     fun shutdownRemovesEveryForwardBeforeItReturns(): Unit = runBlocking {
         val l = live()
         assertTrue(l.probe("A"))

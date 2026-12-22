@@ -35,6 +35,9 @@ const val LIVE_READ_TIMEOUT_MS = 3_000L
 /** How long the phone has to say Hello on a new connection. */
 const val LIVE_HELLO_TIMEOUT_MS = 3_000L
 
+/** [LiveLayout.probeSoon] probes a phone at most this often. */
+const val LIVE_PROBE_GAP_MS = 10_000L
+
 /** How long quitting waits for adb to remove the forwards. */
 private const val SHUTDOWN_TIMEOUT_MS = 2_000L
 
@@ -53,6 +56,7 @@ class LiveLayout(
     private val connect: (port: Int) -> Socket = { Socket(InetAddress.getLoopbackAddress(), it) },
     private val readTimeoutMs: Long = LIVE_READ_TIMEOUT_MS,
     private val helloTimeoutMs: Long = LIVE_HELLO_TIMEOUT_MS,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private class Conn(val serial: String, val port: Int, val socket: Socket) {
         /** True on the phone's Hello, false when the connection ends first (no service: adb closes at once). */
@@ -66,6 +70,7 @@ class LiveLayout(
     private val locks = ConcurrentHashMap<String, Mutex>()
     private val changeFlows = ConcurrentHashMap<String, MutableSharedFlow<Long>>()
     private val ids = AtomicLong()
+    private val lastProbe = ConcurrentHashMap<String, Long>()
     private val _states = MutableStateFlow<Map<String, LiveState>>(emptyMap())
     val states: StateFlow<Map<String, LiveState>> = _states.asStateFlow()
 
@@ -109,6 +114,26 @@ class LiveLayout(
             drop(conn)
         }
         ok
+    }
+
+    /**
+     * True at once when [serial] is On; otherwise probes, at most once per [LIVE_PROBE_GAP_MS] per phone (Inspect
+     * opening, a mirror window opening), and false inside the gap.
+     */
+    suspend fun probeSoon(serial: String): Boolean {
+        if (state(serial) is LiveState.On && conns[serial]?.closed?.get() == false) return true
+        val now = clock()
+        val last = lastProbe[serial]
+        if (last != null && now - last < LIVE_PROBE_GAP_MS) return false
+        lastProbe[serial] = now
+        return probe(serial)
+    }
+
+    /** Sends [serial]'s phone a fresh Hello, so a changed "turn off when this phone disconnects" reaches it. */
+    suspend fun sendOffOnDisconnect(serial: String): Boolean {
+        val conn = conns[serial]?.takeUnless { it.closed.get() } ?: return false
+        val name = withContext(Dispatchers.IO) { computer() }
+        return write(conn, LayoutMessage.Hello(appVersion, name, offOnDisconnect()))
     }
 
     /** [serial]'s screen from live layout, or null: not on, a failed read, no answer in time, a lost connection. */
