@@ -198,6 +198,12 @@ class MacrosTabTest {
     }
 
     @Test
+    @com.programmersbox.scrcpyviewer.Flaky(
+        reason = "The same race as playingListFollowsTheCurrentStep: MacrosState plays on Dispatchers.Default, so step " +
+            "changes land while the test thread renders the scene, and Compose threw 'performMeasureAndLayout called " +
+            "during measure layout' on Windows CI (run 51156766300, PR #229)",
+        retries = 1,
+    )
     fun playingShowsProgress() {
         store.upsert(macro("m", "Three waits", WaitFor(400), WaitFor(400), WaitFor(400)))
         val s = state()

@@ -71,7 +71,10 @@ internal fun LiveSourceRow(
     motion: Boolean,
     nowMs: () -> Long = System::currentTimeMillis,
 ) {
-    val live by state.control.state.collectAsState()
+    val liveState by state.control.state.collectAsState()
+    // Read once: the chip's inner blocks can redraw on their own, and must see the same state the kind was taken from
+    // (reading the State again there once saw Off under a Live chip, and a cast crashed).
+    val on = liveState as? LiveState.On
     val busy by state.busy.collectAsState()
     val menuOpen by state.menuOpen.collectAsState()
     var now by remember { mutableLongStateOf(nowMs()) }
@@ -83,7 +86,7 @@ internal fun LiveSourceRow(
     }
     val kind = when {
         busy != null -> ChipKind.Busy
-        live is LiveState.On -> ChipKind.Live
+        on != null -> ChipKind.Live
         else -> ChipKind.Snapshot
     }
     val label = busy?.label ?: if (kind == ChipKind.Live) "Live" else "Snapshot"
@@ -91,7 +94,7 @@ internal fun LiveSourceRow(
     val meta = when (kind) {
         ChipKind.Busy -> null
         ChipKind.Live -> {
-            val ms = (live as LiveState.On).lastReadMs
+            val ms = on?.lastReadMs
             if (ms == null) "updated just now" else "updated ${age ?: "just now"} · $ms ms"
         }
         ChipKind.Snapshot -> when {
@@ -107,7 +110,7 @@ internal fun LiveSourceRow(
     ) {
         Box {
             Chip(kind, label, motion, onClick = if (kind == ChipKind.Live) ({ state.menuOpen.value = true }) else null)
-            if (kind == ChipKind.Live) LiveMenu(state, live as LiveState.On, menuOpen)
+            if (kind == ChipKind.Live && on != null) LiveMenu(state, on, menuOpen)
         }
         if (meta != null) {
             Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(min = 40.dp))
