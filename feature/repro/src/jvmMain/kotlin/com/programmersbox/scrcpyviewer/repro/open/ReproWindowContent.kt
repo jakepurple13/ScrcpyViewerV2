@@ -15,7 +15,9 @@ import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
+import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -68,6 +70,8 @@ fun ReproWindowContent(
     onOpenAsMacro: () -> Unit,
     motion: Boolean,
     toast: (String) -> Unit = {},
+    /** Opens the repro's bug report in the bug report window; shown only when it holds one. */
+    onOpenBugReport: () -> Unit = {},
 ) {
     // Playback: the playhead moves with the frame clock while playing, stopping at the end.
     LaunchedEffect(timeline, timeline.playing) {
@@ -89,7 +93,7 @@ fun ReproWindowContent(
     LookaheadScope {
         Layout(
             content = {
-                Header(repro)
+                Header(repro, onOpenBugReport)
                 ReproTimelineBar(timeline)
                 Box(Modifier.glideOnFlip(this@LookaheadScope, flips, enabled = motion)) { VideoArea(repro, timeline, frames) }
                 Box(Modifier.glideOnFlip(this@LookaheadScope, flips, enabled = motion)) {
@@ -136,14 +140,23 @@ private class ReproLayoutPolicy(flips: LayoutFlips) : FlipNotingPolicy(flips) {
 
 /** The note, and what the repro left out (at save, or here because it is from a newer app). */
 @Composable
-private fun Header(repro: OpenedRepro) {
+private fun Header(repro: OpenedRepro, onOpenBugReport: () -> Unit) {
     val left = repro.manifest.skipped.keys.toList() + repro.skippedOnOpen
-    if (repro.manifest.note == null && left.isEmpty()) return Box(Modifier.padding(top = 4.dp))
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        repro.manifest.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        if (left.isNotEmpty()) {
-            Text("Left out: ${left.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (repro.manifest.note == null && left.isEmpty() && !repro.hasBugReport) return Box(Modifier.padding(top = 4.dp))
+    // The note beside its button while it fits; a narrow window puts the button under the note.
+    androidx.compose.foundation.layout.FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).widthIn(min = 200.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            repro.manifest.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            if (left.isNotEmpty()) {
+                Text("Left out: ${left.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
+        if (repro.hasBugReport) OutlinedButton(onClick = onOpenBugReport) { Text("Open bug report", maxLines = 1) }
     }
 }
 

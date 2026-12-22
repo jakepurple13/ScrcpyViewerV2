@@ -43,6 +43,8 @@ class OpenedRepro(
     val skippedOnOpen: List<String>,
     /** The taps and keys as macro steps, for Open as macro. */
     val macroSteps: List<MacroStep>,
+    /** Whether the file holds a bug report (`bugreport.zip`), opened in the bug report window on request. */
+    val hasBugReport: Boolean = false,
 )
 
 sealed interface ReproOpenResult {
@@ -112,6 +114,7 @@ suspend fun openRepro(file: Path, workDir: Path, zone: ZoneId = ZoneId.systemDef
                 OpenedRepro(
                     file, manifest, videos, steps, log, text("network.har")?.let(::readHar).orEmpty(), device, shot,
                     text("layout.xml")?.let(::layoutRows).orEmpty(), skipped, macro,
+                    hasBugReport = zip.getEntry("bugreport.zip") != null,
                 ),
             )
         }

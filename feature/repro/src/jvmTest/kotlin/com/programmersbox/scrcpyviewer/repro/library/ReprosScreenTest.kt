@@ -59,6 +59,7 @@ class ReprosScreenTest {
         var entries by mutableStateOf(rows)
         val trashed = mutableListOf<Path>()
         val opened = mutableListOf<Path>()
+        val bugReports = mutableListOf<Path>()
         val snackbar = SnackbarHostState()
         val state = ReprosState(CoroutineScope(SupervisorJob() + Dispatchers.Main), trash = { trashed.add(it); true })
     }
@@ -71,6 +72,7 @@ class ReprosScreenTest {
                         Box(Modifier.size(width.dp, 700.dp)) {
                             ReprosScreen(
                                 host.state, host.entries, onOpen = { host.opened.add(it) }, onOpenFile = {}, onOpenAsMacro = {},
+                                onOpenBugReport = { host.bugReports.add(it) },
                                 picture = { _, _ -> null }, today = { today }, zone = ZoneOffset.UTC,
                             )
                             SnackbarHost(host.snackbar, Modifier.align(Alignment.BottomCenter))
@@ -203,6 +205,22 @@ class ReprosScreenTest {
                     assertTrue(r.lineCount <= 1 && !cut, "$w: squeezed ${n.texts()}")
                 }
             }
+        }
+    }
+
+    @Test
+    fun aReproWithABugReportOffersToOpenIt() {
+        val withReport = summary("e", at(today, 13, 0), "Pixel 9", "Battery drain", listOf("Video", "Bug report"))
+        scene(1000, Host(rows + withReport)) { host ->
+            click(text("Battery drain"))
+            frames(30)
+            click(text("Open bug report"))
+            frames(5)
+            assertEquals(listOf(withReport.file), host.bugReports)
+            // A repro without one has no such button.
+            click(text("Checkout froze"))
+            frames(30)
+            assertNull(textOrNull("Open bug report", 1000))
         }
     }
 }

@@ -78,4 +78,47 @@ class RailLabelsTest {
             }
         }
     }
+
+    @Test
+    fun `a short window scrolls the rail to reach Settings`() {
+        // Nine items with labels need about 650 dp; a short window must still reach the last one.
+        val navigator = TopLevelNavigator()
+        onEdt {
+            val driver = SceneDriver(ImageComposeScene(700, 320, Density(1f)) {
+                ScrcpyViewerTheme {
+                    androidx.compose.runtime.CompositionLocalProvider(com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion provides true) {
+                        Rail(navigator, settingsBadge = false, windowWidth = 700.dp)
+                    }
+                }
+            })
+            try {
+                driver.frames(30)
+                fun settings() = driver.scene.semanticsOwners.flatMap { o ->
+                    val out = mutableListOf<androidx.compose.ui.semantics.SemanticsNode>()
+                    fun walk(n: androidx.compose.ui.semantics.SemanticsNode) { out += n; n.children.forEach(::walk) }
+                    walk(o.unmergedRootSemanticsNode); out
+                }.first {
+                    androidx.compose.ui.semantics.SemanticsProperties.ContentDescription in it.config && it.config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].contains("Settings")
+                }.boundsInRoot
+                settings().let { assertTrue(it.height == 0f || it.bottom > 320f, "Settings starts out of a 320 px window: $it") }
+                repeat(20) {
+                    driver.scene.sendPointerEvent(PointerEventType.Scroll, Offset(40f, 160f), scrollDelta = Offset(0f, 10f), type = PointerType.Mouse)
+                    driver.frame()
+                }
+                driver.frames(30)
+                val b = settings()
+                assertTrue(b.height > 0f && b.bottom <= 320f && b.top >= 0f, "Settings scrolled into the window: $b")
+                val point = b.center
+                driver.scene.sendPointerEvent(PointerEventType.Move, point, type = PointerType.Mouse)
+                driver.frame()
+                driver.scene.sendPointerEvent(PointerEventType.Press, point, type = PointerType.Mouse, button = PointerButton.Primary)
+                driver.frame()
+                driver.scene.sendPointerEvent(PointerEventType.Release, point, type = PointerType.Mouse, button = PointerButton.Primary)
+                driver.frames(5)
+                assertEquals(TopLevelRoute.Settings, navigator.current)
+            } finally {
+                driver.scene.close()
+            }
+        }
+    }
 }
