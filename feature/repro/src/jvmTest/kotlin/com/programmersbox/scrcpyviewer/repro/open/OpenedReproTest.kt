@@ -142,4 +142,13 @@ class OpenedReproTest {
         assertEquals(null, opened.logFile)
         assertTrue("logcat.txt (too large)" in opened.skippedOnOpen, opened.skippedOnOpen.toString())
     }
+
+    @Test
+    fun aBugReportInsideIsNoted() = runBlocking {
+        val manifest = """{"version":1,"appVersion":"1.0","savedAtMs":5,"startMs":1,"endMs":5}"""
+        val with = zip("with.vwrrepro", mapOf("manifest.json" to manifest, "bugreport.zip" to "PK"))
+        val without = zip("without.vwrrepro", mapOf("manifest.json" to manifest))
+        assertTrue(assertIs<ReproOpenResult.Opened>(openRepro(with, dir.resolve("w1"))).repro.hasBugReport)
+        assertTrue(!assertIs<ReproOpenResult.Opened>(openRepro(without, dir.resolve("w2"))).repro.hasBugReport)
+    }
 }
