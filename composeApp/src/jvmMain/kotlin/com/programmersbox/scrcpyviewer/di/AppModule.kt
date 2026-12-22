@@ -436,12 +436,13 @@ class AdbModule {
     @Singleton
     fun reproSaver(
         client: AdbClient,
+        dumper: ScreenDumper,
         saveDir: BugReportSaveDir,
         library: com.programmersbox.scrcpyviewer.repro.library.ReproLibrary,
     ): com.programmersbox.scrcpyviewer.repro.ReproSaver =
         // A save shows in the Repros tab at once, even while the tab is on screen.
         com.programmersbox.scrcpyviewer.repro.ReproSaver(
-            com.programmersbox.scrcpyviewer.repro.ReproReads(client::shell), saveDir.path.parent, onSaved = { library.refresh() },
+            com.programmersbox.scrcpyviewer.repro.ReproReads(client::shell, dump = dumper::dump), saveDir.path.parent, onSaved = { library.refresh() },
         )
 
     /** Repros saved without the sheet: auto-save on a crash, and the save_repro agent tool. */
@@ -545,8 +546,8 @@ class MirrorModule {
     fun openMirrors(mirrors: Lazy<MirrorController>): OpenMirrors = OpenMirrors { mirrors.value.open.value.keys }
 
     @Singleton
-    fun macroRunner(mirrors: Lazy<MirrorController>, adb: AdbClient): MacroRunner =
-        MacroRunner({ mirrors.value.open.value[it]?.stepInputOrNull() }, adb::shell)
+    fun macroRunner(mirrors: Lazy<MirrorController>, adb: AdbClient, dumper: ScreenDumper): MacroRunner =
+        MacroRunner({ mirrors.value.open.value[it]?.stepInputOrNull() }, adb::shell, dumper = dumper)
 
     @Singleton
     fun serverLauncher(client: AdbClient, tools: BundledTools): ServerLauncher = ServerLauncher(client, tools)
@@ -793,6 +794,7 @@ class AgentModule {
         inspectFindings: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings,
         macroRunner: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner,
         reproSaves: com.programmersbox.scrcpyviewer.repro.auto.ReproSaves,
+        dumper: ScreenDumper,
     ): AgentTools {
         val dbCache = dataDir.path.resolve(PhoneDeps.DB_CACHE)
         // db_query's private copies from the last run go at start, off the UI thread, as the Data tab's do.
@@ -824,6 +826,7 @@ class AgentModule {
                 inspectFindings = inspectFindings,
                 macros = macroRunner,
                 repros = reproSaves,
+                dumper = dumper,
             ),
             windows = windows,
             sessions = MirrorAgentSessions(mirrors, background) { serial -> deviceName(tracker, serial) },

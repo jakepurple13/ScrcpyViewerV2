@@ -10,6 +10,8 @@ import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.agent.BadArgs
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
 import com.programmersbox.scrcpyviewer.database.DeviceDatabases
+import com.programmersbox.scrcpyviewer.inspect.ScreenDumper
+import com.programmersbox.scrcpyviewer.inspect.UiAutomatorDumper
 import com.programmersbox.scrcpyviewer.database.RootProbe
 import com.programmersbox.scrcpyviewer.database.SuStyle
 import com.programmersbox.scrcpyviewer.files.adbErrorLine
@@ -77,6 +79,8 @@ class PhoneDeps(
     val rootProbe: (serial: String) -> RootProbe = { throw IllegalStateException(UNAVAILABLE) },
     /** How `su` takes a command when the user granted root in the phone's mirror window Data tab; else null. */
     val grantedRoot: (serial: String) -> SuStyle? = { null },
+    /** The app's screen reader, live when the companion's service is on; null reads with `uiautomator dump`. */
+    val dumper: ScreenDumper? = null,
     /**
      * `db_query`'s private copies of app databases: kept apart from [cacheDir], whose pruning would delete them, and
      * swept at app start and when the agent server stops ([sweepAgentDbCache]).
@@ -181,3 +185,6 @@ internal object NoMirror : AgentMirror {
 
     override fun showTap(serial: String, devicePoint: Offset) = Unit
 }
+
+/** How agent tools read the screen: the app's dumper, else `uiautomator dump` over [PhoneDeps.adb]. */
+internal fun PhoneDeps.screenDumper(): ScreenDumper = dumper ?: UiAutomatorDumper { s, cmd -> adb.shell(s, cmd) }
