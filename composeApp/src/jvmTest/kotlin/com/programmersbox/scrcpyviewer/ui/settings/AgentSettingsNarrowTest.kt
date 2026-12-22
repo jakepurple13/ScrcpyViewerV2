@@ -31,6 +31,7 @@ import com.programmersbox.scrcpyviewer.agent.ServerState
 import com.programmersbox.scrcpyviewer.state.Settings
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.endlessAnimationsHeld
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
@@ -75,7 +76,7 @@ class AgentSettingsNarrowTest {
             override val isWindowFocused = true
             override val containerSize get() = IntSize(window, 7000)
         }
-        val d = SceneDriver(ImageComposeScene(1280, 7000, Density(1f)) {
+        val d = SceneDriver(ImageComposeScene(1280, 7000, Density(1f), endlessAnimationsHeld) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides false, LocalWindowInfo provides info) {
                     Surface {
@@ -87,7 +88,7 @@ class AgentSettingsNarrowTest {
             }
         })
         try {
-            d.frames(150)
+            d.settle(150)
             d.block(content)
         } finally {
             d.scene.close()
@@ -120,7 +121,7 @@ class AgentSettingsNarrowTest {
     private fun SceneDriver.open(tab: String) {
         val node = assertNotNull(tabs().firstOrNull { it.described(tab) }, "no $tab tab")
         node.config[SemanticsActions.OnClick].action?.invoke()
-        frames(150)
+        settle(150)
     }
 
     /** The labels the tabs show as text, visible and at least half drawn. */
@@ -262,7 +263,7 @@ class AgentSettingsNarrowTest {
             // Opening every other group shows the Changes switches too.
             for (g in listOf("Screen", "Apps", "Files", "Device", "Quick actions")) {
                 assertNotNull(nodes().firstOrNull { it.described("Show $g tools") }, "$where: $g opens").config[SemanticsActions.OnClick].action?.invoke()
-                frames(150)
+                settle(150)
             }
             for (title in listOf(
                 "Clear logcat", "Screenshots", "Screen recording", "Tap, swipe and type", "App databases", "Open, stop and reset apps",

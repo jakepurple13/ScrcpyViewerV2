@@ -95,7 +95,7 @@ class SkinListSceneTest {
             }
         })
         try {
-            driver.frames(150)
+            driver.settle(150)
             driver.block()
         } finally {
             driver.scene.close()
@@ -231,7 +231,7 @@ class SkinListSceneTest {
             shown = 360
             frames(3)
             val mid = offset()
-            frames(200)
+            settle(200)
             val stacked = offset()
             assertTrue(stacked > inline, "stacked tags sit lower: $inline -> $stacked")
             assertTrue(mid > inline && mid < stacked, "mid-glide is strictly between: $inline < $mid < $stacked")
@@ -287,7 +287,7 @@ class SkinListSceneTest {
             liveRows = samples + user("aardvark.json", "Aardvark") + mine
             frames(3)
             val mid = buttonY()
-            frames(250)
+            settle(250)
             val after = buttonY()
             assertTrue(after > before + 20f, "the list grew: $before -> $after")
             assertTrue(mid > before && mid < after, "mid-growth is strictly between: $before < $mid < $after")
@@ -301,7 +301,7 @@ class SkinListSceneTest {
         scene(1000, samples + mine, reduceMotion = true) {
             val before = buttonY()
             liveRows = samples + user("aardvark.json", "Aardvark") + mine
-            frames(250)
+            settle(250)
             val after = buttonY()
             assertTrue(after > before + 20f, "the list grew: $before -> $after")
         }
@@ -315,7 +315,7 @@ class SkinListSceneTest {
             liveRows = samples
             frames(10)
             val mid = buttonY()
-            frames(250)
+            settle(250)
             val after = buttonY()
             assertTrue(text("Mine").isEmpty(), "the row is gone")
             assertTrue(mid < before && mid > after, "mid-fold is strictly between: $after < $mid < $before")
@@ -330,7 +330,7 @@ class SkinListSceneTest {
             button.config[SemanticsActions.OnClick].action?.invoke()
             frames(30)
             liveRows = samples + user("aardvark.json", "Aardvark") + mine
-            frames(250)
+            settle(250)
             val menuY = nodes().first { it.texts().contains("Delete") }.positionInRoot.y
             val mineY = nodes().first { it.described("Actions for Mine") }.positionInRoot.y
             val aardvarkY = nodes().first { it.described("Actions for Aardvark") }.positionInRoot.y
@@ -350,7 +350,7 @@ class SkinListSceneTest {
                 }
             })
             try {
-                driver.frames(150)
+                driver.settle(150)
                 val appearance = driver.nodes().any { it.texts().contains("Appearance") }
                 assertEquals(expectCard, appearance, "$style: Appearance in the sidebar for 'neon'")
             } finally {

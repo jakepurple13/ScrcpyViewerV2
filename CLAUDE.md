@@ -33,6 +33,8 @@ with `git ls-files '*/<Name>.kt'`.
 which it shares with `:feature:network` and `:feature:agent`, sit outside the desktop app.
 
 - Test one module: `./gradlew :feature:logcat:jvmTest`. `./gradlew jvmTest` runs every module's tests.
+  CI splits them into `jvmTestUpper` and `jvmTestLower` (root `build.gradle.kts`); a new module joins the lower half
+  by itself.
 - A new feature gets its own `:feature:x` module that applies `id("scrcpy.jvm")` and, as it needs them,
   `id("scrcpy.compose")` and `id("scrcpy.koin")` (`build-logic/`). Add it to `settings.gradle.kts` and to
   `composeApp`'s dependencies.
@@ -111,6 +113,9 @@ may change; wide layouts stay as they are.
   (in `composeApp`): its primary action is shown and inside the window, and no text is squeezed under 40 px.
 - `ImageComposeScene` doesn't update `LocalWindowInfo.containerSize` when the scene is resized. Build a new scene
   per width, or provide a test `WindowInfo` (see `SettingsNarrowTest`).
+- To let a scene come to rest, prefer `SceneDriver.settle(150)` over `frames(150)` when the test sets all the state
+  itself: it skips frames that have nothing to draw. Pass `endlessAnimationsHeld` as the scene's `coroutineContext`
+  when it shows an endless animation, or it is never still. Keep `frames` when work on another thread must arrive.
 - CI on macOS and Windows reports reduce motion on. Always pass `motion` or `LocalReduceMotion` explicitly in tests.
   For animations, assert "strictly between old and new, then settled", not fixed tween fractions.
 - Screenshot tests (`-Pscreenshots`) render about 3 frames, so animated layouts must start at their target. Compare

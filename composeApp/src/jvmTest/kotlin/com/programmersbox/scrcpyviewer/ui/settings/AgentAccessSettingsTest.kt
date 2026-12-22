@@ -45,6 +45,7 @@ import com.programmersbox.scrcpyviewer.state.Settings
 import com.programmersbox.scrcpyviewer.telemetry.Telemetry
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.endlessAnimationsHeld
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
@@ -373,7 +374,7 @@ class AgentAccessSettingsTest {
         height: Int = 2400,
         block: SceneDriver.() -> Unit,
     ) = onEdt {
-        val driver = SceneDriver(ImageComposeScene(1280, height, Density(1f)) {
+        val driver = SceneDriver(ImageComposeScene(1280, height, Density(1f), endlessAnimationsHeld) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
                     Surface { SettingsContent(state(), UpdateUiState(), SettingsNav(selected = SettingsCategoryId.Ai), actions) }
@@ -381,7 +382,7 @@ class AgentAccessSettingsTest {
             }
         })
         try {
-            driver.frames(60)
+            driver.settle(60)
             driver.block()
         } finally {
             driver.scene.close()
@@ -415,7 +416,7 @@ class AgentAccessSettingsTest {
             "no $label tab",
         )
         node.config[SemanticsActions.OnClick].action?.invoke()
-        frames(60)
+        settle(60)
     }
 
     private fun SceneDriver.groupSwitch(group: AgentGroup = AgentGroup.Capture): SemanticsNode = assertNotNull(
@@ -446,7 +447,7 @@ class AgentAccessSettingsTest {
     private fun SceneDriver.click(label: String) {
         val node = assertNotNull(nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.has(label) }, "no $label to click")
         node.config[SemanticsActions.OnClick].action?.invoke()
-        frames(60)
+        settle(60)
     }
 
     @Test
@@ -572,7 +573,7 @@ class AgentAccessSettingsTest {
             segment(AgentSwitch.AllApps, ChangeLevel.Ask).config[SemanticsActions.OnClick].action?.invoke()
             assertEquals(listOf(AgentSwitch.AllApps to ChangeLevel.Ask), calls)
             state = state.copy(settings = on.copy(agent = on.agent.withLevel(AgentSwitch.CaptureControl, ChangeLevel.Ask)))
-            frames(60)
+            settle(60)
             assertEquals(ChangeLevel.Ask, level(AgentSwitch.CaptureControl))
         }
     }
@@ -689,7 +690,7 @@ class AgentAccessSettingsTest {
             tab("Connection")
             assertTrue(shown("Access key"))
             state = state.copy(settings = Settings())
-            frames(90)
+            settle(90)
             state = state.copy(settings = on)
             // From the first frame of the unfold: Overview, and no Connection sliding away.
             repeat(12) {
@@ -697,7 +698,7 @@ class AgentAccessSettingsTest {
                 assertTrue(text("Access key").isEmpty(), "frame ${it + 1}: Connection is not composed")
                 assertTrue(text("Set every change tool at once").isNotEmpty(), "frame ${it + 1}: Overview")
             }
-            frames(90)
+            settle(90)
             assertTrue(shown("Set every change tool at once"))
             assertFalse(shown("Access key"))
         }
@@ -711,7 +712,7 @@ class AgentAccessSettingsTest {
         close.config[SemanticsActions.OnClick].action?.invoke()
         frames(2)
         assertTrue(text(prompt.title).isNotEmpty(), "still there, fading out")
-        frames(60)
+        settle(60)
         assertTrue(text(prompt.title).isEmpty(), "gone")
     }
 
@@ -749,7 +750,7 @@ class AgentAccessSettingsTest {
         change()
         frames(4)
         val mid = height()
-        frames(150)
+        settle(150)
         return Triple(before, mid, height())
     }
 
@@ -792,7 +793,7 @@ class AgentAccessSettingsTest {
         assertEquals(ChangeLevel.Off, level(AgentSwitch.AllApps))
         tab("Phone")
         assertNotNull(nodes().firstOrNull { it.described("Show Apps tools") }).config[SemanticsActions.OnClick].action?.invoke()
-        frames(60)
+        settle(60)
         assertEquals(ChangeLevel.Ask, level(AgentSwitch.AppControl))
     }
 
@@ -902,7 +903,7 @@ class AgentAccessSettingsTest {
                 state = SettingsUiState(settings = on, agent = listening)
                 driver.frames(4)
                 val mid = height()
-                driver.frames(150)
+                driver.settle(150)
                 out = Triple(before, mid, height())
             } finally {
                 driver.scene.close()
@@ -939,7 +940,7 @@ class AgentAccessSettingsTest {
                 }
             })
             try {
-                driver.frames(60)
+                driver.settle(60)
                 val y = driver.text("Refused (wrong key)").single().positionInRoot.y
                 state = state.copy(agent = state.agent.copy(activity = listOf(call, refusal.copy(time = refusal.time.plusSeconds(1), count = 4))))
                 driver.frames(4)
@@ -975,12 +976,12 @@ class AgentAccessSettingsTest {
             })
             fun y() = driver.text("Refused (wrong key) · 3 times").single().positionInRoot.y
             try {
-                driver.frames(60)
+                driver.settle(60)
                 val before = y()
                 state = SettingsUiState(settings = on, agent = listening.copy(activity = listening.activity + newer))
                 driver.frames(4)
                 val mid = y()
-                driver.frames(150)
+                driver.settle(150)
                 val after = y()
                 assertTrue(after > before, "pushed down: $before -> $after")
                 assertTrue(mid > before && mid < after, "mid-push $mid strictly between $before and $after")
@@ -1011,7 +1012,7 @@ class AgentAccessSettingsTest {
             })
             fun height() = driver.nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == AgentTabContentTag }.size.height
             try {
-                driver.frames(60)
+                driver.settle(60)
                 driver.tab("Network")
                 val wide = height()
                 // Narrower, but still wide enough that no row stacks: the chips only wrap.
@@ -1019,7 +1020,7 @@ class AgentAccessSettingsTest {
                 driver.frame()
                 val next = height()
                 assertTrue(next > wide, "the chips wrapped onto more lines: $wide -> $next")
-                driver.frames(60)
+                driver.settle(60)
                 assertEquals(height(), next, "the height lands in the drag's frame")
             } finally {
                 driver.scene.close()
