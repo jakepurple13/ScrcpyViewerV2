@@ -38,6 +38,8 @@ kotlin {
         jvmTest.dependencies {
             // The H.264 sample and its loader, shared with the repro tests.
             implementation(project(":core:testing"))
+            // The companion's live-layout XML writer, to check it reads like uiautomator's.
+            implementation(project(":capture-protocol"))
         }
     }
 }
