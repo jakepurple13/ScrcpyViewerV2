@@ -111,7 +111,6 @@ class InspectState(
     val a11y: A11yState = A11yState(
         serial, source, scope, clock, wallClock,
         isOn = { InspectTool.Accessibility in _on.value },
-        frozen = { _frozen.value },
         density = { _density.value ?: readOrNull("wm density")?.let(::parseWmDensity)?.also { _density.value = it } },
         screenSize = { _screenSize.value ?: readOrNull("wm size")?.let(::parseWmSize)?.also { _screenSize.value = it } },
         frame = { frameSource()?.grab() },

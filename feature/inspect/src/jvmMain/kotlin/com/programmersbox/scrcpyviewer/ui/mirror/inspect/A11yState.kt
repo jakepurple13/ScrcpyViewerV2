@@ -45,7 +45,8 @@ private const val CHECK_GAP_MS = 1_000L
 
 /**
  * The Accessibility tool of one window: [check] reads the tree once and grabs the mirror's frame for contrast. With
- * [autoCheck] on, [onScreenChanged] checks again (one at a time, [CHECK_GAP_MS] apart, never while frozen).
+ * [autoCheck] on, [onScreenChanged] checks again (one at a time, [CHECK_GAP_MS] after the last check ended, manual or
+ * automatic). Layout's Freeze screen doesn't pause it: freezing belongs to Layout's own reads.
  */
 class A11yState internal constructor(
     private val serial: String,
@@ -54,7 +55,6 @@ class A11yState internal constructor(
     private val clock: () -> Long,
     private val wallClock: () -> Long,
     private val isOn: () -> Boolean,
-    private val frozen: () -> Boolean,
     private val density: suspend () -> Int?,
     private val screenSize: suspend () -> Pair<Int, Int>?,
     private val frame: () -> Pixels?,
@@ -103,12 +103,8 @@ class A11yState internal constructor(
         if (loop?.isActive == true) return
         loop = scope.launch {
             for (signal in wake) {
-                if (!autoCheck.value || frozen()) continue
-                val wait = lastEnd + CHECK_GAP_MS - clock()
-                if (wait > 0) delay(wait)
-                if (!autoCheck.value || frozen()) continue
-                wake.tryReceive()
-                runCheck()
+                if (!autoCheck.value) continue
+                runCheck(autoGap = true)
             }
         }
     }
@@ -116,7 +112,7 @@ class A11yState internal constructor(
     internal fun onScreenChanged(sizeChanged: Boolean) {
         // A rotation moves everything: the old pins would point at the wrong things.
         if (sizeChanged) (_run.value as? A11yRun.Done)?.let { _run.value = it.copy(stale = true) }
-        if (isOn() && autoCheck.value && !frozen()) wake.trySend(Unit)
+        if (isOn() && autoCheck.value) wake.trySend(Unit)
     }
 
     /** Off: drops a check in flight and what was found. */
@@ -131,14 +127,25 @@ class A11yState internal constructor(
         autoCheck.value = false
     }
 
-    private suspend fun runCheck() = oneAtATime.withLock {
+    private suspend fun runCheck(autoGap: Boolean = false) = oneAtATime.withLock {
+        if (autoGap) {
+            // Counted from the end of the last check, which may be a manual one that ended while this waited its turn.
+            val wait = lastEnd + CHECK_GAP_MS - clock()
+            if (wait > 0) delay(wait)
+            if (!autoCheck.value || !isOn()) return@withLock
+            // Changes that came while waiting are this check's.
+            wake.tryReceive()
+        }
         val previous = _run.value.result
         _run.value = A11yRun.Checking(previous)
         var tree: ScreenTree? = null
         val result = try {
+            // The frame first: the read takes 0.5 to 2 s, and contrast should sample the screen the check began on.
+            // A frame released between the lookup and the copy gives null: one more try.
+            val pixels = withContext(work) { frame() ?: frame() }
             val read = source.read(serial).also { tree = it }
-            // Everything after the dump (shell reads, the frame, the rules) stays off the UI thread.
-            withContext(work) { analyze(read) }
+            // Everything after the dump (shell reads, the rules) stays off the UI thread.
+            withContext(work) { analyze(read, pixels) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: TreeReadException) {
@@ -147,6 +154,8 @@ class A11yState internal constructor(
             A11yRun.Failed(e.message ?: "Couldn't reach the phone")
         }
         lastEnd = clock()
+        // Off while the answer was on its way (an error can arrive just after): nothing to show.
+        if (!isOn()) return@withLock
         // The open issue stays open when the same element still has it.
         val open = expanded.value
         val read = tree
@@ -159,11 +168,9 @@ class A11yState internal constructor(
         _run.value = result
     }
 
-    private suspend fun analyze(tree: ScreenTree): A11yRun.Done {
+    private suspend fun analyze(tree: ScreenTree, pixels: Pixels?): A11yRun.Done {
         val dpi = runCatching { density() }.getOrNull()
         val size = runCatching { screenSize() }.getOrNull()
-        // A frame released between the read and the copy gives null: one more try.
-        val pixels = frame() ?: frame()
         return checkScreen(tree, dpi, size, pixels, wallClock())
     }
 }

@@ -51,4 +51,26 @@ class A11yMarkdownTest {
             a11yMarkdown(done, "Pixel 8", ZoneOffset.UTC),
         )
     }
+
+    @Test
+    fun markdownEscapesElementText() {
+        val done = A11yRun.Done(
+            listOf(A11yIssue(IssueKind.Contrast, Severity.Warning, node, "“*Sale* [50%] <b>_now_</b>\n`code` | a\\b”: #B5B3AA on #FBFAF6 is 2.0:1.", "Darken.")),
+            app = "com.example", at = at,
+        )
+        val md = a11yMarkdown(done, "My_Phone", ZoneOffset.UTC)
+        assertEquals(
+            "1. **Low contrast** (Warning): “\\*Sale\\* \\[50%\\] \\<b\\>\\_now\\_\\</b\\> \\`code\\` \\| a\\\\b”: #B5B3AA on #FBFAF6 is 2.0:1.",
+            md.lines().first { it.startsWith("1.") },
+        )
+        assertEquals("My\\_Phone · 2026-12-21 09:41", md.lines()[1])
+    }
+
+    @Test
+    fun identicalIssuesGetOwnNumbers() {
+        val issue = A11yIssue(IssueKind.Labels, Severity.Error, node, "same", "fix")
+        val done = A11yRun.Done(listOf(issue, issue, issue), "p", at)
+        assertEquals(listOf(1, 2, 3), numbered(done, null).map { it.first })
+        assertEquals(listOf(2), numbered(done.copy(issues = listOf(issue.copy(kind = IssueKind.Targets), issue, issue.copy(kind = IssueKind.Targets))), IssueKind.Labels).map { it.first })
+    }
 }

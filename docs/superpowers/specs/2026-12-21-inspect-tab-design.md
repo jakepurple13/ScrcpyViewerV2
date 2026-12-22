@@ -89,6 +89,7 @@ B is saved for after all the December features ship.
   - "Screen change" means the mirror's decoded frames differ: a cheap downscaled frame hash, checked twice a second.
   - A read already running is never started again.
   - **Freeze screen** stops reads and keeps the last tree.
+  - **Freeze screen** is Layout's: it doesn't pause the Accessibility tool's "Check again when the screen changes". A rotation still clears a frozen tree, since its boxes would be in the wrong places.
 - **Mirror overlay:** hovering the mirror draws the box of the deepest node under the pointer, with a tag ("Button #add_to_cart_0 · 96×40dp"), and clicking picks it.
   - The picked node keeps a pink box.
   - Boxes move with `layoutSpring()`. Under reduce motion they snap.
