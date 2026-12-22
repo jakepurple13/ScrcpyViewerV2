@@ -157,9 +157,10 @@ private fun ColumnScope.Variant(state: LiveLayoutState, variant: LiveSheet, phon
 
 /** A card's words, capped in height and scrolling, so its buttons stay in view in a short window. */
 @Composable
-private fun Scroller(content: @Composable ColumnScope.() -> Unit) {
+private fun ColumnScope.Scroller(content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxWidth().heightIn(max = BODY_MAX_HEIGHT).verticalScroll(rememberScrollState()),
+        // Weighted, not filling: in a short panel (or with wider fonts) the words give up room first, never the buttons.
+        Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(max = BODY_MAX_HEIGHT).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
     )

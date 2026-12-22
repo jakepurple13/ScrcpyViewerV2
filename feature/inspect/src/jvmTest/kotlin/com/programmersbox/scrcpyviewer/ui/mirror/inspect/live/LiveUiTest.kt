@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.inspect.live
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
@@ -189,6 +191,28 @@ class LiveUiTest {
             val hint = assertNotNull(d.tagged(LIVE_HINT_TAG)).boundsInRoot
             val treeBox = assertNotNull(d.tagged(INSPECT_TREE_TAG)).boundsInRoot
             assertTrue(hint.bottom <= treeBox.top, "hint ${hint.bottom} over tree ${treeBox.top} at $w")
+        }
+    }
+
+    @Test
+    fun aShortPanelKeepsTheButtonsOnScreen() {
+        // Wider fonts (Linux) or a short window: the card's words scroll in less room, the buttons stay in the panel.
+        val s = live()
+        s.openSheet()
+        val height = 340
+        val d = helpScene(280, height) {
+            Column(Modifier.fillMaxSize()) {
+                LiveSourceRow(s, LayoutRead.Idle, now - 1_400, motion = false, nowMs = { now })
+                LiveSheetCard(s, "Pixel 8", motion = false)
+                Box(Modifier.weight(1f).fillMaxWidth())
+            }
+        }.also { it.frames(3) }
+        d.until("sheet") { d.node("Turn on") != null }
+        d.frames(3)
+        for (label in listOf("Turn on", "Not now")) {
+            val b = assertNotNull(d.node(label), label)
+            assertTrue(b.size.height > 0 && b.boundsInRoot.height > 0f, "\"$label\" squeezed to ${b.size} (clipped ${b.boundsInRoot})")
+            assertTrue(b.positionInRoot.y + b.size.height <= height + 0.5f, "\"$label\" ends at ${b.positionInRoot.y + b.size.height} in $height")
         }
     }
 
