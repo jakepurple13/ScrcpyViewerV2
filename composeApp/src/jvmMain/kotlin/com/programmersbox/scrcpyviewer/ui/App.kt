@@ -18,6 +18,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
@@ -77,6 +79,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
@@ -169,6 +172,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.TakeReportDialogState
 import com.programmersbox.scrcpyviewer.ui.bugreport.finishedMessage
 import com.programmersbox.scrcpyviewer.ui.bugreport.railProgress
 import com.programmersbox.scrcpyviewer.ui.common.onPickerThread
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.runtime.DisposableEffect
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
@@ -210,6 +214,7 @@ private val TopLevelRoute.label: String
         TopLevelRoute.Agents -> "Agents"
         TopLevelRoute.Reports -> "Reports"
         TopLevelRoute.Traces -> "Traces"
+        TopLevelRoute.Repros -> "Repros"
         TopLevelRoute.Settings -> "Settings"
     }
 
@@ -222,6 +227,8 @@ private val TopLevelRoute.icon: ImageVector
         TopLevelRoute.Agents -> Icons.Filled.AutoAwesome
         TopLevelRoute.Reports -> Icons.Filled.BugReport
         TopLevelRoute.Traces -> Icons.Outlined.Timeline
+        // The mirror window's Repro button's icon.
+        TopLevelRoute.Repros -> Icons.Outlined.History
         TopLevelRoute.Settings -> Icons.Filled.Settings
     }
 
@@ -358,9 +365,10 @@ internal fun Rail(
     val skinPill = skinSlotModifier(SkinSlot.RailItem, setOf(SkinState.Selected), RoundedCornerShape(50), pill)
     // Set during placement, before the items report their positions.
     val railCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    // A short window scrolls the rail. The pill and the items scroll together, so a scroll never moves the pill.
+    Box(Modifier.fillMaxHeight().then(skinRail ?: Modifier.background(container))) {
     Box(
-        Modifier.fillMaxHeight()
-            .then(skinRail ?: Modifier.background(container))
+        Modifier.verticalScroll(rememberScrollState())
             .onPlaced { railCoordinates[0] = it }
             .drawBehind {
                 if (!indicator.placed || skinPill != null) return@drawBehind
@@ -461,6 +469,7 @@ internal fun Rail(
             }
         }
     }
+    }
 }
 
 /** Material 3's rail indicator size, centered on the icon. */
@@ -478,6 +487,7 @@ fun App(
     presetsPanes: ListDetailPanes = rememberListDetailPanes(),
     actionsPanes: ListDetailPanes = rememberListDetailPanes(),
     tracesPanes: ListDetailPanes = rememberListDetailPanes(),
+    reprosPanes: ListDetailPanes = rememberListDetailPanes(),
     agentsPanes: ListDetailPanes = rememberListDetailPanes(),
     agentsSelection: AgentsSelection = remember { AgentsSelection() },
     agentBoardState: StateFlow<BoardState> = koinInject<AgentBoard>().state,
@@ -501,6 +511,9 @@ fun App(
     skinInbox: SkinInbox = koinInject(),
     bugReportJobs: BugReportJobs = koinInject(),
     bugReportWindows: BugReportWindows = koinInject(),
+    bugReportCacheDir: com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir = koinInject(),
+    reproWindows: com.programmersbox.scrcpyviewer.repro.open.ReproWindows = koinInject(),
+    reproLibrary: com.programmersbox.scrcpyviewer.repro.library.ReproLibrary = koinInject(),
     traceLibrary: TraceLibrary = koinInject(),
     traceSessions: TraceSessions = koinInject(),
     traceTool: TraceTool = koinInject(),
@@ -608,6 +621,24 @@ fun App(
                 .firstOrNull()?.let { bugReportWindows.open(it) }
         }
     }
+    // A picked or dropped repro from elsewhere is copied into the Repros folder, then opens in its own window.
+    val reproOpener = remember(reproLibrary, reproWindows, snackbar) {
+        com.programmersbox.scrcpyviewer.repro.library.ReproOpener(reproLibrary, reproWindows, scope) { message -> scope.launch { snackbar.showSnackbar(message) } }
+    }
+    // The title bar's Open repro… and the Repros tab's Open…: the picker, then the repro's own window.
+    val reproPicker = rememberPickerGuard()
+    val openReproFile: () -> Unit = {
+        reproPicker.launch(scope) {
+            onPickerThread { nativeDialogs.open("Open repro", listOf(com.programmersbox.scrcpyviewer.repro.open.REPRO_EXTENSION), multiple = false) }
+                .firstOrNull()?.let(reproOpener::open)
+        }
+    }
+    LaunchedEffect(mainWindowRequests) {
+        mainWindowRequests.openRepro.collect { openReproFile() }
+    }
+    val reprosState = remember(reproLibrary) {
+        com.programmersbox.scrcpyviewer.repro.library.ReprosState(scope) { file -> reproLibrary.trash(file) }
+    }
     // The title bar's Open bug report… and ⌘⇧O; its Take bug report refusals.
     LaunchedEffect(mainWindowRequests) { mainWindowRequests.openBugReport.collect { openReportFile() } }
     LaunchedEffect(mainWindowRequests, snackbar) { mainWindowRequests.notices.collect { snackbar.showSnackbar(it) } }
@@ -696,8 +727,10 @@ fun App(
             onDrop = settingsViewModel::importSkin,
         )
     }
-    val reportDrop = remember(bugReportWindows, runManyDrop, skinDrop) {
-        dropTarget({ zips -> zips.forEach { bugReportWindows.open(it) } }, { latestOpenTraces(it) }, firstTaking(runManyDrop, skinDrop))
+    // A .vwrrepro dropped anywhere on the window opens in its own window.
+    val reproDrop = remember(reproOpener) { com.programmersbox.scrcpyviewer.repro.open.ReproFileDrop(reproOpener::open) }
+    val reportDrop = remember(bugReportWindows, runManyDrop, skinDrop, reproDrop) {
+        dropTarget({ zips -> zips.forEach { bugReportWindows.open(it) } }, { latestOpenTraces(it) }, firstTaking(reproDrop, runManyDrop, skinDrop))
     }
     // A file that isn't a report, or a job that ended: said in this window whichever screen is up.
     LaunchedEffect(bugReportWindows) { bugReportWindows.errors.collect { snackbar.showSnackbar(it) } }
@@ -840,6 +873,29 @@ fun App(
                                     )
                                 }
 
+                                TopLevelRoute.Repros -> {
+                                    // Each time the screen shows, the folder is read again.
+                                    LaunchedEffect(reproLibrary) { reproLibrary.refresh() }
+                                    val reproEntries by reproLibrary.entries.collectAsState()
+                                    com.programmersbox.scrcpyviewer.repro.library.ReprosScreen(
+                                        state = reprosState,
+                                        entries = reproEntries,
+                                        onOpen = reproWindows::open,
+                                        onOpenFile = openReproFile,
+                                        onOpenAsMacro = com.programmersbox.scrcpyviewer.repro.open.rememberOpenFileAsMacro(),
+                                        picture = reproLibrary::screenshot,
+                                        // The report is unpacked into the cache, then opens in its own window.
+                                        onOpenBugReport = { file ->
+                                            scope.launch {
+                                                if (!com.programmersbox.scrcpyviewer.repro.library.openReproBugReport(file, bugReportCacheDir, bugReportWindows)) {
+                                                    snackbar.showSnackbar("Couldn't read the bug report in ${file.fileName}")
+                                                }
+                                            }
+                                        },
+                                        panes = reprosPanes,
+                                    )
+                                }
+
                                 TopLevelRoute.Settings -> SettingsScreen(
                                     settingsViewModel,
                                     updateViewModel,
@@ -854,6 +910,7 @@ fun App(
                     }
                 }
                 ReportDropOverlay(reportDrop)
+                com.programmersbox.scrcpyviewer.repro.open.ReproDropOverlay(reproDrop)
                 RunManyDropOverlay(runManyDrop)
                 TakeReportDialogHost(reportDialog, reportJobs, onCancel = cancelReport)
                 RecordTraceDialogHost(

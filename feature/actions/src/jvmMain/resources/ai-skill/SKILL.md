@@ -230,7 +230,7 @@ display), `list_actions` (the user's quick actions), `list_macros` (the user's r
 `check_accessibility` and `performance_stats` (accessibility issues on screen, and how smoothly the app in front
 runs), `recording_start` and
 `recording_stop` (a screen recording), `list_databases` and `db_query` (read-only SELECT on an app's SQLite
-database), and `list_dir` and `pull_file` (browse folders and copy a file to Downloads/Scrcpy Vwr/agent). Use these instead of `adb` while Scrcpy Vwr is connected:
+database), and `list_dir` and `pull_file` (browse folders and copy a file to Downloads/Scrcpy Vwr/agent), and `save_repro` (a repro of the mirror window: screen video, taps, log and requests). Use these instead of `adb` while Scrcpy Vwr is connected:
 they need no mirror window, and each follows its switch in **Settings › AI › Phone**. A refused call names the
 switch to ask the user for.
 
@@ -261,6 +261,7 @@ These tools change the phone, each behind its own switch in **Settings › AI �
 | `set_device_setting` | Dark mode, font size, animations, stay awake, show taps. It returns `previous`: pass it back to undo. Locale is refused. |
 | `run_action` | Run one of the user's quick actions (see `list_actions`). Ones that confirm, and ones an agent made or changed, ask the user every time. |
 | `play_macro` | Play one of the user's macros (see `list_macros`) and get each step's result. Steps whose text was left out need `text`, by step number. |
+| `save_repro` | Save a repro of the phone's mirror window (screen video, taps, log, requests, a screenshot) to Downloads/Scrcpy Vwr; `include` narrows the parts, `note` says what happened. Typed text is always hidden. Needs the mirror window open. |
 | `logcat_clear` | Empty the phone's log. |
 | `post_notification` | Post a test notification (`title`, `text`, `style`: `big_text`, `default` or `inbox`). It shows as "Shell"; Android 10 and newer. |
 | `send_broadcast` | `am broadcast` with an `action`, an optional receiver `component` (`package/.Receiver`) and `extras`. |

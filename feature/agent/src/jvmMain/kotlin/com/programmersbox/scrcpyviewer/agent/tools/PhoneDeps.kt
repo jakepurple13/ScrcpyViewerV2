@@ -96,6 +96,8 @@ class PhoneDeps(
     /** Where `check_accessibility` leaves its issues for the phone's Inspect tab ("Checked by <agent>"). */
     val inspectFindings: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings =
         com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings(),
+    /** Saves repros for `save_repro`, from the phone's mirror window; null where repros can't be saved. */
+    val repros: com.programmersbox.scrcpyviewer.repro.auto.ReproSaves? = null,
     /** Plays macros for `play_macro`; null where macros can't play. */
     val macros: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner? = null,
 ) {
@@ -173,7 +175,7 @@ internal object NoMirror : AgentMirror {
 
     override fun model(serial: String): String? = null
 
-    override fun send(serial: String, msg: ControlMessage): Boolean = false
+    override fun send(serial: String, msg: ControlMessage, by: com.programmersbox.scrcpyviewer.scrcpy.InputSender): Boolean = false
 
     override fun frameSize(serial: String): IntSize? = null
 

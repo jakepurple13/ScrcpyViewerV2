@@ -13,7 +13,7 @@ import kotlin.concurrent.withLock
  * v5.0 `clock.c`: estimates the offset between the stream (device pts) and the system time, both in microseconds,
  * as a running average over the last [RANGE] points (the slope is assumed to be 1).
  */
-internal class StreamClock {
+class StreamClock {
     var range = 0
         private set
     private var offset = 0L

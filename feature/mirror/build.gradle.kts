@@ -22,6 +22,7 @@ kotlin {
             implementation(project(":feature:inspect"))
             implementation(project(":feature:send"))
             implementation(project(":feature:macros"))
+            implementation(project(":feature:repro"))
             implementation(project(":feature:actions"))
             implementation(project(":feature:devices"))
             implementation(libs.lifecycle.viewmodel)

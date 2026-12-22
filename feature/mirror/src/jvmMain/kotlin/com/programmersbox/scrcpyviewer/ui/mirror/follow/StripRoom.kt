@@ -42,8 +42,11 @@ data class StripRoom(
     /** "Layout differs" is down to its warning icon: even without the controls there is no room for its words. */
     val compactWarning: Boolean,
     val arrange: ArrangePlace = ArrangePlace.None,
+    /** The Repro button: in the strip with Fit, else "Save a repro…" in the overflow menu (same places as Arrange). */
+    val repro: ArrangePlace = ArrangePlace.None,
 ) {
-    val overflow: Boolean get() = !copy || !fit || !zoom || send == SendPlace.Overflow || arrange == ArrangePlace.Overflow
+    val overflow: Boolean get() = !copy || !fit || !zoom || send == SendPlace.Overflow || arrange == ArrangePlace.Overflow ||
+        repro == ArrangePlace.Overflow
 }
 
 /** The send button keeps its words from this strip width. */
@@ -55,6 +58,9 @@ val SEND_ICON_ROOM = 60.dp
 
 /** Room the Arrange icon button takes (32 dp and the gap before it); every cutoff above zoom moves up by it. */
 val ARRANGE_ROOM = 42.dp
+
+/** Room the Repro icon button takes, as for Arrange. */
+val REPRO_ROOM = 42.dp
 
 /** Everything in a follower's strip but the model and the chip once every control is gone: padding, dot, gaps, ⋮. */
 val FOLLOWER_FIXED = 98.dp
@@ -77,6 +83,7 @@ private val GAP = 10.dp
  * - [arrange] (two or more mirror windows open, whatever the follow role): the Arrange button sits in the strip down to
  *   the Fit cutoff and goes into the overflow menu with Fit; the details, copy, Fit and the send button's words cutoffs
  *   move up by [ARRANGE_ROOM] so it has room. Without it the cutoffs are exactly the ones above.
+ * - [repro] (the window keeps a repro): the Repro button, placed and given room as the Arrange button is.
  * - [agent] (the agent chip's width and the gap before it, zero with no agent on the phone): every cutoff, zoom's
  *   included, moves up by it, as for the chip of a follower.
  */
@@ -88,13 +95,15 @@ fun stripRoom(
     chip: ChipWidths?,
     arrange: Boolean = false,
     agent: Dp = 0.dp,
+    repro: Boolean = false,
 ): StripRoom {
-    val a = (if (arrange) ARRANGE_ROOM else 0.dp) + agent
-    fun arrangePlace(fit: Boolean) = when {
-        !arrange -> ArrangePlace.None
+    val a = (if (arrange) ARRANGE_ROOM else 0.dp) + (if (repro) REPRO_ROOM else 0.dp) + agent
+    fun place(shown: Boolean, fit: Boolean) = when {
+        !shown -> ArrangePlace.None
         fit -> ArrangePlace.Strip
         else -> ArrangePlace.Overflow
     }
+    fun arrangePlace(fit: Boolean) = place(arrange, fit)
     val following = follow?.role is FollowRole.Follower
     if (following && chip != null) {
         val differs = follow.layoutDiffers
@@ -109,6 +118,7 @@ fun stripRoom(
             send = SendPlace.None,
             compactWarning = compact,
             arrange = arrangePlace(fit),
+            repro = place(repro, fit),
         )
     }
     val canSend = follow != null && !following && follow.control && follow.others.isNotEmpty()
@@ -122,6 +132,7 @@ fun stripRoom(
             send = SendPlace.None,
             compactWarning = false,
             arrange = arrangePlace(fit),
+            repro = place(repro, fit),
         )
     }
     val fit = width >= mins.fit + a
@@ -137,6 +148,7 @@ fun stripRoom(
         },
         compactWarning = false,
         arrange = arrangePlace(fit),
+        repro = place(repro, fit),
     )
 }
 

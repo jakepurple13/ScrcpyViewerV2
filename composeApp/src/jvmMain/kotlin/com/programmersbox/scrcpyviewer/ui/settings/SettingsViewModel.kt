@@ -119,6 +119,8 @@ data class SettingsUiState(
     val skins: List<SkinRow> = emptyList(),
     /** The skin dialog being shown, if any. */
     val skinDialog: SkinDialog? = null,
+    /** Mirror windows open now: Settings › Repro's memory line counts them. */
+    val openMirrorCount: Int = 0,
 )
 
 /**
@@ -748,6 +750,8 @@ class SettingsViewModel(
 
     /** Read at each Start of network capture. */
     fun setBlockQuic(value: Boolean) = appSettings.update { it.copy(blockQuic = value) }
+
+    fun setRepro(value: com.programmersbox.scrcpyviewer.state.ReproSettings) = appSettings.update { it.copy(repro = value) }
 
     /** Read at each Start of network capture; applies only to emulators. */
     fun setEmulatorHostAccess(value: Boolean) = appSettings.update { it.copy(emulatorHostAccess = value) }

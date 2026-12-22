@@ -31,7 +31,7 @@ import com.programmersbox.scrcpyviewer.ui.update.AutoDownloadSwitch
 import com.programmersbox.scrcpyviewer.ui.update.UpdatesContent
 import com.programmersbox.scrcpyviewer.ui.update.autoDownloadToggle
 
-enum class SettingsCategoryId { Appearance, Mirroring, Adb, Network, Ai, Tools, Updates, Privacy, Help }
+enum class SettingsCategoryId { Appearance, Mirroring, Adb, Network, Ai, Tools, Repro, Updates, Privacy, Help }
 
 /** [Inline] puts the control right of the text; [Block] puts it full-width below. */
 enum class EntryLayout { Inline, Block }
@@ -98,6 +98,7 @@ class SettingsActions(
     val onChooseAiSkillFolder: () -> Unit = {},
     val onDismissAiInstall: () -> Unit = {},
     val onBlockQuic: (Boolean) -> Unit = {},
+    val onRepro: (com.programmersbox.scrcpyviewer.state.ReproSettings) -> Unit = {},
     val onEmulatorHostAccess: (Boolean) -> Unit = {},
     val onUsageStats: (Boolean) -> Unit = {},
     val onCrashReports: (Boolean) -> Unit = {},
@@ -312,6 +313,7 @@ val settingsCategories: List<SettingsCategory> = listOf(
             ),
         ),
     ),
+    reproCategory,
     SettingsCategory(
         SettingsCategoryId.Updates, "Updates", Icons.Outlined.SystemUpdateAlt,
         listOf(

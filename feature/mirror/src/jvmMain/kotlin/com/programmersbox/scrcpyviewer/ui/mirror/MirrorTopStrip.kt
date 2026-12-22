@@ -125,6 +125,8 @@ fun AppTitleBarScope.TopStrip(
     macrosShown: Boolean = false,
     /** The macro chip was clicked: a recording stops into Review, a play shows its tab. */
     onMacrosChip: () -> Unit = {},
+    /** The Repro button; null where the window keeps nothing for a repro. */
+    repro: ReproStripState? = null,
     onZoom: (ZoomCommand) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -155,7 +157,7 @@ fun AppTitleBarScope.TopStrip(
             (agent ?: lastAgent[0])?.agents.orEmpty(), agentCompact, recording = agentShown && agent.recording != null,
         )
         val room = stripRoom(
-            w, STRIP_MINS, state.details.isNotEmpty(), follow, chip, arrange = arrange != null,
+            w, STRIP_MINS, state.details.isNotEmpty(), follow, chip, arrange = arrange != null, repro = repro != null,
             agent = (if (agentShown) agentWidth + STRIP_GAP else 0.dp) +
                 (if (condition != null) conditionChipWidth(agentCompact) + STRIP_GAP else 0.dp) +
                 (if (inspect != null) com.programmersbox.scrcpyviewer.ui.mirror.inspect.inspectChipWidth(agentCompact) + STRIP_GAP else 0.dp) +
@@ -239,6 +241,9 @@ fun AppTitleBarScope.TopStrip(
                     )
                 }
             }
+            StripSlot(room.repro == ArrangePlace.Strip, reduce) {
+                repro?.let { ReproButton(it, Modifier.interactive("repro")) }
+            }
             StripSlot(room.arrange == ArrangePlace.Strip, reduce) {
                 (arrange ?: lastArrange[0])?.let { ArrangeButton(it, Modifier.interactive("arrange")) }
             }
@@ -248,6 +253,7 @@ fun AppTitleBarScope.TopStrip(
                     state, onZoom, showZoom = room.zoom, showFit = room.fit, showCopy = room.copy,
                     follow = follow.takeIf { room.send == SendPlace.Overflow },
                     arrange = arrange.takeIf { room.arrange == ArrangePlace.Overflow },
+                    repro = repro.takeIf { room.repro == ArrangePlace.Overflow },
                 )
             }
         }
@@ -338,6 +344,8 @@ private fun AppTitleBarScope.OverflowMenu(
     follow: FollowStrip? = null,
     /** "Arrange mirror windows" when the strip has no room for its button: the item opens its menu here. */
     arrange: ArrangeStrip? = null,
+    /** "Save a repro…" when the strip has no room for the Repro button. */
+    repro: ReproStripState? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     var sendOpen by remember { mutableStateOf(false) }
@@ -379,6 +387,9 @@ private fun AppTitleBarScope.OverflowMenu(
             }
             if (arrange != null) {
                 item(ARRANGE_LABEL) { arrangeOpen = true }
+            }
+            if (repro != null) {
+                item("$SAVE_REPRO_LABEL…") { repro.onClick() }
             }
         }
     }

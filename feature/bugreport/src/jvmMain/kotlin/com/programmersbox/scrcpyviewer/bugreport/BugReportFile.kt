@@ -150,6 +150,13 @@ class BugReportFile private constructor(
 /** One line of the main text with the byte offset where it starts. */
 data class OffsetLine(val offset: Long, val text: String)
 
+/** [block] over every line of the plain text file [path], each with its byte offset; the file closes after. */
+internal fun <T> useFileOffsetLines(path: java.nio.file.Path, block: (Sequence<OffsetLine>) -> T): T =
+    java.nio.file.Files.newInputStream(path).use { input ->
+        val reader = OffsetLineReader(input, 0, java.nio.file.Files.size(path))
+        block(generateSequence { reader.next() }.constrainOnce())
+    }
+
 /**
  * Splits at most [limit] bytes of [input] on `\n` through a 64 KB chunk buffer. [start] is the absolute offset of
  * the first byte. Only complete lines are decoded, so a multi-byte character split across chunks stays whole.

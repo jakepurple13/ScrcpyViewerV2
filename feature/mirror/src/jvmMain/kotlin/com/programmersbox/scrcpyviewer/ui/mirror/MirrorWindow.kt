@@ -90,6 +90,7 @@ import com.programmersbox.scrcpyviewer.ui.window.raiseWindow
 import com.programmersbox.scrcpyviewer.ui.window.animateMacFrame
 import com.programmersbox.scrcpyviewer.ui.common.PcClipboard
 import org.koin.compose.koinInject
+import com.programmersbox.scrcpyviewer.repro.asReproSource
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
 import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests
@@ -128,6 +129,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.programmersbox.scrcpyviewer.ui.common.ImageClipboard
@@ -193,6 +195,8 @@ fun MirrorWindow(
     /** Arrange mirror windows: the title bar's Arrange button applies layouts through it. */
     arranger: WindowArranger = koinInject(),
     telemetry: Telemetry = koinInject(),
+    /** Keeps this window's last minute for a repro; null where repro isn't set up (some tests). */
+    reproKeepers: com.programmersbox.scrcpyviewer.repro.ReproKeepers? = org.koin.compose.getKoin().getOrNull(),
     /** The Actions tab's Bug report tile takes reports through it. */
     bugReportJobs: BugReportJobs = koinInject(),
     /** ⌘⇧O opens a picked report through it. */
@@ -348,6 +352,34 @@ fun MirrorWindow(
     DisposableEffect(serial) {
         onDispose { thread(name = "drag-cache-delete") { DragCache().deleteSession(serial) } }
     }
+    // The last minute for a repro: one keeper for the window's life, moved to each new session a Reconnect makes.
+    // The model and the latest frame let a save run without the sheet (auto-save, agents).
+    val reproSession by rememberUpdatedState(session)
+    val reproKeeper = remember(serial, reproKeepers) {
+        reproKeepers?.open(serial, { currentModel }) { Screenshot.copyLatest { reproSession.frames.value } }
+    }
+    DisposableEffect(reproKeeper) { onDispose { reproKeeper?.let { reproKeepers?.close(serial, it) } } }
+    // Saves a repro when an app on this phone crashes or stops responding (Settings › Repro, off by default).
+    val reproAutoSave: com.programmersbox.scrcpyviewer.repro.auto.ReproAutoSave? = org.koin.compose.getKoin().getOrNull()
+    LaunchedEffect(serial, reproAutoSave) { reproAutoSave?.watch(serial, this) }
+    DisposableEffect(reproKeeper, session) {
+        reproKeeper?.attach(session.asReproSource())
+        onDispose { reproKeeper?.detach() }
+    }
+    // The Repro button and ⌘⇧R: the save sheet, on the keeper's minute as it was when the sheet opened.
+    val reproSaver: com.programmersbox.scrcpyviewer.repro.ReproSaver? = org.koin.compose.getKoin().getOrNull()
+    val captureRegistry: com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry? = org.koin.compose.getKoin().getOrNull()
+    val reproWindows: com.programmersbox.scrcpyviewer.repro.open.ReproWindows? = org.koin.compose.getKoin().getOrNull()
+    var reproSheet by remember { mutableStateOf<com.programmersbox.scrcpyviewer.repro.ui.ReproSaveState?>(null) }
+    val reproScope = rememberCoroutineScope()
+    val reproSettings by remember(appSettings) { appSettings.settings.map { it.repro } }.collectAsState(appSettings.settings.value.repro)
+    val reproStrip = if (reproKeeper == null || reproSaver == null) null else ReproStripState(
+        keeping = reproSettings.window != com.programmersbox.scrcpyviewer.state.KeepWindow.Off && (reproSettings.video || reproSettings.steps),
+    ) {
+        reproSheet = com.programmersbox.scrcpyviewer.repro.ui.ReproSaveState(
+            reproKeeper.snapshot(), appSettings.settings.value.repro, captureRegistry?.controllers?.value?.get(serial) != null,
+        )
+    }
     // Read when a picker closes: a Reconnect meanwhile replaces the transfers (pickAndStart).
     val currentTransfers by rememberUpdatedState(transfers)
     val picker = rememberPickerGuard()
@@ -384,6 +416,7 @@ fun MirrorWindow(
         onRecordTrace = { traceDialog.open(serial) },
         traceTile = { traceTile(traceJobs.value[serial], device?.info?.sdk) },
         chooseFolder = { transferDialogs.chooseFolder(it) },
+        onFront = { controller.focus(serial) },
     )
     // ⌘⇧O (Ctrl+Shift+O) opens a report file from this window too; a bad file is said here.
     val openReport = rememberOpenReportPicker(bugReportWindows, onError = ::notify)
@@ -728,6 +761,10 @@ fun MirrorWindow(
             if (isOpenReportKey(event)) {
                 if (event.type == KeyEventType.KeyDown) openReport()
                 true
+            } else if (isSaveReproKey(event)) {
+                // ⌘⇧R opens the save sheet; its release is kept from the phone too.
+                if (event.type == KeyEventType.KeyDown) reproStrip?.onClick?.invoke()
+                true
             } else if (isRecordMacroKey(event)) {
                 // ⌘⇧M is the window's too: its press starts or stops a recording, its release is kept back.
                 if (event.type == KeyEventType.KeyDown) quickActions.onEvent(QuickActionEvent.RecordMacro)
@@ -751,6 +788,7 @@ fun MirrorWindow(
                             quickActions.onEvent(QuickActionEvent.SelectTab(SheetTab.Macros))
                         }
                     },
+                    repro = reproStrip,
                     onZoom = applyZoom,
                 ) }
         },
@@ -1208,6 +1246,29 @@ fun MirrorWindow(
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 80.dp, bottom = 44.dp))
                 // An AI agent's "Let <tool> control capture?": in this window whatever tab is open, sheet or not.
                 quickActions.network?.let { com.programmersbox.scrcpyviewer.ui.mirror.network.AgentPromptDialog(it) }
+                // The repro save sheet, over this window.
+                reproSheet?.let { sheet ->
+                    com.programmersbox.scrcpyviewer.repro.ui.ReproSaveSheet(
+                        sheet, model,
+                        onSave = {
+                            val saver = reproSaver ?: return@ReproSaveSheet
+                            sheet.phase = com.programmersbox.scrcpyviewer.repro.ui.SavePhase.Saving
+                            reproScope.launch {
+                                saveRepro(sheet, saver, serial, model, captureRegistry, { Screenshot.copyLatest { session.frames.value } }) {
+                                    val d = currentDevice
+                                    d != null && bugReportJobs.start(d, com.programmersbox.scrcpyviewer.bugreport.ReportOrigin.MirrorTile) is
+                                        com.programmersbox.scrcpyviewer.bugreport.StartResult.Started
+                                }
+                                if (com.programmersbox.scrcpyviewer.repro.ReproPart.BugReport in sheet.ticked() && sheet.phase is com.programmersbox.scrcpyviewer.repro.ui.SavePhase.Saved) {
+                                    awaitReproBugReport(sheet, saver, serial, bugReportJobs.finished)
+                                }
+                            }
+                        },
+                        onClose = { reproSheet = null },
+                        onTurnOn = { mainWindowRequests.showSettings("Repro") },
+                        onOpen = { file -> reproWindows?.open(file) },
+                    )
+                }
                 // Record trace, for this phone. A recording started here reports its end here, not in the main window.
                 RecordTraceDialogHost(
                     traceDialog, traceRecordJobs,

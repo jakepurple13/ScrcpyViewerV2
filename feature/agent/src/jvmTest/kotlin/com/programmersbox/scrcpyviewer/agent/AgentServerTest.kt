@@ -1,6 +1,5 @@
 package com.programmersbox.scrcpyviewer.agent
 
-import com.programmersbox.scrcpyviewer.Flaky
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.sse.SSE
@@ -464,11 +463,6 @@ class AgentServerTest {
     }
 
     @Test
-    @Flaky(
-        reason = "After a key change restarts the engine on the same port, the next raw POST can hit the old engine " +
-            "as it closes and get a SocketException (macOS CI, run 50868883902 on PR #198).",
-        retries = 1,
-    )
     fun `follows the settings - port change restarts, key change drops sessions, off stops`(): Unit = runBlocking {
         val first = freePort()
         val flow = MutableStateFlow(AgentSettings(enabled = false, port = first, key = key))
@@ -487,10 +481,17 @@ class AgentServerTest {
         val newKey = AccessKey.generate()
         flow.value = flow.value.copy(key = newKey)
         withTimeout(10_000) { server.sessions.first { it.isEmpty() } }
-        // The state stays Listening(first) across the restart: wait until the new engine answers with the new key.
-        withTimeout(10_000) { while (runCatching { rawPost(first, auth = "Bearer $newKey") }.getOrNull() != 200) delay(20) }
-        assertEquals(401, rawPost(first))
-        assertEquals(200, rawPost(first, auth = "Bearer $newKey"))
+        // The state stays Listening(first) across the restart. On Windows the stopping engine can still take a
+        // connection (and close it unanswered) after the new one first answers, so one answer isn't the signal: wait
+        // until three rounds in a row reach only the new engine, which refuses the old key and takes the new one.
+        withTimeout(10_000) {
+            var rounds = 0
+            while (rounds < 3) {
+                val newOnly = runCatching { rawPost(first) == 401 && rawPost(first, auth = "Bearer $newKey") == 200 }.getOrDefault(false)
+                rounds = if (newOnly) rounds + 1 else 0
+                if (!newOnly) delay(20)
+            }
+        }
 
         val second = freePort()
         flow.value = flow.value.copy(port = second)

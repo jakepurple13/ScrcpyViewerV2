@@ -83,6 +83,7 @@ kotlin {
             implementation(project(":feature:inspect"))
             implementation(project(":feature:send"))
             implementation(project(":feature:macros"))
+            implementation(project(":feature:repro"))
             implementation(project(":feature:actions"))
             implementation(project(":feature:devices"))
             implementation(project(":feature:mirror"))
@@ -184,6 +185,8 @@ nucleus.application {
             // (Local Network) across updates.
             bundleID = "com.programmersbox.scrcpyviewer"
             iconFile.set(project.file("icons/icon.icns"))
+            // Double-clicking a .vwrrepro opens it in its repro window (OsOpenedFiles, OpenFileHandoff).
+            fileAssociation("application/x-vwrrepro", "vwrrepro", "Scrcpy Vwr repro")
             // Without these, macOS Local Network privacy silently blocks the bundled adb server from reaching
             // phones over Wi-Fi ("No route to host") and from discovering them through mDNS.
             infoPlist {
@@ -200,6 +203,7 @@ nucleus.application {
         }
         windows {
             iconFile.set(project.file("icons/icon.ico"))
+            fileAssociation("application/x-vwrrepro", "vwrrepro", "Scrcpy Vwr repro")
             // Per-user one-click install under %LOCALAPPDATA%\Programs, so installing an update needs no UAC prompt.
             nsis {
                 oneClick = true
@@ -210,6 +214,7 @@ nucleus.application {
         linux {
             packageName = "scrcpyviewer"
             iconFile.set(project.file("icons/icon.png"))
+            fileAssociation("application/x-vwrrepro", "vwrrepro", "Scrcpy Vwr repro")
             // electron-builder's deb target needs a maintainer; without one it requires an author email instead.
             debMaintainer = "jakepurple13 <jakepurple13@users.noreply.github.com>"
             // Setting this replaces electron-builder's default Depends, so those are listed first (as in the v1.22.0

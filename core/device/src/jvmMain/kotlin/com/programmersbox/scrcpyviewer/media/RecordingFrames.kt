@@ -65,6 +65,41 @@ fun splitPngs(bytes: ByteArray): List<ByteArray> {
     return out
 }
 
+/**
+ * The JPEG images one after another in [bytes] (FFmpeg's `mjpeg` `image2pipe` output), each a copy: from each
+ * `FFD8` to its `FFD9`. A truncated last image (the run was stopped) is left out.
+ */
+fun splitJpegs(bytes: ByteArray): List<ByteArray> {
+    val out = ArrayList<ByteArray>()
+    var i = 0
+    val n = bytes.size
+    while (i + 1 < n) {
+        if (bytes[i] != 0xFF.toByte() || bytes[i + 1] != 0xD8.toByte()) { i++; continue }
+        var j = i + 2
+        var end = -1
+        while (j + 1 < n) {
+            if (bytes[j] == 0xFF.toByte() && bytes[j + 1] == 0xD9.toByte()) { end = j + 2; break }
+            j++
+        }
+        if (end < 0) break
+        out += bytes.copyOfRange(i, end)
+        i = end
+    }
+    return out
+}
+
+/**
+ * The argv that writes every frame of [input] at [fps], [width] px wide, as JPEGs one after another to stdout; with
+ * [maxSeconds], only the first that many seconds.
+ */
+fun jpegFramesArgv(ffmpeg: Path, input: Path, fps: Int, width: Int, maxSeconds: Int? = null): List<String> = listOf(
+    ffmpeg.toString(), "-hide_banner", "-nostdin", "-loglevel", "error", "-nostats",
+    "-i", input.toString(), "-map", "0:v:0", "-an",
+    "-vf", "fps=$fps,scale=$width:-2",
+) + listOfNotNull(maxSeconds?.let { "-t" }, maxSeconds?.toString()) + listOf(
+    "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "5", "pipe:1",
+)
+
 /** A PNG as a bitmap the caller owns (close it with `asSkiaBitmap().close()`). Plain CPU work: call it off the UI thread. */
 fun decodePng(png: ByteArray): ImageBitmap {
     val image = Image.makeFromEncoded(png)
@@ -134,6 +169,15 @@ class RecordingFrames(
             if (!Files.isRegularFile(input)) throw RecordingGoneException(input)
             splitPngs(run(framesArgv(ffmpeg(), input.toAbsolutePath(), startMs, endMs, count, width)).first)
         }
+    }
+
+    /**
+     * Every frame of [input] at [fps], [width] px wide, as JPEGs (only the first [maxSeconds] seconds, when given).
+     * Throws [GifExportException] when FFmpeg fails.
+     */
+    suspend fun jpegFrames(input: Path, fps: Int, width: Int, maxSeconds: Int? = null): List<ByteArray> = withContext(io) {
+        if (!Files.isRegularFile(input)) throw RecordingGoneException(input)
+        splitJpegs(run(jpegFramesArgv(ffmpeg(), input.toAbsolutePath(), fps, width, maxSeconds)).first)
     }
 
     private fun ffmpeg(): Path = try {

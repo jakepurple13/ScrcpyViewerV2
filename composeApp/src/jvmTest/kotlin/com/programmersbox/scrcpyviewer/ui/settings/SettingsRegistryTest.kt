@@ -15,7 +15,7 @@ import kotlin.test.assertEquals
 class SettingsRegistryTest {
     @Test
     fun `categories in spec order`() =
-        assertEquals(listOf(Appearance, Mirroring, Adb, Network, Ai, Tools, Updates, Privacy, Help), settingsCategories.map { it.id })
+        assertEquals(listOf(Appearance, Mirroring, Adb, Network, Ai, Tools, SettingsCategoryId.Repro, Updates, Privacy, Help), settingsCategories.map { it.id })
 
     @Test
     fun `entry ids are unique`() {

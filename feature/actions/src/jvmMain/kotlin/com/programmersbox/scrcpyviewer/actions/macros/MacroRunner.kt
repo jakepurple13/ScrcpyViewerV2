@@ -14,7 +14,7 @@ private val CURRENT_SIZE = Regex("""\bcur=(\d+)x(\d+)""")
 
 /** Steps through this session, or null for a view-only session (it takes no input; the macro plays over adb). */
 fun ScrcpySession.stepInputOrNull(): SessionStepInput? = if (!controlEnabled) null else SessionStepInput(
-    ::offer,
+    { offer(it, com.programmersbox.scrcpyviewer.scrcpy.InputSender.Macro) },
     { frameSize.value },
     { frames.value?.let(::frameSignature) },
 )

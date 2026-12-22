@@ -167,6 +167,8 @@ fun MainMenuButton(
     modifier: Modifier = Modifier,
     isMac: Boolean = Os.isMac,
     onRecordTrace: ((Device) -> Unit)? = null,
+    /** "Open repro…" under Open bug report…; none without it. */
+    onOpenRepro: (() -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
@@ -182,6 +184,13 @@ fun MainMenuButton(
                     Text(shortcutLabel("O", isMac, shift = true), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 },
             )
+            if (onOpenRepro != null) {
+                DropdownMenuItem(
+                    text = { Text("Open repro…", maxLines = 1) },
+                    onClick = { open = false; onOpenRepro() },
+                    leadingIcon = { Icon(Icons.Outlined.FileOpen, contentDescription = null, Modifier.size(18.dp)) },
+                )
+            }
             Text(
                 "Take bug report on",
                 style = MaterialTheme.typography.labelMedium,

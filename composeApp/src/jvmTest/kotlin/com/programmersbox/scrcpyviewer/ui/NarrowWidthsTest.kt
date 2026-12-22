@@ -687,6 +687,64 @@ class NarrowWidthsTest {
         }
     }
 
+    // The repro save sheet (over a mirror window): its Save button at every width.
+
+    @Test
+    fun `Repro save sheet - Save at every window width`() {
+        val snap = com.programmersbox.scrcpyviewer.repro.ReproSnapshot("S", null, null, null, null, emptyList(), 0)
+        for (window in windows) onEdt {
+            val state = com.programmersbox.scrcpyviewer.repro.ui.ReproSaveState(snap, com.programmersbox.scrcpyviewer.state.ReproSettings(), networkCapturing = true)
+            val d = SceneDriver(ImageComposeScene(window, 900, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(900.dp)) {
+                                com.programmersbox.scrcpyviewer.repro.ui.ReproSaveCard(state, "Pixel 8", onSave = {}, onClose = {}, onTurnOn = {})
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(60)
+                check(d, "Save", window, "Repro save sheet at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Settings › Repro: the Keep the last choice beside the sidebar at every width.
+
+    @Test
+    fun `Settings - Repro's Keep the last at every window width`() {
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 800)
+            }
+            val nav = SettingsNav(selected = SettingsCategoryId.Repro)
+            val d = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(800.dp)) {
+                                SettingsContent(SettingsUiState(settings = Settings()), UpdateUiState(), nav, SettingsActions())
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Keep the last", content, "Settings › Repro at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Settings › Appearance with a built-in style picked: the Save this look as a skin… button at every width.
 
     @Test
@@ -893,6 +951,58 @@ class NarrowWidthsTest {
                 d.assertPrimary("Cancel", content, "Reports at $window")
                 d.assertPrimary("Collecting · 42%", content, "Reports at $window")
                 d.assertPrimary("· 10:38", content, "Reports at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Repros: a task screen beside the rail; Open… at every width, the detail pushed or beside the list.
+
+    @Test
+    fun `Repros - Open at every window width`() {
+        val now = java.time.Instant.parse("2026-12-21T12:30:00Z").toEpochMilli()
+        val rows = listOf(
+            com.programmersbox.scrcpyviewer.repro.library.ReproSummary(
+                java.nio.file.Path.of("/r/a.vwrrepro"), java.time.Instant.ofEpochMilli(now), 1000, "Pixel 8", now, 60_000,
+                "Checkout button does nothing after the card screen", listOf("Video", "Steps 14", "Logcat", "Network 38"), crash = true,
+                startMs = now - 60_000,
+            ),
+            com.programmersbox.scrcpyviewer.repro.library.ReproSummary(
+                java.nio.file.Path.of("/r/b.vwrrepro"), java.time.Instant.ofEpochMilli(now - 86_400_000), 1000, "Galaxy A15 5G",
+                now - 86_400_000, 42_000, null, listOf("Video"),
+            ),
+        )
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 800)
+            }
+            val d = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(800.dp)) {
+                                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                                val s = remember { com.programmersbox.scrcpyviewer.repro.library.ReprosState(scope) { true } }
+                                com.programmersbox.scrcpyviewer.repro.library.ReprosScreen(
+                                    s, rows, onOpen = {}, onOpenFile = {}, onOpenAsMacro = {}, picture = { _, _ -> null },
+                                    panes = rememberListDetailPanes(),
+                                    today = { java.time.LocalDate.of(2026, 12, 21) }, zone = java.time.ZoneOffset.UTC,
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, com.programmersbox.scrcpyviewer.repro.library.OPEN_REPRO_LABEL, content, "Repros list at $window")
+                d.assertPrimary("Pixel 8", content, "Repros list at $window")
+                d.clickText("Galaxy A15 5G", content)
+                d.assertPrimary("Open", content, "Repros detail at $window")
+                d.assertNoShortTexts("Repros detail at $window")
             } finally {
                 d.scene.close()
             }

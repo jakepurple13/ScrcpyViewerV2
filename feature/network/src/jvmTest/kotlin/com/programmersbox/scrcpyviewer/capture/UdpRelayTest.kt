@@ -272,12 +272,18 @@ class UdpRelayTest {
     }
 
     @Test
+    @com.programmersbox.scrcpyviewer.Flaky(
+        reason = "On macOS CI the read that should time out ended another way (a frame, the relay closing the socket, or " +
+            "another exception): run 51073563342 on PR #215. The assertion now says which, to find the cause.",
+        retries = 1,
+    )
     fun repliesTooBigForHevAreDropped() {
         val (port, _) = udpServer { ByteArray(1800) }
         val app = open(router())
         app.send(dst(port), "big?".toByteArray())
         app.socket.soTimeout = 500
-        assertFailsWith<SocketTimeoutException> { app.receive() }
+        val read = runCatching { app.receive() }
+        assertTrue(read.exceptionOrNull() is SocketTimeoutException, "expected no reply until the timeout, got $read")
         app.socket.close()
         val e = waitForExchange("dropped reply") { it.kind == Kind.Udp && done(it) }
         assertEquals(1L, e.udp!!.dropped)

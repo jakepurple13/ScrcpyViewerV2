@@ -187,6 +187,7 @@ class AppNavigationTest {
                 TopLevelRoute.Devices, TopLevelRoute.Presets, TopLevelRoute.Actions, TopLevelRoute.RunMany, TopLevelRoute.Agents,
                 TopLevelRoute.Reports,
                 TopLevelRoute.Traces,
+                TopLevelRoute.Repros,
                 TopLevelRoute.Settings,
             ),
             TopLevelRoute.all,
@@ -394,6 +395,26 @@ class AppNavigationTest {
                 val texts = driver.texts()
                 assertTrue(com.programmersbox.scrcpyviewer.ui.traces.OpenTraceFileText in texts, "Open file… in $texts")
                 assertTrue(com.programmersbox.scrcpyviewer.ui.traces.DropTracesHint in texts, "drop hint in $texts")
+            } finally {
+                driver.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `the Repros rail item sits after Traces and shows the Repros screen`() = withFakeAppKoin {
+        assertEquals(TopLevelRoute.all.indexOf(TopLevelRoute.Traces) + 1, TopLevelRoute.all.indexOf(TopLevelRoute.Repros))
+        val navigator = TopLevelNavigator()
+        onEdt {
+            val driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) { App(navigator = navigator) })
+            try {
+                driver.frames(10)
+                assertTrue("Repros" in driver.texts(), "the rail names Repros")
+                navigator.select(TopLevelRoute.Repros)
+                driver.frames(40)
+                val texts = driver.texts()
+                // The list's Open… is an icon at the list's width here; its search field shows the screen is up.
+                assertTrue("Search notes and phones" in texts, "the Repros screen in $texts")
             } finally {
                 driver.scene.close()
             }

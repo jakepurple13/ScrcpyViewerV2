@@ -231,13 +231,35 @@ class ReportLog private constructor(
 
         /** Reads the report's log sections into an index. Runs on the IO dispatcher and can be cancelled. */
         suspend fun build(file: BugReportFile): ReportLog = withContext(Dispatchers.IO) {
-            Builder(file, coroutineContext.job).build()
+            Builder(file.mainPath, file.header.takenAt, readProcessTable(file), coroutineContext.job).build {
+                for ((title, buffer) in SECTIONS) {
+                    val section = file.section(title) ?: continue
+                    file.useOffsetLines(section) { readSection(it, buffer) }
+                }
+            }
+        }
+
+        /**
+         * Reads a plain threadtime log file (a repro's log) into the same index: one main buffer (buffer markers still
+         * switch it), stack traces folded, sorted by time. [takenAtMillis] (0 when unknown) gives the lines' year.
+         */
+        suspend fun openPlain(file: java.nio.file.Path, takenAtMillis: Long): ReportLog = withContext(Dispatchers.IO) {
+            val takenAt = takenAtMillis.takeIf { it > 0 }?.let {
+                LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(it), reportZone())
+            }
+            Builder(file, takenAt, emptyMap(), coroutineContext.job).build {
+                useFileOffsetLines(file) { readSection(it, LogBuffer.Main) }
+            }
         }
     }
 
-    private class Builder(private val file: BugReportFile, private val job: kotlinx.coroutines.Job) {
+    private class Builder(
+        private val mainPath: java.nio.file.Path,
+        private val takenAt: LocalDateTime?,
+        private val psProcs: Map<Int, String>,
+        private val job: kotlinx.coroutines.Job,
+    ) {
         private val zone = reportZone()
-        private val takenAt = file.header.takenAt
         private val year = takenAt?.year ?: LocalDate.now().year
 
         private var n = 0
@@ -257,15 +279,11 @@ class ReportLog private constructor(
         private val procNames = ArrayList<String>()
         private val procPkgs = ArrayList<String?>()
 
-        private val psProcs = readProcessTable(file)
         private val started = HashMap<Int, String>() // pid to process, from "Start proc" and am_proc_start
         private var lastTime = 0L
 
-        fun build(): ReportLog {
-            for ((title, buffer) in SECTIONS) {
-                val section = file.section(title) ?: continue
-                file.useOffsetLines(section) { readSection(it, buffer) }
-            }
+        fun build(read: Builder.() -> Unit): ReportLog {
+            read()
             trim()
             sortByTime()
             val tagCounts = IntArray(tagNames.size)
@@ -278,14 +296,14 @@ class ReportLog private constructor(
             val packages = procPkgs.filterIndexed { id, p -> p != null && used[id] }.filterNotNull().toSet()
             val taken = takenAt?.let { it.atZone(zone).toInstant().toEpochMilli() } ?: (times.maxOrNull() ?: 0L)
             return ReportLog(
-                RandomAccessFile(file.mainPath.toFile(), "r"),
+                RandomAccessFile(mainPath.toFile(), "r"),
                 offsets, spans, levels, buffers, pids, tids, tagIds, procIds, times,
                 tagNames.toTypedArray(), procNames.toTypedArray(), procPkgs.toTypedArray(),
                 tags, packages, taken,
             )
         }
 
-        private fun readSection(lines: Sequence<OffsetLine>, first: LogBuffer) {
+        fun readSection(lines: Sequence<OffsetLine>, first: LogBuffer) {
             var buffer = first
             var folder = TraceFolder()
             var count = 0

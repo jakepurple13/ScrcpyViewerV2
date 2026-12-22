@@ -223,6 +223,46 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
   The Actions page's export offers the same switch. A file from a newer Scrcpy Vwr imports what this one knows and
   says what it skipped.
 
+### Repros
+
+Every mirror window keeps its last minute in memory: the screen video with its sound, and the taps and keys sent to
+the phone (by you, a macro or an agent). Settings › Repro sets how long (Off, 30 s, 60 s or 2 min), what is kept, and
+what a repro reads when it is saved; it shows the memory this takes.
+
+When something goes wrong, click the Repro button in the title bar (or press ⌘⇧R, Ctrl+Shift+R elsewhere). The sheet
+lists each source with its size: untick what to leave out of this file. Sources off in Settings show "Turn on". Add a
+note on what happened and click Save. The repro is written to Downloads/Scrcpy Vwr as a `.vwrrepro` file, a zip with:
+
+- `manifest.json`: when it was saved, the window's start and end, the phone's clock offset, your note
+- `video.mp4` (and `video-before.mp4` after a Reconnect)
+- `steps.json`: the taps and keys as a macro, with each step's time and who sent it
+- `logcat.txt`: the log for the window and the 5 minutes before it
+- `network.har`: the requests the Network tab captured in the window
+- `screenshot.png`, `device.json`, `layout.xml`, and `bugreport.zip` when ticked (the bug report is added when it
+  finishes)
+
+A part the phone doesn't answer within 10 s is left out and named in the manifest.
+
+To open a repro, click Open on the card after saving, choose ⋮ › Open repro… in the main window, drop the
+`.vwrrepro` file on the main window, or double-click it in Finder or Explorer (installed builds). Each repro opens in its own window: the video on the left and the panes on the
+right (stacked in a narrow window), with the timeline above them. The timeline marks each step, log error, crash,
+failed request and reconnect; click or drag it to move, use ← and → (with Shift for 5 s) and Space to play or pause.
+The panes follow the playhead: Steps (click a step to go to it), Logcat (the bug report window's log view; click a
+line to go to its time), Network (each request with its headers and body), and Device (device info, the screenshot
+and the screen layout). Open as macro sends the steps to the Macros tab of that phone's mirror window when one is
+open, or saves them to your macros.
+
+The Repros tab on the rail lists every repro in Downloads › Scrcpy Vwr, newest first and grouped by day: each row shows
+the screenshot, the phone, the time and length, the note, a Crash mark when the log has one, and its parts. Search
+by note or phone. Pick one to see its timeline marks and parts, and to open it, open its steps as a macro, show it in
+its folder, share it, or delete it (to the Trash, with Undo). A repro you open or drop from another folder is copied
+into Downloads › Scrcpy Vwr first, so it stays in the list.
+
+**Save a repro when an app crashes or stops responding** (Settings › Repro, off by default) saves one on its own
+while a phone's mirror window is open: with every source that is on except the bug report, at most one per phone
+every 30 seconds, so a crash loop makes one file. A notification says "Saved a repro of the crash in <app>", with
+Open. Agents can save one too, with `save_repro` (see AI agents).
+
 ### AI agents
 An AI agent on your computer (Claude Code, Gemini CLI, Codex or Grok CLI) can look at what the Network tab captures
 and, if you let it, start and stop watching. Ask it things like "why did checkout fail?", "did login send the right
@@ -275,6 +315,9 @@ the running app.
   - **See macros** (on by default) and **Play macros** (Ask by default): `list_macros` lists your macros with a
     summary of each step (what a step types stays hidden), and `play_macro` plays one on a phone and answers each
     step's result. Text left out of a macro is passed for that play only.
+  - **Save repros** (Ask by default): `save_repro` saves a repro of a phone's mirror window, with the sources that
+    are on in Settings › Repro (never a bug report), and answers the file and its parts. Typed text is always left
+    out for agents. It needs the phone's mirror window open.
 
   Letting go is always allowed, even with control Off or right after you pressed Don't allow: an agent can always
   stop, drop apps from its list or switch back to Picked apps, and **Take back** always works.

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
@@ -126,6 +127,7 @@ fun SettingsScreen(
         onChooseAiSkillFolder = { picker.launch(pickerScope) { files.chooseFolder("Choose a skills folder")?.let(viewModel::addAiSkillFolder) } },
         onDismissAiInstall = viewModel::dismissAiInstallResult,
         onBlockQuic = viewModel::setBlockQuic,
+        onRepro = viewModel::setRepro,
         onEmulatorHostAccess = viewModel::setEmulatorHostAccess,
         onUsageStats = viewModel::setUsageStats,
         onCrashReports = viewModel::setCrashReports,
@@ -161,7 +163,19 @@ fun SettingsScreen(
         onSelectCategory = viewModel::selectCategory,
         onQuery = viewModel::setQuery,
     )
-    SettingsContent(state, updates, nav, actions, modifier)
+    // A mirror window's "Turn on" link asks for a category by name.
+    val requests: com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests? = org.koin.compose.getKoin().getOrNull()
+    if (requests != null) {
+        val asked by requests.settingsCategory.collectAsState()
+        LaunchedEffect(asked) {
+            val id = SettingsCategoryId.entries.firstOrNull { it.name == asked } ?: return@LaunchedEffect
+            viewModel.selectCategory(id)
+            requests.settingsCategoryTaken()
+        }
+    }
+    // Settings › Repro's memory line counts the mirror windows open when the page draws.
+    val openMirrors: com.programmersbox.scrcpyviewer.ui.mirror.OpenMirrors? = org.koin.compose.getKoin().getOrNull()
+    SettingsContent(state.copy(openMirrorCount = openMirrors?.serials()?.size ?: 0), updates, nav, actions, modifier)
     SkinDialogs(state.skinDialog, actions)
     if (showAiSkillDialog) {
         AddAiSkillDialog(

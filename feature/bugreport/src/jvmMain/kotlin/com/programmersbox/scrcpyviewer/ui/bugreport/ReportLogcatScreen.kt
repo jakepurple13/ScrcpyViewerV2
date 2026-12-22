@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport
 
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -52,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -209,6 +214,9 @@ class ReportLogcatState(
     /** The filter focus, so the window's ⌘F can reach the field wherever focus is. */
     internal val filterFocus = LogcatFilterFocus()
 
+    /** True while the filter field has focus: its keys (Space, arrows) are its own. */
+    val filterFocused: Boolean get() = filterFocus.focused
+
     private val unfiltered = initialQuery.isNullOrBlank() && initialSearch.isBlank()
 
     private val _shown = MutableStateFlow(if (unfiltered) IntArray(log.size) { it } else IntArray(0))
@@ -270,6 +278,9 @@ class ReportLogcatState(
     }
 
     /** Entry [i] as a list row, its text read from disk; the last [ROW_CACHE] rows stay cached. */
+    /** Entry [i]'s time, ms (the repro window's playhead). */
+    fun timeOf(i: Int): Long = log.timeMillis(i)
+
     internal fun row(i: Int): LogcatItem.Line {
         synchronized(rows) { rows[i] }?.let { return it }
         val entry = try {
@@ -371,6 +382,13 @@ fun ReportLogcatScreen(
     toast: (String) -> Unit,
     modifier: Modifier = Modifier,
     motion: Boolean = !LocalReduceMotion.current,
+    /**
+     * The repro window's playhead: the last shown entry at or before it is highlighted and kept in view. A function,
+     * read only where the followed row is worked out, so a playhead that moves every frame does not recompose the list.
+     */
+    followTimeMs: (() -> Long)? = null,
+    /** A row was clicked: its entry's time, so the repro window moves its playhead there. */
+    onEntryTime: ((Long) -> Unit)? = null,
 ) {
     val filterFocus = state.filterFocus
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -383,7 +401,7 @@ fun ReportLogcatScreen(
                 LogcatFilterField(state, motion, Modifier.fillMaxWidth(), filterFocus)
                 ReportChips(state, motion)
             }
-            ReportLogList(state, sectionWidth, motion, toast, Modifier.weight(1f).fillMaxWidth())
+            ReportLogList(state, sectionWidth, motion, toast, Modifier.weight(1f).fillMaxWidth(), followTimeMs, onEntryTime)
             ReportLogcatStatusBar(state, motion, compact = sectionWidth < StackBelow)
         }
     }
@@ -411,6 +429,8 @@ private fun ReportLogList(
     motion: Boolean,
     toast: (String) -> Unit,
     modifier: Modifier,
+    followTimeMs: (() -> Long)? = null,
+    onEntryTime: ((Long) -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     // A plain value, not a delegate: the list's count, keys and items must all read the same array, while a
@@ -449,6 +469,31 @@ private fun ReportLogList(
     val placementOff = dragging || flipGliding(shape to wrap)
     val wrapGlide = motion && !LocalReduceMotion.current && !dragging
     val jumpGlide = motion && !LocalReduceMotion.current
+    // The shown row at the playhead: the last at or before it (the log is in time order), or none before the first.
+    // A derived state: the playhead moves every frame, the followed row only now and then, and only a change of the
+    // row recomposes (the rows read it below, the effect keys on it).
+    val currentRow = remember(shown, state, followTimeMs) {
+        derivedStateOf {
+            val at = followTimeMs?.invoke() ?: return@derivedStateOf -1
+            var lo = 0
+            var hi = shown.size - 1
+            var found = -1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                if (state.timeOf(shown[mid]) <= at) { found = mid; lo = mid + 1 } else hi = mid - 1
+            }
+            found
+        }
+    }
+    val current by currentRow
+    LaunchedEffect(current) {
+        if (current >= 0) {
+            val seen = listState.layoutInfo.visibleItemsInfo
+            if (seen.none { it.index == current && it.offset >= 0 && it.offset + it.size <= listState.layoutInfo.viewportEndOffset }) {
+                if (jumpGlide) listState.animateScrollToItem(current) else listState.scrollToItem(current)
+            }
+        }
+    }
     val onSurface = scheme.onSurface
     val barStyle = LocalScrollbarStyle.current.copy(
         thickness = 10.dp,
@@ -473,7 +518,21 @@ private fun ReportLogList(
                                 fadeOutSpec = if (motion) tween(240) else null,
                             ),
                         ) {
-                            Box(Modifier.wrapGlide(wrap, wrapGlide)) {
+                            val follow = followTimeMs != null
+                            val here = follow && k == current
+                            val tint by animateColorAsState(
+                                if (here) scheme.primaryContainer.copy(alpha = 0.55f) else scheme.primaryContainer.copy(alpha = 0f),
+                                if (motion) tween(150) else snap(), label = "followRow",
+                            )
+                            Box(
+                                Modifier.wrapGlide(wrap, wrapGlide)
+                                    .then(if (follow) Modifier.semantics { selected = here }.background(tint) else Modifier)
+                                    .then(
+                                        if (onEntryTime != null) {
+                                            Modifier.pointerInput(i) { detectTapGestures { onEntryTime(state.timeOf(i)) } }
+                                        } else Modifier,
+                                    ),
+                            ) {
                                 LogcatLineRow(item, columns, words, wrap, expanded, mine, flash = false, motion, actions)
                             }
                         }
