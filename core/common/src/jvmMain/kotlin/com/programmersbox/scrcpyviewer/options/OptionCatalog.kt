@@ -20,7 +20,7 @@ import com.programmersbox.scrcpyviewer.options.OptionType.Size
 import com.programmersbox.scrcpyviewer.options.OptionType.Text
 
 /**
- * Every non-hidden scrcpy 5.1 option, transcribed from `scrcpy --help` and `app/src/cli.c` (tag v5.1).
+ * Every non-hidden scrcpy 5.2 option, transcribed from `scrcpy --help` and `app/src/cli.c` (tag v5.2).
  *
  * The list order is the display order and the order used by [CommandLine] and [ServerArgs].
  * Server mappings follow `execute_server()` in `app/src/server.c`: a key is only sent when the value differs from the
@@ -298,6 +298,11 @@ object OptionCatalog {
         server("no-vd-system-decorations", "No system decorations", VirtualDisplay, Flag,
             "Disable virtual display system decorations.") {
             listOf("vd_system_decorations" to "false")
+        },
+        server("vd-desktop-mode", "Desktop mode", VirtualDisplay, Flag,
+            "Make the virtual display eligible for desktop mode (Android 17+). Apps may open in floating windows. " +
+                "Use it when the display's launcher can't start apps.") {
+            listOf("vd_desktop_mode" to "true")
         },
         server("vd-name", "Display name", VirtualDisplay,
             Formatted("a name without spaces or shell characters", "mydisplay", ::isServerSafe),

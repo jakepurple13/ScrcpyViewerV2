@@ -7,7 +7,7 @@
 #   __WIN_URL__    direct link to the Windows NSIS .exe
 #   __LINUX_URL__  direct link to the Linux .deb
 #   __DEB_NAME__   file name of the .deb, for the apt install command
-#   __SCRCPY__     bundled scrcpy-server version (5.1), from scrcpyServerVersion in the release tag's gradle.properties
+#   __SCRCPY__     bundled scrcpy-server version (5.2), from scrcpyServerVersion in the release tag's gradle.properties
 # A missing installer falls back to the releases/latest page, so the site never links to nothing.
 #
 # Needs gh (signed in, or GH_TOKEN set) and jq. Run from anywhere: site/build.sh [out-dir]

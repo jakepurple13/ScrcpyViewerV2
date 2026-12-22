@@ -27,7 +27,7 @@ enum class Target {
 
 /**
  * The value shape of an option. [validate] returns a user-facing error message, or `null` when the value is valid.
- * The rules follow the `parse_*` functions in scrcpy v5.1 `app/src/cli.c` and the server's `Options.java`.
+ * The rules follow the `parse_*` functions in scrcpy v5.2 `app/src/cli.c` and the server's `Options.java`.
  */
 sealed interface OptionType {
     fun validate(value: String?): String?
@@ -150,7 +150,7 @@ internal fun isSize(v: String): Boolean {
 }
 
 /**
- * One scrcpy 5.0 command-line option.
+ * One scrcpy 5.2 command-line option.
  *
  * @param flag the long option name without dashes, e.g. `max-size`.
  * @param toServer maps the option's value to scrcpy-server `key=value` pairs. Empty for non-server options and for

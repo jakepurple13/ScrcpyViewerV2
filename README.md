@@ -44,7 +44,7 @@ so you do not need to install scrcpy, adb or FFmpeg.
   The app finds the Android SDK through `ANDROID_HOME`, `ANDROID_SDK_ROOT` or a folder you choose.
 
 ### Options and presets
-- **Every scrcpy 5.1 option** as a checkbox. Options that take a value add a text field or dropdown.
+- **Every scrcpy 5.2 option** as a checkbox. Options that take a value add a text field or dropdown.
 - **Search and filter** options by group: Video, Audio, Control, Device, Window, Recording, Camera, Virtual display
   and Connection.
 - **Generated command.** Shows the equivalent `scrcpy -s <serial> …` command line, with a copy button.
@@ -421,7 +421,7 @@ The app checks for updates when it opens and can install them itself (Settings >
 | Navigation     | Jetpack Navigation 3 and Material 3 Adaptive (list-detail panes)                                |
 | Windows        | [Nucleus](https://nucleusframework.dev) Tao window backend (no AWT) with the Nucleus Material title bar |
 | Video decoding | FFmpeg 8.1 through [JavaCPP presets](https://github.com/bytedeco/javacpp-presets) (`org.bytedeco:ffmpeg`) |
-| Device link    | Bundled adb (Android platform-tools) and scrcpy-server 5.1, using the adb wire protocol over sockets |
+| Device link    | Bundled adb (Android platform-tools) and scrcpy-server 5.2, using the adb wire protocol over sockets |
 | Concurrency    | kotlinx.coroutines                                                                              |
 | Serialization  | kotlinx.serialization (JSON settings and presets)                                               |
 | QR codes       | [QRose](https://github.com/alexzhirkevich/qrose) (Wi-Fi pairing)                                |
@@ -484,7 +484,7 @@ Packaging also needs Node.js (24 in CI): the Nucleus plugin builds the installer
 ./gradlew :composeApp:packageDistributionForCurrentOS
 ```
 
-The `downloadBundledTools` task fetches scrcpy-server v5.1 (checked against its SHA-256) and the latest Android
+The `downloadBundledTools` task fetches scrcpy-server v5.2 (checked against its SHA-256) and the latest Android
 platform-tools adb for each OS.
 
 ## Releasing
