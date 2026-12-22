@@ -44,4 +44,12 @@ class LayoutTest {
         val line = """{"type":"Hello","appVersion":"1.35.0","later":1}""" + "\n"
         assertEquals(LayoutMessage.Hello("1.35.0"), readLayout(ByteArrayInputStream(line.toByteArray())))
     }
+
+    @Test
+    fun anUnknownTypeThrowsSerializationAndTheNextLineStillReads() {
+        val input = """{"type":"FromTheFuture"}""" + "\n" + layoutLine(LayoutMessage.Changed(5)) + "\n"
+        val s = input.byteInputStream()
+        kotlin.test.assertFailsWith<kotlinx.serialization.SerializationException> { readLayout(s) }
+        kotlin.test.assertEquals(LayoutMessage.Changed(5), readLayout(s))
+    }
 }

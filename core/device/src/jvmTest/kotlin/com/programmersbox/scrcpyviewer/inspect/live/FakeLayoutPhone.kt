@@ -71,6 +71,9 @@ class FakeLayoutPhone(
         answer(d)?.let { synchronized(out) { writeLayout(out, it) } }
     }
 
+    /** Writes [line] as-is, as a newer (or broken) companion might. */
+    fun sendRaw(line: String) = sockets.last().getOutputStream().let { synchronized(it) { it.write((line + "\n").toByteArray()); it.flush() } }
+
     fun sendChanged(at: Long) = sockets.last().getOutputStream().let { synchronized(it) { writeLayout(it, LayoutMessage.Changed(at)) } }
 
     /** Unplugs: every connection drops. */

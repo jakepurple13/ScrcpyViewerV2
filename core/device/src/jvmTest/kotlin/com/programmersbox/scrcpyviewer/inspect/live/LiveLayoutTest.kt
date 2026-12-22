@@ -80,6 +80,41 @@ class LiveLayoutTest {
         assertEquals(1, phone.forwards.size)
     }
 
+    /** A socket whose input counts single-byte read() calls. */
+    private class CountingSocket(port: Int) : java.net.Socket(java.net.InetAddress.getLoopbackAddress(), port) {
+        val singleByteReads = java.util.concurrent.atomic.AtomicInteger()
+        private val counted by lazy {
+            object : java.io.FilterInputStream(super.getInputStream()) {
+                override fun read(): Int = super.read().also { singleByteReads.incrementAndGet() }
+            }
+        }
+
+        override fun getInputStream(): java.io.InputStream = counted
+    }
+
+    @Test
+    fun readsAreBuffered(): Unit = runBlocking {
+        val socket = java.util.concurrent.atomic.AtomicReference<CountingSocket>()
+        val l = LiveLayout(phone, scope, { "Mac" }, { true }, "1.35.0", connect = { CountingSocket(it).also(socket::set) })
+        assertTrue(l.probe("S"))
+        assertEquals(FakeLayoutPhone.XML, l.dump("S"))
+        assertEquals(0, socket.get().singleByteReads.get(), "the reader wraps the socket in a BufferedInputStream")
+    }
+
+    @Test
+    fun anUnknownMessageIsSkipped(): Unit = runBlocking {
+        val l = live()
+        assertTrue(l.probe("S"))
+        val change = async { withTimeout(2_000) { l.changes("S").first() } }
+        kotlinx.coroutines.delay(100)
+        phone.sendRaw("""{"type":"FromTheFuture","x":1}""")
+        phone.sendRaw("not json")
+        phone.sendChanged(42)
+        assertEquals(42L, change.await())
+        assertIs<LiveState.On>(l.state("S"))
+        assertEquals(FakeLayoutPhone.XML, l.dump("S"))
+    }
+
     @Test
     fun aCancelledTurnOnLeavesALiveConnectionOn(): Unit = runBlocking {
         // Another window connected while this one's turn on was still waiting: cancelling it must not mark the phone Off.

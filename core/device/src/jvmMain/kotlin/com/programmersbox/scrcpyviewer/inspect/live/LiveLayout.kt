@@ -254,9 +254,16 @@ class LiveLayout(
 
     private fun readLoop(conn: Conn) {
         try {
-            val input = conn.socket.getInputStream()
+            // This loop is the stream's only reader: buffer it (readLayout reads a byte at a time).
+            val input = java.io.BufferedInputStream(conn.socket.getInputStream())
             while (true) {
-                when (val m = readLayout(input) ?: break) {
+                val m = try {
+                    readLayout(input) ?: break
+                } catch (_: kotlinx.serialization.SerializationException) {
+                    // A message this desktop doesn't know (a newer companion) or a garbled line: skip it.
+                    continue
+                }
+                when (m) {
                     is LayoutMessage.Hello -> conn.hello.complete(true)
                     is LayoutMessage.DumpResult -> conn.pending[m.id]?.complete(m)
                     is LayoutMessage.DumpFailed -> conn.pending[m.id]?.complete(m)
@@ -267,7 +274,7 @@ class LiveLayout(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // A closed socket, a malformed or oversized line: the connection is over either way.
+            // A closed socket or an oversized line: the connection is over.
         } finally {
             drop(conn)
         }
