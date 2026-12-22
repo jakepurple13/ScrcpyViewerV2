@@ -28,6 +28,16 @@ class ReproSaveStateTest {
     private fun ReproSaveState.row(p: ReproPart) = rows.single { it.part == p }
 
     @Test
+    fun theSheetCannotBeDismissedWhileSaving() {
+        val state = ReproSaveState(snap, ReproSettings(), networkCapturing = false)
+        assertTrue(state.canDismiss)
+        state.phase = SavePhase.Saving
+        assertFalse(state.canDismiss)
+        state.phase = SavePhase.Failed("x")
+        assertTrue(state.canDismiss)
+    }
+
+    @Test
     fun offInSettingsIsGreyed() {
         val s = ReproSaveState(snap, ReproSettings(logcat = false), networkCapturing = true)
         val row = s.row(ReproPart.Logcat)

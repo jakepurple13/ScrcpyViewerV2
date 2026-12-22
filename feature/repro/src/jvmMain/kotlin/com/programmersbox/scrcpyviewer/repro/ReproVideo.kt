@@ -26,6 +26,7 @@ fun writeReproVideo(video: KeptStream, meta: VideoCodecMeta?, audio: KeptStream?
             return false
         }
     }
+    var timedOut = false
     try {
         video.config?.let(recorder::onVideo)
         withAudio?.config?.let(recorder::onAudio)
@@ -38,9 +39,13 @@ fun writeReproVideo(video: KeptStream, meta: VideoCodecMeta?, audio: KeptStream?
             else recorder.onAudio(a[j++].packet)
         }
         recorder.stop()
-        if (!recorder.join(WRITE_TIMEOUT_MS)) return false
+        if (!recorder.join(WRITE_TIMEOUT_MS)) {
+            timedOut = true
+            return false
+        }
         return recorder.result is RecordResult.Saved
     } finally {
-        recorder.close()
+        // close() joins the thread without a limit: after a timeout the thread is stuck, so only ask it to stop.
+        if (timedOut) recorder.stop() else recorder.close()
     }
 }

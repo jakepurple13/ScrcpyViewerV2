@@ -72,6 +72,21 @@ class ReproKeeperTest {
     }
 
     @Test
+    fun aSameSizeSessionItemKeepsTheMinute() {
+        val k = keeper()
+        val src = FakeSource()
+        k.attach(src)
+        src.video(0, key = true)
+        src.videoSinks.forEach { it.onSession(1080, 2400) } // the size the meta already has: a capture reset
+        src.video(100)
+        assertEquals(2, assertNotNull(k.snapshot().video).packets.size, "delta frame after a same-size item still kept")
+        src.videoSinks.forEach { it.onSession(720, 1600) } // a real change restarts at the next key frame
+        src.video(200)
+        assertEquals(2, k.snapshot().video!!.packets.size, "delta frame after a real size change is left out")
+        assertEquals(720, k.snapshot().videoMeta!!.width)
+    }
+
+    @Test
     fun videoOffRemovesTheSinkAndFreesBytes() {
         val k = keeper()
         val src = FakeSource()

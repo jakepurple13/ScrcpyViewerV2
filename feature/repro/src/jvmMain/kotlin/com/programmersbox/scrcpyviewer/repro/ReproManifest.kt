@@ -5,7 +5,8 @@ import kotlinx.serialization.Serializable
 /**
  * A repro file's `manifest.json`. Times are on the computer's clock, in ms. [segments] lists the video files in order
  * (`video-before.mp4` is the session before a Reconnect). [logcatFromMs] is when the log starts, which may be later
- * than asked when the phone's buffer held less.
+ * than asked when the phone's buffer held less. [savedAtMs] is when the save sheet opened (the kept minute's end);
+ * the screenshot, layout, device info and log are read when Save is pressed, which can be a while later.
  */
 @Serializable
 data class ReproManifest(

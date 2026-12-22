@@ -36,9 +36,14 @@ fun ScreenTree.find(target: StepTarget, near: Point, screen: IntSize): ScreenNod
     }
 }
 
-/** A node whose text or description contains [text], ignoring case. */
-fun ScreenTree.findText(text: String): ScreenNode? = all().map { it.first }.firstOrNull { n ->
-    n.text?.contains(text, ignoreCase = true) == true || n.desc?.contains(text, ignoreCase = true) == true
+/**
+ * A node whose text or description contains [text], ignoring case, and whose bounds touch [screen] (the display, in
+ * pixels): a list row scrolled out of view is still in the dump, but isn't showing.
+ */
+fun ScreenTree.findText(text: String, screen: IntSize): ScreenNode? = all().map { it.first }.firstOrNull { n ->
+    (n.text?.contains(text, ignoreCase = true) == true || n.desc?.contains(text, ignoreCase = true) == true) &&
+        n.bounds.width > 0 && n.bounds.height > 0 &&
+        n.bounds.left < screen.width && n.bounds.right > 0 && n.bounds.top < screen.height && n.bounds.bottom > 0
 }
 
 /** [node]'s center as fractions of [screen], the display in pixels (not the dumped window, which may be a dialog). */

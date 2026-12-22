@@ -209,4 +209,19 @@ class A11yChecksTest {
         val pager = list.copy(cls = "androidx.viewpager.widget.ViewPager")
         assertEquals(0, targetIssues(tree(node("android.widget.FrameLayout", clickable = false, b = Bounds(0, 0, 1080, 2072), children = listOf(pager))), 440).size)
     }
+
+    // Text that crosses two backgrounds would report the two backgrounds' contrast, not the text's.
+    @Test
+    fun textAcrossTwoBackgroundsIsSkipped() {
+        val w = 100
+        val h = 20
+        val p = Pixels(w, h, IntArray(w * h) { i -> (if (i % w < w / 2) 0xFBFAF6 else 0xB5B3AA) or 0xFF000000.toInt() })
+        assertNull(contrastIssue(shipping, p, heightPx = 16, densityDpi = 160))
+    }
+
+    @Test
+    fun textOnOneBackgroundStillReported() {
+        // The same glyph rows, but across the whole width: the text is the minority on both halves.
+        assertNotNull(contrastIssue(shipping, pixels(0xFBFAF6, 0xB5B3AA, 0.3), heightPx = 16, densityDpi = 160))
+    }
 }

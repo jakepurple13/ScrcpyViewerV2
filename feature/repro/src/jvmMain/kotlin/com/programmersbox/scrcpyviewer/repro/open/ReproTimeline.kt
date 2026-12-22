@@ -40,10 +40,24 @@ class ReproTimeline(
         repro.videos.forEachIndexed { i, v -> add(durations[v.path]?.let { v.startMs + it } ?: repro.videos.getOrNull(i + 1)?.startMs ?: endMs) }
     }
 
-    /** [path]'s video turned out to last [ms] (its frames are read): it ends there, not at the next one's start. */
-    fun videoLength(path: Path, ms: Long) {
+    private val segmentCapped = androidx.compose.runtime.mutableStateListOf<Boolean>().apply { repeat(repro.videos.size) { add(false) } }
+
+    /**
+     * [path]'s video turned out to last [ms] (its frames are read): it ends there, not at the next one's start.
+     * [capped] says the video really goes on, but the window holds only its first [ms].
+     */
+    fun videoLength(path: Path, ms: Long, capped: Boolean = false) {
         val i = repro.videos.indexOfFirst { it.path == path }
-        if (i >= 0) segmentEnds[i] = repro.videos[i].startMs + ms
+        if (i >= 0) {
+            segmentEnds[i] = repro.videos[i].startMs + ms
+            segmentCapped[i] = capped
+        }
+    }
+
+    /** True when [ms] lies past the end of a video the window cut short (not in a gap between two videos). */
+    fun cutShortAt(ms: Long): Boolean {
+        val i = repro.videos.indices.lastOrNull { repro.videos[it].startMs <= ms } ?: return false
+        return segmentCapped[i] && ms > segmentEnds[i]
     }
 
     private var playhead by mutableLongStateOf(startMs)

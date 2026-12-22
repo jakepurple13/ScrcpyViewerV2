@@ -189,7 +189,10 @@ class ReproKeeper(
         }
         override fun onSession(width: Int, height: Int) {
             if (!active) return
-            videoMeta = videoMeta?.copy(width = width, height = height)
+            val meta = videoMeta
+            // A session item with the size the stream already has (a capture reset) keeps the kept minute.
+            if (meta != null && meta.width == width && meta.height == height) return
+            videoMeta = meta?.copy(width = width, height = height)
             videoRing.sizeChanged()
         }
         override fun onPacket(p: MediaPacket) {

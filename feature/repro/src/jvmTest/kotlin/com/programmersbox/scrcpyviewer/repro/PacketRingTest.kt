@@ -22,6 +22,17 @@ class PacketRingTest {
     }
 
     @Test
+    fun audioConfigChangesAreAlwaysApplied() {
+        val ring = PacketRing(windowMs = 5_000, video = false)
+        ring.push(pkt(0, config = true, size = 1), 0)
+        ring.push(pkt(10), 10)
+        ring.push(MediaPacket(0, true, false, ByteArray(2)), 20)
+        assertEquals(2, ring.snapshot()!!.config!!.data.size, "second config applied")
+        ring.push(MediaPacket(0, true, false, ByteArray(3)), 30)
+        assertEquals(3, ring.snapshot()!!.config!!.data.size, "and the third")
+    }
+
+    @Test
     fun trimsToTheWindowFromAKeyFrame() {
         val ring = PacketRing(windowMs = 5_000, video = true)
         ring.push(pkt(0, config = true, size = 30), 0)

@@ -40,7 +40,7 @@ All of it reads the phone the mirror already shows, so it belongs in the mirror 
 1. One **Inspect** tab with three segments, not three tabs.
 2. **Freeze screen** is off by default.
 3. **Copy selector** gives both formats: UiAutomator `By.res("pkg:id/x")` (or `By.text(...)` without an id), plus the Compose test tag when the node has one. Compose test tags show up as resource ids when `testTagsAsResourceId` is on.
-4. The performance HUD starts **Compact**. Clicking it switches to **Graph**, and a segmented control picks Compact, Graph or Off.
+4. The performance HUD starts **Compact**. A small handle at its bottom switches to **Graph** (the rest of the HUD passes clicks, drags and scrolls to the phone: its top sits over the status bar), and a segmented control picks Compact, Graph or Off.
 5. The HUD **stays over the mirror** while other side-panel tabs are open.
 6. **Check again when the screen changes** (accessibility) is off by default.
 7. The accessibility issue list **exports as Markdown** (copy, and save to a file).
@@ -89,6 +89,7 @@ B is saved for after all the December features ship.
   - "Screen change" means the mirror's decoded frames differ: a cheap downscaled frame hash, checked twice a second.
   - A read already running is never started again.
   - **Freeze screen** stops reads and keeps the last tree.
+  - **Freeze screen** is Layout's: it doesn't pause the Accessibility tool's "Check again when the screen changes". A rotation still clears a frozen tree, since its boxes would be in the wrong places.
 - **Mirror overlay:** hovering the mirror draws the box of the deepest node under the pointer, with a tag ("Button #add_to_cart_0 · 96×40dp"), and clicking picks it.
   - The picked node keeps a pink box.
   - Boxes move with `layoutSpring()`. Under reduce motion they snap.

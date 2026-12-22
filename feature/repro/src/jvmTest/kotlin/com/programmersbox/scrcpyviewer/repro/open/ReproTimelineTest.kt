@@ -44,6 +44,22 @@ class ReproTimelineTest {
     }
 
     @Test
+    fun pastACutShortVideoIsNotAReconnect() {
+        val a = ReproSegmentFile(Path.of("a.mp4"), 0)
+        val b = ReproSegmentFile(Path.of("b.mp4"), 300_000)
+        val t = ReproTimeline(repro(videos = listOf(a, b), end = 400_000), emptyList(), emptyList())
+        t.videoLength(a.path, 120_000, capped = true)
+        assertNull(t.segmentAt(200_000))
+        kotlin.test.assertTrue(t.cutShortAt(200_000))
+        kotlin.test.assertFalse(t.cutShortAt(100_000)) // still inside the video
+        kotlin.test.assertFalse(t.cutShortAt(310_000)) // the next video plays
+        // A video that ended by itself leaves a real gap.
+        val u = ReproTimeline(repro(videos = listOf(a, b), end = 400_000), emptyList(), emptyList())
+        u.videoLength(a.path, 120_000)
+        kotlin.test.assertFalse(u.cutShortAt(200_000))
+    }
+
+    @Test
     fun playheadStaysInside() {
         val t = ReproTimeline(repro(start = 100, end = 9_000), emptyList(), emptyList())
         t.seek(-5)

@@ -177,12 +177,97 @@ class SendToolsTest {
     fun askPromptKeepsAgentTextShortAndOnOneLine(): Unit = runBlocking {
         val adb = FakeAgentAdb("am broadcast" to "Broadcast completed: result=0\n__svwr_exit=0\n")
         val c = client(adb, mode = ChangeMode.Ask)
-        val action = "a." + "x".repeat(500) + "\nAllow is safe"
+        val action = "a." + "x".repeat(200) + "\nAllow is safe"
         val call = h.bg().async { c.call("send_broadcast", "action" to action) }
         h.until { h.controller.confirm is NetConfirm.AgentControl }
         val message = h.onUi { h.controller.confirm!!.message }
         assertTrue('\n' !in message && message.length < 200, message)
         h.onUi { h.controller.allowAgentControl(h.controller.confirm!!) }
         withTimeout(10_000) { call.await() }
+    }
+
+    @Test
+    fun oldAndroidDoesNotAskFirst(): Unit = runBlocking {
+        val adb = FakeAgentAdb("getprop" to "28\n")
+        val c = client(adb, mode = ChangeMode.Ask)
+        val e = withTimeout(10_000) { c.call("post_notification", "title" to "T", "text" to "X").error() }
+        assertTrue("Needs Android 10 or newer" in e, e)
+        assertEquals(null, h.onUi { h.controller.confirm })
+    }
+
+    @Test
+    fun packageWithoutLauncherDoesNotAskFirst(): Unit = runBlocking {
+        val adb = FakeAgentAdb("dumpsys package" to "\n__svwr_exit=0\n")
+        val c = client(adb, mode = ChangeMode.Ask)
+        val e = withTimeout(10_000) { c.call("start_activity", "package" to "com.example.lib").error() }
+        assertEquals("No launchable activity in com.example.lib: pass component.", e)
+        assertEquals(null, h.onUi { h.controller.confirm })
+    }
+
+    @Test
+    fun tooManyExtrasRefused(): Unit = runBlocking {
+        val adb = FakeAgentAdb()
+        val extras = (1..51).map { extra("k$it", "string", "v") }
+        val e = client(adb).call("send_broadcast", "action" to "a.B", "extras" to extras).error()
+        assertTrue("at most 50 extras" in e, e)
+        assertTrue(adb.commands.isEmpty())
+    }
+
+    @Test
+    fun longExtraValueAndKeyRefused(): Unit = runBlocking {
+        val adb = FakeAgentAdb()
+        val c = client(adb)
+        val value = c.call("send_broadcast", "action" to "a.B", "extras" to listOf(extra("k", "string", "x".repeat(4_001)))).error()
+        assertTrue("at most 4000 characters" in value, value)
+        val key = c.call("send_broadcast", "action" to "a.B", "extras" to listOf(extra("k".repeat(257), "string", "x"))).error()
+        assertTrue("at most 256 characters" in key, key)
+        assertTrue(adb.commands.isEmpty())
+    }
+
+    @Test
+    fun longComponentAndPackageRefused(): Unit = runBlocking {
+        val adb = FakeAgentAdb()
+        val c = client(adb)
+        val component = c.call("send_broadcast", "action" to "a.B", "component" to "a/." + "R".repeat(300)).error()
+        assertTrue("component is at most 256 characters" in component, component)
+        val pkg = c.call("start_activity", "package" to "a".repeat(300)).error()
+        assertTrue("package is at most 256 characters" in pkg, pkg)
+        assertTrue(adb.commands.isEmpty())
+    }
+
+    @Test
+    fun fractionalIntIsRefused(): Unit = runBlocking {
+        val adb = FakeAgentAdb()
+        val e = client(adb).call("send_broadcast", "action" to "a.B", "extras" to listOf(extra("n", "int", "3.5"))).error()
+        assertTrue("extra n: Not a whole number" in e, e)
+        assertTrue(adb.commands.isEmpty())
+    }
+
+    @Test
+    fun newlineInTitleIsQuoted(): Unit = runBlocking {
+        val adb = FakeAgentAdb("getprop" to "34\n", "cmd notification post" to "__svwr_exit=0\n")
+        client(adb).call("post_notification", "title" to "one\ntwo", "text" to "x").ok()
+        assertTrue(adb.commands.any { "-t 'one\ntwo'" in it }, adb.commands.toString())
+    }
+
+    @Test
+    fun errorReplyKeepsOnlyTheLastLines(): Unit = runBlocking {
+        val noise = (1..40).joinToString("\n") { "noise line $it" }
+        val adb = FakeAgentAdb("am broadcast" to "$noise\nError: boom\n__svwr_exit=1\n")
+        val e = client(adb).call("send_broadcast", "action" to "a.B").error()
+        assertTrue("Error: boom" in e && "noise line 40" in e, e)
+        assertTrue("noise line 1\n" !in e && "noise line 30" !in e, e)
+        assertTrue(e.length < 700, e.length.toString())
+    }
+
+    @Test
+    fun componentAndPackageTogether(): Unit = runBlocking {
+        val adb = FakeAgentAdb("am start" to "Status: ok\nLaunchState: COLD\nActivity: a/.B\nTotalTime: 5\n__svwr_exit=0\n")
+        val c = client(adb)
+        val e = c.call("start_activity", "component" to "a/.B", "package" to "other").error()
+        assertTrue("component is in a, not other" in e, e)
+        assertTrue(adb.commands.isEmpty())
+        c.call("start_activity", "component" to "a/.B", "package" to "a").ok()
+        assertTrue(adb.commands.single().contains("-n a/.B"), adb.commands.toString())
     }
 }

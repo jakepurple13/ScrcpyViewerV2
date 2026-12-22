@@ -45,6 +45,9 @@ class ReproSaveState(val snapshot: ReproSnapshot, val settings: ReproSettings, v
     var note by mutableStateOf("")
     var phase by mutableStateOf<SavePhase>(SavePhase.Editing)
 
+    /** False while saving: Esc must not close the sheet over a save in progress. */
+    val canDismiss: Boolean get() = phase != SavePhase.Saving
+
     /** "Adding the bug report… (1 to 3 min)", then its outcome; null when none was ticked. */
     var bugReportLine by mutableStateOf<String?>(null)
 

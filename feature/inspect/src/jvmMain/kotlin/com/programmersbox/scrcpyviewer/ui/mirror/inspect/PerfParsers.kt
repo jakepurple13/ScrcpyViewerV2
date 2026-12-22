@@ -3,8 +3,11 @@ package com.programmersbox.scrcpyviewer.ui.mirror.inspect
 /** One frame of the app: its vsync (ns, the key for "new since"), how long it took, and whether it missed its interval. */
 data class Frame(val vsyncNs: Long, val ms: Double, val janky: Boolean)
 
-/** The frames of one `dumpsys gfxinfo <pkg> framestats` read, the frame interval, and "Total frames rendered". */
-data class FrameBatch(val frames: List<Frame>, val intervalMs: Double, val totalRendered: Int?)
+/**
+ * The frames of one `dumpsys gfxinfo <pkg> framestats` read, the frame interval, and "Total frames rendered".
+ * [measured] is false when no row held an interval (Android 10 and 11) and [intervalMs] is a guess.
+ */
+data class FrameBatch(val frames: List<Frame>, val intervalMs: Double, val totalRendered: Int?, val measured: Boolean = true)
 
 private const val DEFAULT_INTERVAL_MS = 16.67
 private const val ONE_SECOND_NS = 1_000_000_000L
@@ -15,7 +18,7 @@ private val TOTAL_RENDERED = Regex("""Total frames rendered:\s*(\d+)""")
  * HandleInputStart to FrameCompleted (Android's own jank count leaves out the wait before HandleInputStart). The interval
  * comes from FrameInterval or FrameStartTime, whichever holds a value under a second: API 31 swaps their header names.
  */
-fun parseFramestats(text: String, afterVsyncNs: Long): FrameBatch {
+fun parseFramestats(text: String, afterVsyncNs: Long, fallbackIntervalMs: Double? = null): FrameBatch {
     val lines = text.lines()
     val byVsync = sortedMapOf<Long, Pair<Double, Double?>>() // vsync -> ms, interval
     // From every row, old ones too: a read with no new frames still knows the display's interval.
@@ -45,10 +48,25 @@ fun parseFramestats(text: String, afterVsyncNs: Long): FrameBatch {
             byVsync[vs] = (d - s) / 1e6 to interval
         }
     }
-    val intervalMs = lastInterval ?: DEFAULT_INTERVAL_MS
+    val intervalMs = lastInterval ?: fallbackIntervalMs ?: DEFAULT_INTERVAL_MS
     val frames = byVsync.map { (vs, f) -> Frame(vs, f.first, f.first > (f.second ?: intervalMs)) }
     val total = TOTAL_RENDERED.find(text)?.groupValues?.get(1)?.toIntOrNull()
-    return FrameBatch(frames, intervalMs, total)
+    return FrameBatch(frames, intervalMs, total, measured = lastInterval != null)
+}
+
+private val DISPLAY_MODE = Regex("""\{id=(\d+),[^}]*?fps=(\d+(?:\.\d+)?)""")
+private val ACTIVE_MODE = Regex("""(?:\bmodeId |mActiveModeId=|activeModeId=)(\d+)""")
+
+/**
+ * The display's frame interval in ms from `dumpsys display`: the active mode's fps (`modeId 2` and
+ * `supportedModes [{id=2, ..., fps=90.0}]`, as Android 10 and 11 print them), or the only mode listed. Null when the
+ * dump names no usable mode. Framestats has no interval of its own before Android 12.
+ */
+fun parseRefreshIntervalMs(dump: String): Double? {
+    val modes = DISPLAY_MODE.findAll(dump).associate { it.groupValues[1] to it.groupValues[2].toDouble() }
+    val active = ACTIVE_MODE.find(dump)?.groupValues?.get(1)
+    val fps = (if (active != null) modes[active] else modes.values.singleOrNull()) ?: return null
+    return if (fps > 0) 1000.0 / fps else null
 }
 
 private val RESUMED = Regex("""ResumedActivity: ActivityRecord\{\S+ u\d+ ([^/\s]+)/""")

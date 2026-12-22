@@ -403,11 +403,14 @@ class QuickActions internal constructor(
         }
     }
 
-    /** Esc in the window: stops a macro that's playing (true), and nothing else. */
+    /** Esc in the window: stops a macro that's playing, or cancels a "Text for <name>" prompt (true), and nothing else. */
     fun onEscape(): Boolean {
         val m = macros ?: return false
-        if (m.screen.value !is MacrosScreen.Playing) return false
-        m.stop()
+        when (m.screen.value) {
+            is MacrosScreen.Playing -> m.stop()
+            is MacrosScreen.AskText -> m.cancelAskText()
+            else -> return false
+        }
         return true
     }
 

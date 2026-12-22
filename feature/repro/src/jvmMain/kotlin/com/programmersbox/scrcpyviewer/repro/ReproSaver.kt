@@ -65,7 +65,7 @@ class ReproSaver(
         val end = snapshot.takenAtMs
         val offset = if (ReproPart.Logcat in ticked) reads.read(ReproPart.Logcat, skipped) { reads.phoneOffsetMs(serial) } else null
         val logcat = if (ReproPart.Logcat in ticked && ReproPart.Logcat !in skipped) {
-            reads.read(ReproPart.Logcat, skipped) { reads.logcat(serial, start - LOG_REACH_MS, end, offset ?: 0) }
+            reads.read(ReproPart.Logcat, skipped, reads.logcatTimeoutMs) { reads.logcat(serial, start - LOG_REACH_MS, end, offset ?: 0) }
         } else null
         // With nothing kept the window is only the save moment: requests reach back as far as the log does.
         val harFrom = if (start < end) start else end - LOG_REACH_MS
@@ -73,6 +73,10 @@ class ReproSaver(
         val png = if (ReproPart.Screenshot in ticked) reads.screenshotPng(screenshot) else null
         val device = if (ReproPart.Device in ticked) reads.read(ReproPart.Device, skipped) { reads.device(serial) } else null
         val layout = if (ReproPart.Layout in ticked) reads.read(ReproPart.Layout, skipped) { reads.layout(serial) } else null
+        // A ticked read that came back empty (not a timeout or error, which are named already) is named in the file too.
+        for ((p, got) in listOf(ReproPart.Logcat to logcat, ReproPart.Network to har, ReproPart.Screenshot to png, ReproPart.Device to device, ReproPart.Layout to layout)) {
+            if (p in ticked && got == null && p !in skipped) skipped[p] = whyLeftOut(p)
+        }
         Files.createDirectories(dir)
         val parts = ReproParts(
             kept, note, logcat, har, png, device, layout, offset, settings.hideTypedText, skipped, appVersion, model = model,

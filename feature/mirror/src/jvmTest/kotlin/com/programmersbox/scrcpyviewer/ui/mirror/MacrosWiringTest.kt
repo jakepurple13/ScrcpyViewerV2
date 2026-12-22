@@ -110,6 +110,18 @@ class MacrosWiringTest {
     }
 
     @Test
+    fun escCancelsTheTextPrompt() {
+        store.upsert(StepsAction("m2", "Login", steps = listOf(com.programmersbox.scrcpyviewer.actions.macros.Type(null)), timing = PlayTiming.KeepMyTiming))
+        val m = macros()
+        val qa = quickActions(m)
+        until("library") { m.screen.value == MacrosScreen.Library }
+        m.play("m2")
+        until("asking") { m.screen.value is MacrosScreen.AskText }
+        assertTrue(qa.onEscape())
+        until("library again") { m.screen.value == MacrosScreen.Library }
+    }
+
+    @Test
     fun escStopsOnlyAPlay() {
         store.upsert(StepsAction("m1", "Wait", steps = listOf(WaitFor(5_000)), timing = PlayTiming.KeepMyTiming))
         val m = macros()

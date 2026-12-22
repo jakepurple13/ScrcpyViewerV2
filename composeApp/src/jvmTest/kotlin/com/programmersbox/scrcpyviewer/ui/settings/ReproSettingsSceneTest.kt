@@ -42,6 +42,7 @@ class ReproSettingsSceneTest {
     private class Page(val width: Int, repro: ReproSettings) {
         var repro by mutableStateOf(repro)
         lateinit var driver: SceneDriver
+        val updates = mutableListOf<(ReproSettings) -> ReproSettings>()
     }
 
     private fun page(width: Int, repro: ReproSettings = ReproSettings(), openWindows: Int = 1, block: Page.() -> Unit) {
@@ -52,7 +53,7 @@ class ReproSettingsSceneTest {
                 override val containerSize get() = IntSize(width, 2400)
             }
             val nav = SettingsNav(selected = SettingsCategoryId.Repro)
-            val actions = SettingsActions(onRepro = { p.repro = it })
+            val actions = SettingsActions(onRepro = { change -> p.updates += change; p.repro = change(p.repro) })
             p.driver = SceneDriver(ImageComposeScene(width, 2400, Density(1f)) {
                 ScrcpyViewerTheme(ThemeMode.Light) {
                     CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
@@ -115,6 +116,16 @@ class ReproSettingsSceneTest {
             }
             assertNotNull(text("2 min"), "the window choices at $w")
         }
+    }
+
+    @Test
+    fun togglesAreUpdatesNotSnapshots() = page(1000) {
+        click("Screen video")
+        click("Logcat")
+        // Replayed on settings that never saw the first toggle (as two clicks before a recomposition would), both land.
+        val replay = updates.fold(ReproSettings()) { s, f -> f(s) }
+        assertFalse(replay.video)
+        assertFalse(replay.logcat)
     }
 
     @Test

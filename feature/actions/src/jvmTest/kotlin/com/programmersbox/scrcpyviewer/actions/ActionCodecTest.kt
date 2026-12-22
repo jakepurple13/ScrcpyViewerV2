@@ -156,6 +156,18 @@ class ActionCodecTest {
     }
 
     @Test
+    fun `a missing type fails the file with its number, not as a newer app`() {
+        val noType = assertFailsWith<ActionFileException> {
+            ActionCodec.decodeAll(file(once, """{"id": "x", "name": "N", "command": "reboot"}"""))
+        }
+        assertEquals("Action 2: missing \"type\"", noType.message)
+        val noStepType = assertFailsWith<ActionFileException> {
+            ActionCodec.decodeAll(file("""{"id": "m", "name": "M", "type": "steps", "steps": [{"type": "key", "keycode": 4}, {"keycode": 4}]}"""))
+        }
+        assertEquals("Action 1, step 2: missing \"type\"", noStepType.message)
+    }
+
+    @Test
     fun `decode clamps step times`() {
         val m = com.programmersbox.scrcpyviewer.actions.macros.Point(1.7f, -0.2f)
         val raw = StepsAction(

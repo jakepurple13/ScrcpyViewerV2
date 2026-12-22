@@ -98,7 +98,8 @@ class SettingsActions(
     val onChooseAiSkillFolder: () -> Unit = {},
     val onDismissAiInstall: () -> Unit = {},
     val onBlockQuic: (Boolean) -> Unit = {},
-    val onRepro: (com.programmersbox.scrcpyviewer.state.ReproSettings) -> Unit = {},
+    /** Applies [the change] to the settings as they are when it runs, so two quick toggles both land. */
+    val onRepro: ((com.programmersbox.scrcpyviewer.state.ReproSettings) -> com.programmersbox.scrcpyviewer.state.ReproSettings) -> Unit = {},
     val onEmulatorHostAccess: (Boolean) -> Unit = {},
     val onUsageStats: (Boolean) -> Unit = {},
     val onCrashReports: (Boolean) -> Unit = {},
