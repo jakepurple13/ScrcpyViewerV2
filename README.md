@@ -239,6 +239,12 @@ line to go to its time), Network (each request with its headers and body), and D
 and the screen layout). Open as macro sends the steps to the Macros tab of that phone's mirror window when one is
 open, or saves them to your macros.
 
+The Repros tab on the rail lists every repro in Downloads › Scrcpy Vwr, newest first and grouped by day: each row shows
+the screenshot, the phone, the time and length, the note, a Crash mark when the log has one, and its parts. Search
+by note or phone. Pick one to see its timeline marks and parts, and to open it, open its steps as a macro, show it in
+its folder, share it, or delete it (to the Trash, with Undo). A repro you open or drop from another folder is copied
+into Downloads › Scrcpy Vwr first, so it stays in the list.
+
 ### AI agents
 An AI agent on your computer (Claude Code, Gemini CLI, Codex or Grok CLI) can look at what the Network tab captures
 and, if you let it, start and stop watching. Ask it things like "why did checkout fail?", "did login send the right
