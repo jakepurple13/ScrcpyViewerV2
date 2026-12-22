@@ -46,7 +46,7 @@ class ToolNamesTest {
         for (tool in listOf(
             "logcat_query", "logcat_wait_for", "bugreport_start", "bugreport_status", "bugreport_summary", "ui_tree",
             "list_apps", "app_info", "device_state", "list_actions", "screenshot", "recording_start", "recording_stop",
-            "list_databases", "db_query", "list_dir", "pull_file",
+            "list_databases", "db_query", "list_dir", "pull_file", "save_repro",
         )) {
             assertTrue(tool in text, "instructions name $tool")
         }

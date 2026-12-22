@@ -741,6 +741,7 @@ class AgentModule {
         windows: DeviceWindows,
         background: BackgroundSessions,
         macroRunner: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner,
+        reproSaves: com.programmersbox.scrcpyviewer.repro.auto.ReproSaves,
     ): AgentTools {
         val dbCache = dataDir.path.resolve(PhoneDeps.DB_CACHE)
         // db_query's private copies from the last run go at start, off the UI thread, as the Data tab's do.
@@ -769,6 +770,7 @@ class AgentModule {
                 dbCacheDir = { dbCache },
                 pushCacheDir = { pushCache },
                 macros = macroRunner,
+                repros = reproSaves,
             ),
             windows = windows,
             sessions = MirrorAgentSessions(mirrors, background) { serial -> deviceName(tracker, serial) },

@@ -290,6 +290,9 @@ the running app.
   - **See macros** (on by default) and **Play macros** (Ask by default): `list_macros` lists your macros with a
     summary of each step (what a step types stays hidden), and `play_macro` plays one on a phone and answers each
     step's result. Text left out of a macro is passed for that play only.
+  - **Save repros** (Ask by default): `save_repro` saves a repro of a phone's mirror window, with the sources that
+    are on in Settings › Repro (never a bug report), and answers the file and its parts. Typed text is always left
+    out for agents. It needs the phone's mirror window open.
 
   Letting go is always allowed, even with control Off or right after you pressed Don't allow: an agent can always
   stop, drop apps from its list or switch back to Picked apps, and **Take back** always works.

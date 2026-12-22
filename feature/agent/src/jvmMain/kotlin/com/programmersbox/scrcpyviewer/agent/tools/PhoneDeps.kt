@@ -91,6 +91,8 @@ class PhoneDeps(
     val home: () -> Path = { Path.of(System.getProperty("user.home")) },
     /** How long `db_query` lets one statement run before stopping it. */
     val dbQueryTimeoutMs: Long = 10_000,
+    /** Saves repros for `save_repro`, from the phone's mirror window; null where repros can't be saved. */
+    val repros: com.programmersbox.scrcpyviewer.repro.auto.ReproSaves? = null,
     /** Plays macros for `play_macro`; null where macros can't play. */
     val macros: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner? = null,
 ) {

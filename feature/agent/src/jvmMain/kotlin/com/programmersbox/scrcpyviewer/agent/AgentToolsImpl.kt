@@ -7,6 +7,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.AgentSessions
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.tools.actionRunTools
 import com.programmersbox.scrcpyviewer.agent.tools.macroTools
+import com.programmersbox.scrcpyviewer.agent.tools.reproTools
 import com.programmersbox.scrcpyviewer.agent.tools.actionTools
 import com.programmersbox.scrcpyviewer.agent.tools.appControlTools
 import com.programmersbox.scrcpyviewer.agent.tools.appTools
@@ -185,6 +186,7 @@ class AgentToolsImpl(
         actionTools(reg)
         actionRunTools(reg)
         macroTools(reg)
+        reproTools(reg)
         reg.controlTools()
         conditionTools(reg)
         reg.clearAndSaveTools()
@@ -847,6 +849,7 @@ class AgentToolsImpl(
             "run_action" to "ran a quick action",
             "list_macros" to "listed macros",
             "play_macro" to "played a macro",
+            "save_repro" to "saved a repro",
             "logcat_clear" to "cleared logcat",
             "start_session" to "started a session",
             "stop_session" to "ended its session",
@@ -874,7 +877,7 @@ class AgentToolsImpl(
             "list_dir", "pull_file", "device_state", "list_actions",
             "tap", "swipe", "type_text", "press_key",
             "launch_app", "stop_app", "clear_app_data", "set_permission", "open_link",
-            "push_file", "set_device_setting", "run_action", "logcat_clear", "list_macros", "play_macro",
+            "push_file", "set_device_setting", "run_action", "logcat_clear", "list_macros", "play_macro", "save_repro",
             "start_session", "stop_session",
         )
 
@@ -924,7 +927,7 @@ class AgentToolsImpl(
             put("description", description)
         }
 
-        private fun strList(description: String) = buildJsonObject {
+        internal fun strList(description: String) = buildJsonObject {
             put("type", "array")
             put("items", buildJsonObject { put("type", "string") })
             put("description", description)

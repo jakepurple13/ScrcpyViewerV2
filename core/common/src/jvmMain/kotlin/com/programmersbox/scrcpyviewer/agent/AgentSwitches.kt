@@ -28,6 +28,7 @@ enum class AgentGroup(val title: String, val tab: AgentTab) {
     Device("Device", AgentTab.Phone),
     QuickActions("Quick actions", AgentTab.Phone),
     Macros("Macros", AgentTab.Phone),
+    Repro("Repro", AgentTab.Phone),
 }
 
 /**
@@ -69,6 +70,10 @@ enum class AgentSwitch(
     RunActions("actions_run", "Run quick actions", "Run the quick actions you've made, toggles included", SwitchKind.Changes, AgentGroup.QuickActions, true, "run quick actions on"),
     MacrosList("macros_list", "See macros", "List the macros you've recorded and their steps", SwitchKind.Reads, AgentGroup.Macros, true),
     MacrosPlay("macros_play", "Play macros", "Play the macros you've recorded on a phone", SwitchKind.Changes, AgentGroup.Macros, true, "play macros on"),
+    SaveRepros(
+        "save_repros", "Save repros", "Save a repro of a phone's mirror window: its screen video, taps, log and requests",
+        SwitchKind.Changes, AgentGroup.Repro, true, "save a repro of",
+    ),
 }
 
 /** The old global "Ask me / Allow" for every change; read only to migrate old settings files ([AgentSettings.changeMode]). */
@@ -79,14 +84,15 @@ enum class ChangeLevel { Off, Ask, Allow }
 
 /**
  * A Changes switch's level on a new install (null for the other kinds): Allow, but Ask for apps (it can erase an app's
- * data) and Off for Watch every app (it reaches past the apps the user picked) and for Offline on the whole phone (it
+ * data) and for repros (the file holds the screen video and the log) and Off for Watch every app (it reaches past the apps the user picked) and for Offline on the whole phone (it
  * turns off the phone's radios).
  */
 val AgentSwitch.defaultLevel: ChangeLevel?
     get() = when {
         kind != SwitchKind.Changes -> null
         this == AgentSwitch.AllApps || this == AgentSwitch.WholePhoneOffline -> ChangeLevel.Off
-        this == AgentSwitch.AppControl -> ChangeLevel.Ask
+        // A repro holds the screen video and the log: the user sees each one first.
+        this == AgentSwitch.AppControl || this == AgentSwitch.SaveRepros -> ChangeLevel.Ask
         else -> ChangeLevel.Allow
     }
 
