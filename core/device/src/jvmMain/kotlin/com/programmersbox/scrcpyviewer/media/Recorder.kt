@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.media
 
+import com.programmersbox.scrcpyviewer.BuildInfo
 import com.programmersbox.scrcpyviewer.options.OptionValues
 import com.programmersbox.scrcpyviewer.scrcpy.MediaPacket
 import com.programmersbox.scrcpyviewer.scrcpy.StreamProtocol
@@ -181,7 +182,7 @@ class Recorder(
         opened = true
         ctx.pb(pb)
         val metadata = AVDictionary(null)
-        avutil.av_dict_set(metadata, "comment", "Recorded by Scrcpy Vwr (scrcpy 5.0)", 0)
+        avutil.av_dict_set(metadata, "comment", "Recorded by Scrcpy Vwr (scrcpy ${BuildInfo.SCRCPY_SERVER_VERSION})", 0)
         ctx.metadata(metadata)
 
         if (video != null) {

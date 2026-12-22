@@ -19,6 +19,10 @@ data class OptionValues(val entries: Map<String, String?>) {
                 ?: if (spec.target == Target.Server && value != null) serverStringError(value) else null
             if (error != null) errors[flag] = error
         }
+        // validate_args() in cli.c checks this pair only with --new-display.
+        if ("new-display" in entries && "vd-desktop-mode" in entries && "no-vd-system-decorations" in entries) {
+            errors.putIfAbsent("vd-desktop-mode", "Doesn't work with --no-vd-system-decorations")
+        }
         return errors
     }
 

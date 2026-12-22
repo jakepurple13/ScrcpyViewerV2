@@ -72,6 +72,16 @@ class OptionValuesTest {
     }
 
     @Test
+    fun `validate rejects desktop mode without system decorations on a new display`() {
+        val both = OptionValues(mapOf("vd-desktop-mode" to null, "no-vd-system-decorations" to null))
+        assertEquals(emptyMap(), both.validate(), "cli.c only checks it with --new-display")
+        val onNewDisplay = both.with("new-display", null)
+        assertEquals(setOf("vd-desktop-mode"), onNewDisplay.validate().keys)
+        assertEquals(emptyMap(), onNewDisplay.without("no-vd-system-decorations").validate())
+        assertEquals(emptyMap(), onNewDisplay.without("vd-desktop-mode").validate())
+    }
+
+    @Test
     fun `validate flags missing values, values on flags and unknown options`() {
         val errors = OptionValues(mapOf("max-size" to null, "no-audio" to "yes", "legacy-flag" to null)).validate()
         assertEquals(setOf("max-size", "no-audio", "legacy-flag"), errors.keys)

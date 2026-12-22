@@ -20,7 +20,7 @@ class OptionCatalogTest {
         "no-terminal-title", "kill-adb-on-close", "gamepad",
     )
 
-    /** Every `.longopt` in scrcpy v5.1 app/src/cli.c, in table order. */
+    /** Every `.longopt` in scrcpy v5.2 app/src/cli.c, in table order. */
     private val cliLongOptions = listOf(
         "always-on-top", "angle", "audio-bit-rate", "audio-buffer", "audio-codec",
         "audio-codec-options", "audio-dup", "audio-encoder", "audio-source", "audio-output-buffer",
@@ -40,7 +40,8 @@ class OptionCatalogTest {
         "record", "raw-key-events", "record-format", "record-orientation", "render-driver",
         "render-fit", "require-audio", "serial", "turn-screen-off", "screen-off-timeout",
         "shortcut-mod", "start-app", "show-touches", "tcpip", "time-limit", "tunnel-host",
-        "tunnel-port", "version", "verbosity", "v4l2-sink", "v4l2-buffer", "vd-name", "video-buffer",
+        "tunnel-port", "version", "verbosity", "v4l2-sink", "v4l2-buffer", "vd-desktop-mode", "vd-name",
+        "video-buffer",
         "video-codec", "video-codec-options", "video-encoder", "video-source", "stay-awake",
         "window-borderless", "window-title", "window-x", "window-y", "window-width",
         "window-height", "flex-display",
@@ -137,6 +138,13 @@ class OptionCatalogTest {
         assertNull(spec.type.validate("my_display-2"))
         for (bad in listOf("", " ", "my display", "a;b", "a'b", "a\"b", "\$x", "a|b", "a\\b", "a(b)"))
             assertNotNull(spec.type.validate(bad), "must reject [$bad]")
+    }
+
+    @Test
+    fun `vd-desktop-mode maps to vd_desktop_mode`() {
+        val spec = assertNotNull(OptionCatalog.byFlag("vd-desktop-mode"))
+        assertEquals(Target.Server, spec.target)
+        assertEquals(listOf("vd_desktop_mode" to "true"), spec.toServer(null))
     }
 
     @Test

@@ -227,8 +227,8 @@ nucleus.application {
 
 val scrcpyServerUrl =
     "https://github.com/Genymobile/scrcpy/releases/download/v$scrcpyServerVersion/scrcpy-server-v$scrcpyServerVersion"
-// SHA-256 of scrcpy-server v5.1 (matches the GitHub release asset digest).
-val scrcpyServerSha256 = "7adb82c9634e015df3b34d7eef44a2a0fde4cd2a5d302a886e438e47f15c1739"
+// SHA-256 of scrcpy-server v5.2 (matches the GitHub release asset digest).
+val scrcpyServerSha256 = "24c077cb675b72adfa759e9d46a561585201a999fba172e196de85c71aae7e56"
 
 // platform-tools zip platform -> (bundled folder, files to keep from platform-tools/)
 val platformToolsTargets = listOf(
@@ -242,7 +242,7 @@ val downloadCacheDir = layout.buildDirectory.dir("bundled-downloads")
 
 val downloadBundledTools = tasks.register("downloadBundledTools") {
     group = "build setup"
-    description = "Downloads scrcpy-server 5.1 and Android platform-tools adb into composeApp/bundled."
+    description = "Downloads scrcpy-server 5.2 and Android platform-tools adb into composeApp/bundled."
     val serverOut = bundledDir.file("common/scrcpy-server")
     val adbOutputs = platformToolsTargets.flatMap { (_, folder, files) ->
         files.map { bundledDir.file("$folder/$it") }
