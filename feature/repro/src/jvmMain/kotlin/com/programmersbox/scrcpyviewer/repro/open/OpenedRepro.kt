@@ -58,23 +58,44 @@ private val KNOWN = setOf(
     "screenshot.png", "device.json", "layout.xml", "bugreport.zip",
 )
 
+/** The only names a video segment may have. */
+private val VIDEO_ENTRIES = setOf("video.mp4", "video-before.mp4")
+
 private val json = Json { ignoreUnknownKeys = true }
 
+/** The largest text part (log, steps, requests, layout) read into memory: 64 MB. */
+const val MAX_TEXT_BYTES = 64 * 1024 * 1024
+
 /** Reads [file] into [workDir] (created, its parts extracted there). Never throws for a damaged or foreign file. */
-suspend fun openRepro(file: Path, workDir: Path, zone: ZoneId = ZoneId.systemDefault()): ReproOpenResult = withContext(Dispatchers.IO) {
+suspend fun openRepro(file: Path, workDir: Path, zone: ZoneId = ZoneId.systemDefault(), maxTextBytes: Int = MAX_TEXT_BYTES): ReproOpenResult = withContext(Dispatchers.IO) {
     try {
         ZipFile(file.toFile()).use { zip ->
-            fun bytes(name: String): ByteArray? = zip.getEntry(name)?.let { e -> zip.getInputStream(e).use { it.readBytes() } }
-            fun text(name: String): String? = bytes(name)?.decodeToString()
+            val skipped = mutableListOf<String>()
+            // Text parts are read into memory up to maxTextBytes; a larger one is left out and named.
+            fun text(name: String): String? {
+                val e = zip.getEntry(name) ?: return null
+                val b = zip.getInputStream(e).use { it.readNBytes(maxTextBytes + 1) }
+                if (b.size > maxTextBytes) {
+                    skipped += "$name (too large)"
+                    return null
+                }
+                return b.decodeToString()
+            }
+            // Binary parts stream to a fixed name in the work folder: a name from the file never becomes a path.
+            fun extract(name: String, to: String): Path? {
+                val e = zip.getEntry(name) ?: return null
+                val out = workDir.resolve(to)
+                zip.getInputStream(e).use { Files.copy(it, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+                return out
+            }
             val manifest = text("manifest.json")?.let { json.decodeFromString(ReproManifest.serializer(), it) }
                 ?: return@withContext ReproOpenResult.NotARepro(NOT_A_REPRO)
             Files.createDirectories(workDir)
-            val skipped = mutableListOf<String>()
             if (manifest.version > REPRO_FORMAT_VERSION) skipped += "This repro is from a newer app: some parts may be missing"
             zip.entries().asSequence().map { it.name }.filter { it !in KNOWN }.forEach { skipped += "$it (from a newer app)" }
             val videos = manifest.segments.mapIndexedNotNull { i, name ->
-                val b = bytes(name) ?: return@mapIndexedNotNull null
-                val out = workDir.resolve(name).also { it.writeBytes(b) }
+                if (name !in VIDEO_ENTRIES) return@mapIndexedNotNull null
+                val out = extract(name, "segment-$i.mp4") ?: return@mapIndexedNotNull null
                 ReproSegmentFile(out, manifest.segmentStartsMs.getOrNull(i) ?: manifest.startMs)
             }
             val (steps, macro) = text("steps.json")?.let(::readSteps) ?: (emptyList<ReproStep>() to emptyList())
@@ -86,7 +107,7 @@ suspend fun openRepro(file: Path, workDir: Path, zone: ZoneId = ZoneId.systemDef
                     json.parseToJsonElement(d).jsonObject.mapValues { it.value.jsonPrimitive.contentOrNull.orEmpty() }
                 }.getOrNull()
             }.orEmpty()
-            val shot = bytes("screenshot.png")?.let { b -> workDir.resolve("screenshot.png").also { it.writeBytes(b) } }
+            val shot = extract("screenshot.png", "screenshot.png")
             ReproOpenResult.Opened(
                 OpenedRepro(
                     file, manifest, videos, steps, log, text("network.har")?.let(::readHar).orEmpty(), device, shot,

@@ -145,6 +145,18 @@ class ReproWindowContentTest {
     }
 
     @Test
+    fun aTextFieldKeepsSpaceAndArrows() {
+        val timeline = ReproTimeline(repro, emptyList(), emptyList())
+        timeline.seek(20_000)
+        fun key(k: Key) = KeyEvent(k, KeyEventType.KeyDown)
+        // Typing "foo bar" in the logcat filter: Space reaches the root after the field took the typed character.
+        assertTrue(!reproKey(key(Key.Spacebar), timeline, inField = true))
+        assertTrue(!timeline.playing)
+        assertTrue(!reproKey(key(Key.DirectionRight), timeline, inField = true))
+        assertEquals(20_000, timeline.playheadMs)
+    }
+
+    @Test
     fun openAsMacroCallsBack() {
         var asked = 0
         scene(1000, onMacro = { asked++ }) { click(text("Open as macro")) }

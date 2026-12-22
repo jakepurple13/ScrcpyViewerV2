@@ -213,6 +213,9 @@ class ReportLogcatState(
     /** The filter focus, so the window's ⌘F can reach the field wherever focus is. */
     internal val filterFocus = LogcatFilterFocus()
 
+    /** True while the filter field has focus: its keys (Space, arrows) are its own. */
+    val filterFocused: Boolean get() = filterFocus.focused
+
     private val unfiltered = initialQuery.isNullOrBlank() && initialSearch.isBlank()
 
     private val _shown = MutableStateFlow(if (unfiltered) IntArray(log.size) { it } else IntArray(0))

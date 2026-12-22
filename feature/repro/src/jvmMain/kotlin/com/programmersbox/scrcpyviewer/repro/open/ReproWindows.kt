@@ -7,7 +7,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.deleteRecursively
 
 /** One open repro window: [file], at cascade step [cascade] so it never lands on an open one. */
 data class OpenReproWindow(val file: Path, val cascade: Int)
@@ -45,6 +47,28 @@ class ReproWindows(val cacheDir: Path) {
         if (_open.value.isEmpty()) nextCascade = 0
     }
 
-    /** The folder [file]'s window extracts into. */
-    fun workDir(file: Path): Path = cacheDir.resolve(Integer.toHexString(file.toString().hashCode()))
+    init {
+        // Folders left by a crash, or by a delete the system refused (a video still held open on Windows).
+        @OptIn(kotlin.io.path.ExperimentalPathApi::class)
+        runCatching { if (Files.exists(cacheDir)) cacheDir.deleteRecursively() }
+    }
+
+    /** A new, empty folder for one window to extract its repro into; it deletes the folder when it closes. */
+    fun newWorkDir(): Path {
+        Files.createDirectories(cacheDir)
+        return Files.createTempDirectory(cacheDir, "open-")
+    }
+
+}
+
+/**
+ * Runs [block], which extracts into [workDir]; when it is cancelled or fails, [workDir] is deleted after [block] has
+ * finished (blocking reads go on past a cancel and may write there late), and the error is thrown again.
+ */
+suspend fun <T> cleanedUpIfCancelled(workDir: Path, block: suspend () -> T): T = try {
+    block()
+} catch (e: Throwable) {
+    @OptIn(kotlin.io.path.ExperimentalPathApi::class)
+    runCatching { workDir.deleteRecursively() }
+    throw e
 }

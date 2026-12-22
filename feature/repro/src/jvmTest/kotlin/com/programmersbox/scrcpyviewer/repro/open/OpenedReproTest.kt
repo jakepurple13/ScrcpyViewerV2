@@ -108,4 +108,38 @@ class OpenedReproTest {
         val noManifest = zip("nomanifest.vwrrepro", mapOf("steps.json" to "{}"))
         assertEquals(ReproOpenResult.NotARepro("This isn't a repro file"), openRepro(noManifest, dir.resolve("w4")))
     }
+
+    /** A zip of [entries] with a manifest naming [segments]. */
+    private fun crafted(segments: List<String>, entries: Map<String, ByteArray>): Path {
+        val f = dir.resolve("crafted.vwrrepro")
+        ZipOutputStream(f.outputStream()).use { z ->
+            val manifest = """{"version":1,"appVersion":"1.0","savedAtMs":1,"startMs":0,"endMs":1000,"segments":[${segments.joinToString(",") { "\"$it\"" }}]}"""
+            z.putNextEntry(ZipEntry("manifest.json")); z.write(manifest.encodeToByteArray()); z.closeEntry()
+            entries.forEach { (n, b) -> z.putNextEntry(ZipEntry(n)); z.write(b); z.closeEntry() }
+        }
+        return f
+    }
+
+    @Test
+    fun segmentNamesCannotLeaveTheWorkFolder() = runBlocking {
+        val work = dir.resolve("deep/a/work")
+        val abs = dir.resolve("abs.mp4").toAbsolutePath().toString()
+        val f = crafted(
+            listOf("../../evil.mp4", abs, "video.mp4"),
+            mapOf("../../evil.mp4" to byteArrayOf(1), abs to byteArrayOf(2), "video.mp4" to byteArrayOf(3)),
+        )
+        val opened = assertIs<ReproOpenResult.Opened>(openRepro(f, work)).repro
+        assertTrue(Files.notExists(dir.resolve("deep/evil.mp4")), "wrote outside the work folder")
+        assertTrue(Files.notExists(dir.resolve("abs.mp4")), "wrote to an absolute path")
+        assertEquals(1, opened.videos.size)
+        assertTrue(opened.videos.all { it.path.normalize().startsWith(work.normalize()) })
+    }
+
+    @Test
+    fun tooLargeATextPartIsLeftOut() = runBlocking {
+        val f = crafted(emptyList(), mapOf("logcat.txt" to ByteArray(2_000) { 'a'.code.toByte() }))
+        val opened = assertIs<ReproOpenResult.Opened>(openRepro(f, dir.resolve("work2"), maxTextBytes = 1_000)).repro
+        assertEquals(null, opened.logFile)
+        assertTrue("logcat.txt (too large)" in opened.skippedOnOpen, opened.skippedOnOpen.toString())
+    }
 }

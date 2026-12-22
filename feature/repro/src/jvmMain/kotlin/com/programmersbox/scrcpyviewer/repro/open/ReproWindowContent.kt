@@ -96,7 +96,7 @@ fun ReproWindowContent(
                     Panes(repro, timeline, logcat, pane, { pane = it }, onOpenAsMacro, motion, toast)
                 }
             },
-            modifier = Modifier.fillMaxSize().focusRequester(focus).focusable().onKeyEvent { reproKey(it, timeline) },
+            modifier = Modifier.fillMaxSize().focusRequester(focus).focusable().onKeyEvent { reproKey(it, timeline, inField = logcat?.filterFocused == true) },
             measurePolicy = remember(flips) { ReproLayoutPolicy(flips) },
         )
     }

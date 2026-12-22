@@ -96,21 +96,25 @@ fun ReproWindow(
 ) {
     val motion = remember { !systemReducesMotion() }
     val scope = rememberCoroutineScope()
-    val workDir = remember(window.file) { windows.workDir(window.file) }
+    val workDir = remember(window.file) { windows.newWorkDir() }
     val state by produceState<WindowState>(WindowState.Opening, window.file) {
-        value = when (val r = openRepro(window.file, workDir)) {
+        // Closed while it opens: what was extracted (even late) is deleted, and the log is closed.
+        value = cleanedUpIfCancelled(workDir) { when (val r = openRepro(window.file, workDir)) {
             is ReproOpenResult.NotARepro -> WindowState.Failed(r.reason)
             is ReproOpenResult.Opened -> {
                 val repro = r.repro
                 val log = repro.logFile?.let { runCatching { ReportLog.openPlain(it, repro.manifest.savedAtMs) }.getOrNull() }
                 val errors = mutableListOf<Long>()
                 val crashes = mutableListOf<Long>()
-                if (log != null) withContext(Dispatchers.IO) {
+                if (log != null) try { withContext(Dispatchers.IO) {
                     for (i in 0 until log.size) {
                         if (log.level(i) < LogLevel.Error) continue
                         if (log.tag(i) == "AndroidRuntime" && log.line(i).message.startsWith("FATAL EXCEPTION")) crashes += log.timeMillis(i)
                         else errors += log.timeMillis(i)
                     }
+                } } catch (e: Throwable) {
+                    log.close()
+                    throw e
                 }
                 val logcat = log?.let { ReportLogcatState(it, scope, initialQuery = null, initialMine = null) }
                 val timeline = ReproTimeline(repro, crashes, errors)
@@ -123,7 +127,7 @@ fun ReproWindow(
                 }
                 WindowState.Ready(Loaded(repro, log, logcat, timeline, frames))
             }
-        }
+        } }
     }
     DisposableEffect(window.file) {
         onDispose {
