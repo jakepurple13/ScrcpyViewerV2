@@ -385,8 +385,8 @@ class AdbModule {
 
     /** Steps opened as a macro from a repro: to that phone's mirror window, or to the library. */
     @Singleton
-    fun macroDrafts(store: ActionStore): com.programmersbox.scrcpyviewer.macros.MacroDrafts =
-        com.programmersbox.scrcpyviewer.macros.MacroDrafts(store)
+    fun macroDrafts(store: ActionStore, scope: AppScope): com.programmersbox.scrcpyviewer.macros.MacroDrafts =
+        com.programmersbox.scrcpyviewer.macros.MacroDrafts(store, scope)
 
     /** The open repro windows; each extracts its repro under the bug reports' cache. */
     @Singleton
