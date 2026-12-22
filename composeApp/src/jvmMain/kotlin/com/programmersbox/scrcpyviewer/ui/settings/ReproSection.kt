@@ -42,7 +42,7 @@ private fun source(
     rowModifier = { b ->
         Modifier.toggleable(
             value = get(b.repro), role = Role.Switch, enabled = !keeper || b.repro.window != KeepWindow.Off,
-            onValueChange = { b.actions.onRepro(b.repro.set(it)) },
+            onValueChange = { v -> b.actions.onRepro { it.set(v) } },
         )
     },
     content = { b, _ -> Switch(checked = get(b.repro), onCheckedChange = null, enabled = !keeper || b.repro.window != KeepWindow.Off) },
@@ -89,13 +89,13 @@ internal val reproCategory = SettingsCategory(
             content = { b, size ->
                 AdaptiveSegmentedButtons(
                     KeepWindow.entries.map { SegmentOption(it, it.label) }, b.repro.window,
-                    { b.actions.onRepro(b.repro.copy(window = it)) }, size,
+                    { w -> b.actions.onRepro { it.copy(window = w) } }, size,
                 )
             },
         ),
         source(
             "repro-video", "Screen video", "What the mirror shows, with its sound. No extra work for the phone.",
-            "About 1 MB per second at 8 Mbps", listOf("video", "screen", "recording"), keeper = true,
+            "About 1 MB per second at the default 8 Mbps", listOf("video", "screen", "recording"), keeper = true,
             { it.video }, { copy(video = it) },
         ),
         source(

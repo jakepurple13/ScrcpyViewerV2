@@ -43,6 +43,8 @@ class PacketRing(windowMs: Long, private val video: Boolean) {
             val current = config
             when {
                 current == null -> config = p
+                // Audio has no key frames to wait for: a changed config applies at once.
+                !video -> if (!current.data.contentEquals(p.data)) config = p
                 restartAtKey -> nextConfig = p
                 !current.data.contentEquals(p.data) -> {
                     nextConfig = p
@@ -98,7 +100,13 @@ class PacketRing(windowMs: Long, private val video: Boolean) {
             return
         }
         // The newest key frame at or before the cut; everything before it can go. Leading delta frames can't decode.
-        val keyAt = packets.indexOfLast { it.packet.isKeyFrame && it.atMs <= cut }
+        // Packets are in time order, so scan only the ones at or before the cut (about one key-frame interval kept).
+        var keyAt = -1
+        for (i in packets.indices) {
+            val k = packets[i]
+            if (k.atMs > cut) break
+            if (k.packet.isKeyFrame) keyAt = i
+        }
         repeat(keyAt.coerceAtLeast(0)) { drop() }
         while (packets.isNotEmpty() && !packets.first().packet.isKeyFrame) drop()
     }
