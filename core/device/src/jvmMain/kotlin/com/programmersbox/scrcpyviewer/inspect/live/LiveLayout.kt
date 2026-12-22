@@ -71,6 +71,10 @@ class LiveLayout(
     private val changeFlows = ConcurrentHashMap<String, MutableSharedFlow<Long>>()
     private val ids = AtomicLong()
     private val lastProbe = ConcurrentHashMap<String, Long>()
+
+    /** Bumped by close(): a probe that began earlier doesn't install its connection. Guarded with [conns] by [gate]. */
+    private val generations = ConcurrentHashMap<String, Long>()
+    private val gate = Any()
     private val _states = MutableStateFlow<Map<String, LiveState>>(emptyMap())
     val states: StateFlow<Map<String, LiveState>> = _states.asStateFlow()
 
@@ -86,24 +90,37 @@ class LiveLayout(
     }
 
     /** Connects to [serial]'s service if it's on: true (state On) when it answers Hello in time. */
-    suspend fun probe(serial: String): Boolean = locks.getOrPut(serial) { Mutex() }.withLock {
+    suspend fun probe(serial: String): Boolean {
+        // A close() after this point wins: the connection this probe makes is dropped, not installed.
+        val gen = generations[serial] ?: 0L
+        return locks.getOrPut(serial) { Mutex() }.withLock { probeLocked(serial, gen) }
+    }
+
+    private suspend fun probeLocked(serial: String, gen: Long): Boolean {
         conns[serial]?.let {
             if (!it.closed.get()) {
                 // Connected: a state another caller left behind (a cancelled turn on) is put right.
                 if (state(serial) !is LiveState.On) setState(serial, LiveState.On(lastReadMs = null, reads = 0))
-                return@withLock true
+                return true
             }
         }
         // Any app can hold the socket name while our service is off: only trust it when the phone lists our service.
         val listed = runCatching { adb.shell(serial, "settings get secure enabled_accessibility_services") }.getOrNull()
-        if (!hasLayoutService(listed)) return@withLock false
-        val port = adb.forward(serial, LAYOUT_SOCKET) ?: return@withLock false
-        val socket = withContext(Dispatchers.IO) { runCatching { connect(port) }.getOrNull() }
-        if (socket == null) {
-            adb.removeForward(serial, port)
-            return@withLock false
+        if (!hasLayoutService(listed)) return false
+        val port = adb.forward(serial, LAYOUT_SOCKET) ?: return false
+        // Until a Conn owns them, a cancel must close the socket and remove the forward. A cancelled withContext throws
+        // its result away, so the socket is kept here as soon as it opens.
+        val opened = java.util.concurrent.atomic.AtomicReference<Socket?>()
+        val conn = try {
+            val socket = withContext(Dispatchers.IO) { runCatching { connect(port) }.getOrNull()?.also(opened::set) }
+            socket?.let { Conn(serial, port, it) }
+        } finally {
+            if (opened.get() == null || kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isCancelled == true) {
+                runCatching { opened.get()?.close() }
+                withContext(kotlinx.coroutines.NonCancellable) { adb.removeForward(serial, port) }
+            }
         }
-        val conn = Conn(serial, port, socket)
+        if (conn == null) return false
         scope.launch(Dispatchers.IO) { readLoop(conn) }
         val ok = try {
             val name = withContext(Dispatchers.IO) { computer() }
@@ -113,13 +130,16 @@ class LiveLayout(
             drop(conn)
             throw e
         }
-        if (ok) {
-            conns[serial] = conn
-            setState(serial, LiveState.On(lastReadMs = null, reads = 0))
-        } else {
-            drop(conn)
+        val installed = ok && synchronized(gate) {
+            ((generations[serial] ?: 0L) == gen).also { current ->
+                if (current) {
+                    conns[serial] = conn
+                    setState(serial, LiveState.On(lastReadMs = null, reads = 0))
+                }
+            }
         }
-        ok
+        if (!installed) drop(conn)
+        return installed
     }
 
     /**
@@ -224,7 +244,11 @@ class LiveLayout(
 
     /** Drops [serial]'s connection and forward; the state goes Off. */
     fun close(serial: String) {
-        conns.remove(serial)?.let(::drop)
+        val conn = synchronized(gate) {
+            generations.merge(serial, 1L, Long::plus)
+            conns.remove(serial)
+        }
+        conn?.let(::drop)
         setState(serial, LiveState.Off)
     }
 

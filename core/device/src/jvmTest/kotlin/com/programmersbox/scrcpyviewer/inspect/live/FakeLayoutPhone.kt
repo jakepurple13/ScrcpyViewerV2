@@ -31,6 +31,8 @@ class FakeLayoutPhone(
     var shellAnswer: (String) -> String = { if (it.startsWith("settings get secure enabled_accessibility_services")) LAYOUT_SERVICE else "" }
     /** When set, Dumps are held until [release] and answered in reverse order. */
     var holdDumps = 0
+    /** The phone waits this long before answering Hello. */
+    @Volatile var helloDelayMs = 0L
     private val held = CopyOnWriteArrayList<Pair<OutputStream, LayoutMessage.Dump>>()
 
     init {
@@ -50,6 +52,7 @@ class FakeLayoutPhone(
                 when (val m = readLayout(s.getInputStream()) ?: break) {
                     is LayoutMessage.Hello -> {
                         hellos += m
+                        if (helloDelayMs > 0) Thread.sleep(helloDelayMs)
                         if (sayHello) synchronized(out) { writeLayout(out, LayoutMessage.Hello("1.35.0")) }
                         else if (!silent) break
                     }

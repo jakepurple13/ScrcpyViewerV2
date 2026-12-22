@@ -93,6 +93,38 @@ class LiveLayoutTest {
     }
 
     @Test
+    fun closeDuringAProbeKeepsItOff(): Unit = runBlocking {
+        phone.helloDelayMs = 500
+        val l = live()
+        val probing = async { l.probe("S") }
+        withTimeout(2_000) { while (phone.hellos.isEmpty()) kotlinx.coroutines.delay(10) }
+        l.close("S")
+        assertFalse(probing.await(), "a probe that started before close() must not turn it On")
+        assertEquals(LiveState.Off, l.state("S"))
+        withTimeout(2_000) { while (phone.removed.isEmpty()) kotlinx.coroutines.delay(10) }
+    }
+
+    @Test
+    fun aProbeCancelledWhileConnectingRemovesItsForward(): Unit = runBlocking {
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val opened = java.util.concurrent.atomic.AtomicReference<java.net.Socket>()
+        val l = LiveLayout(phone, scope, { "Mac" }, { true }, "1.35.0", connect = { port ->
+            entered.complete(Unit)
+            release.await()
+            java.net.Socket(java.net.InetAddress.getLoopbackAddress(), port).also(opened::set)
+        })
+        val job = launch(Dispatchers.IO) { l.probe("S") }
+        entered.await()
+        job.cancel()
+        release.countDown()
+        job.join()
+        assertEquals(1, phone.removed.size, "the forward made for the probe is removed")
+        assertTrue(opened.get().isClosed, "the socket that opened after the cancel is closed")
+        assertEquals(LiveState.Off, l.state("S"))
+    }
+
+    @Test
     fun readsAreBuffered(): Unit = runBlocking {
         val socket = java.util.concurrent.atomic.AtomicReference<CountingSocket>()
         val l = LiveLayout(phone, scope, { "Mac" }, { true }, "1.35.0", connect = { CountingSocket(it).also(socket::set) })
