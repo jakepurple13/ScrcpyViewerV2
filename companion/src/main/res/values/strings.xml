@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="layout_service_description">Lets Scrcpy Vwr on your computer read what\'s on screen, faster than over USB alone. Reads only when Scrcpy Vwr asks; sends only to the computer this phone is plugged into.</string>
+</resources>

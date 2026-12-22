@@ -47,6 +47,14 @@ class LayoutXmlTest {
     }
 
     @Test
+    fun aGivenIndexWinsOverThePosition() {
+        // uiautomator skips an invisible child but keeps counting: the next one says index 2.
+        val xml = uiAutomatorXml(listOf(node(children = listOf(node(text = "a"), node(text = "c").copy(index = 2)))), rotation = 0)
+        assertTrue("<node index=\"0\" text=\"a\"" in xml, xml)
+        assertTrue("<node index=\"2\" text=\"c\"" in xml, xml)
+    }
+
+    @Test
     fun negativeBoundsAreKept() {
         val xml = uiAutomatorXml(listOf(node(bounds = intArrayOf(-5, -10, 20, 30))), rotation = 0)
         assertTrue("bounds=\"[-5,-10][20,30]\"" in xml, xml)

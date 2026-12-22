@@ -2,7 +2,9 @@ package com.programmersbox.scrcpyviewer.capture.protocol
 
 /**
  * One element of the screen, as the companion reads it from an `AccessibilityNodeInfo`. The fields are the attributes
- * `uiautomator dump` writes; null strings are written as empty ones, as uiautomator does.
+ * `uiautomator dump` writes; null strings are written as empty ones, as uiautomator does. [index] is the position among
+ * the parent's children, invisible ones included (uiautomator skips those but keeps counting); null means this node's
+ * position in the list it's written from.
  */
 data class LayoutNode(
     val text: String?,
@@ -25,6 +27,7 @@ data class LayoutNode(
     val right: Int,
     val bottom: Int,
     val children: List<LayoutNode> = emptyList(),
+    val index: Int? = null,
 )
 
 /**
@@ -40,7 +43,7 @@ fun uiAutomatorXml(roots: List<LayoutNode>, rotation: Int): String = buildString
 }
 
 private fun StringBuilder.appendNode(n: LayoutNode, index: Int) {
-    append("<node index=\"").append(index).append('"')
+    append("<node index=\"").append(n.index ?: index).append('"')
     attr("text", n.text)
     attr("resource-id", n.resourceId)
     attr("class", n.cls)
