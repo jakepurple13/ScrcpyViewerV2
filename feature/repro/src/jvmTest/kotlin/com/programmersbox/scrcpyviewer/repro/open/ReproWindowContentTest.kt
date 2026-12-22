@@ -1,7 +1,10 @@
 package com.programmersbox.scrcpyviewer.repro.open
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ImageComposeScene
@@ -204,5 +207,105 @@ class ReproWindowContentTest {
             }
         }
         scene(1000) { assertTrue(nodes().none { "Open bug report" in it.texts() }, "no button without a bug report") }
+    }
+
+    /** A text field beside the window content, as the logcat filter is inside it. */
+    private fun withField(timeline: ReproTimeline, block: SceneDriver.() -> Unit) = onEdt {
+        val d = SceneDriver(ImageComposeScene(700, 700, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Surface {
+                        androidx.compose.foundation.layout.Column(Modifier.size(700.dp, 700.dp)) {
+                            androidx.compose.foundation.text.BasicTextField(
+                                androidx.compose.foundation.text.input.rememberTextFieldState(), Modifier.fillMaxWidth().height(40.dp).testTag("field"),
+                            )
+                            Box(Modifier.weight(1f)) {
+                                ReproWindowContent(repro, timeline, frames = emptyMap(), logcat = null, onOpenAsMacro = {}, motion = false)
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        try {
+            d.frames(60)
+            d.block()
+        } finally {
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun clickingTheTimelineOrARowTakesTheKeysBackFromAField() {
+        val timeline = ReproTimeline(repro, emptyList(), emptyList())
+        withField(timeline) {
+            fun right() = scene.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyDown)).also { frames(5) }
+            // The field has focus (it was clicked): the arrows are its own.
+            click(assertNotNull(nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "field" }))
+            timeline.seek(10_000)
+            right()
+            assertEquals(10_000, timeline.playheadMs, "the field keeps the arrows")
+            click(described(TIMELINE_LABEL))
+            val at = timeline.playheadMs
+            right()
+            assertEquals(at + 1_000, timeline.playheadMs, "after a click on the timeline the arrows move the playhead")
+            // The same for a row of a pane.
+            click(assertNotNull(nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "field" }))
+            click(text("Back"))
+            assertEquals(12_000, timeline.playheadMs)
+            right()
+            assertEquals(13_000, timeline.playheadMs, "after a click on a row the arrows move the playhead")
+        }
+    }
+
+    private fun devicePane(width: Int, shown: OpenedRepro, block: SceneDriver.() -> Unit) = onEdt {
+        val d = SceneDriver(ImageComposeScene(width, 700, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(LocalReduceMotion provides true) { Surface { Box(Modifier.size(width.dp, 700.dp)) { DevicePane(shown) } } }
+            }
+        })
+        try {
+            d.frames(30)
+            d.block()
+        } finally {
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun aLongDeviceKeyDoesNotSqueezeItsValue() {
+        val key = "ro.vendor.build.version.security_patch.with.a.very.long.name.of.the.key"
+        val shown = OpenedRepro(
+            repro.file, repro.manifest, repro.videos, repro.steps, repro.logFile, repro.requests, mapOf(key to "2026-12-05", "model" to "Pixel 8"),
+            null, emptyList(), emptyList(), emptyList(),
+        )
+        for (w in listOf(360, 520)) devicePane(w, shown) {
+            val value = text("2026-12-05")
+            val layouts = mutableListOf<TextLayoutResult>()
+            value.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+            assertTrue(value.size.width >= 60 && layouts.all { it.lineCount == 1 }, "$w: value squeezed to ${value.size.width} px, ${layouts.map { it.lineCount }} lines")
+            assertTrue(value.bounds().right <= w, "$w: inside the window")
+        }
+    }
+
+    @Test
+    fun theScreenshotAppearsOnceDecoded() {
+        val png = java.nio.file.Files.createTempDirectory("shot").resolve("screenshot.png")
+        org.jetbrains.skia.Surface.makeRasterN32Premul(40, 80).use { s ->
+            s.canvas.clear(0xFF3366CC.toInt())
+            png.toFile().writeBytes(s.makeImageSnapshot().encodeToData()!!.bytes)
+        }
+        val shown = OpenedRepro(
+            repro.file, repro.manifest, repro.videos, repro.steps, repro.logFile, repro.requests, mapOf("model" to "Pixel 8"),
+            png, emptyList(), emptyList(), emptyList(),
+        )
+        devicePane(520, shown) {
+            val deadline = System.currentTimeMillis() + 5_000
+            while (nodes().none { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Screenshot") == true && it.size.width > 0 } && System.currentTimeMillis() < deadline) {
+                Thread.sleep(30)
+                frames(5)
+            }
+            assertTrue(nodes().any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Screenshot") == true && it.size.width > 0 }, "no screenshot shown")
+        }
     }
 }

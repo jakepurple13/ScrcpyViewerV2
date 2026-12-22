@@ -81,4 +81,14 @@ class ReproWriterTest {
         val file = ReproWriter.write(out.resolve("t.vwrrepro"), parts(snap), fakeVideo)
         assertEquals(listOf(file), out.listDirectoryEntries())
     }
+
+    @Test
+    fun detailedAnswersWhatWentIn() {
+        val snap = ReproSnapshot("S", stream(1_000, 50_000), null, VideoCodecMeta(1, 1080, 2400), null, emptyList(), 61_000)
+        val failing: (KeptStream, VideoCodecMeta?, KeptStream?, Int?, Path) -> Boolean = { _, _, _, _, _ -> false }
+        val w = ReproWriter.writeDetailed(dir.resolve("d.vwrrepro"), parts(snap, mapOf(ReproPart.Layout to "no answer"), full = false), failing)
+        assertEquals(setOf(ReproPart.Screenshot), w.sources)
+        assertEquals(mapOf(ReproPart.Layout to "no answer", ReproPart.Video to "The video couldn't be written"), w.skipped)
+        assertEquals(setOf("Screenshot"), manifest(w.file).sources.toSet())
+    }
 }

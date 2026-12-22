@@ -102,6 +102,13 @@ class ReproToolsTest {
     }
 
     @Test
+    fun anEmptyIncludeIsRefused(): Unit = runBlocking {
+        val e = client().call("save_repro", "include" to emptyList<String>()).error()
+        assertTrue("include is empty" in e && "video" in e, e)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
     fun noWindowIsRefused(): Unit = runBlocking {
         val e = client(window = false).call("save_repro").error()
         // A background session never keeps a repro: the agent is told to ask for the window, not start_session.

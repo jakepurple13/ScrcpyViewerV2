@@ -8,7 +8,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.nio.file.Path
 
@@ -49,11 +53,13 @@ class ReprosState(private val scope: CoroutineScope, private val trash: suspend 
         }
     }
 
+    // Atomic and not cancellable: the main window closing cancels [scope] and the screen's scope together, and a delete
+    // the user chose must still reach the Trash.
     private fun commit(file: Path, snackbar: SnackbarHostState?) {
-        scope.launch {
-            val gone = runCatching { trash(file) }.getOrDefault(false)
+        scope.launch(start = CoroutineStart.ATOMIC) {
+            val gone = withContext(NonCancellable) { runCatching { trash(file) }.getOrDefault(false) }
             hidden = hidden - setOf(file)
-            if (!gone) snackbar?.showSnackbar("Couldn't move ${file.fileName} to the Trash")
+            if (!gone) snackbar?.takeIf { scope.isActive }?.showSnackbar("Couldn't move ${file.fileName} to the Trash")
         }
     }
 }

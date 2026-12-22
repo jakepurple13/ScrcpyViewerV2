@@ -191,6 +191,18 @@ class ReprosScreenTest {
     }
 
     @Test
+    fun narrowGoesBackToTheListWhenTheSelectedReproVanishes() = scene(520) { h ->
+        click(text("Login spinner"))
+        frames(60)
+        assertNotNull(described("Back to list"), "detail is pushed")
+        h.entries = rows.filterNot { it.note == "Login spinner" }
+        frames(90)
+        assertNull(h.state.selected)
+        assertNotNull(textOrNull("Checkout froze", 520), "list is showing")
+        assertTrue(nodes().none { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Back to list") == true && it.bounds().right > 0 && it.bounds().left < 520 }, "still on the placeholder")
+    }
+
+    @Test
     fun nothingIsSqueezed() {
         for (w in listOf(360, 520, 700, 1000)) scene(w) {
             val open = described("Open…")

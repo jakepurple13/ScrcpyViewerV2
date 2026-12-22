@@ -441,11 +441,11 @@ fun main() {
         }
         // One window per open repro; they close with the app.
         for (r in repros) {
-            key(r.file) {
+            key(r.id) {
                 com.programmersbox.scrcpyviewer.repro.open.ReproWindow(
                     r, appTheme, windows = reproWindows,
                     opener = { LastActiveWindow.bounds() ?: mainWindow?.screenRect() },
-                ) { reproWindows.close(r.file) }
+                ) { reproWindows.close(r) }
             }
         }
         // One window per open bug report; they close with the app.

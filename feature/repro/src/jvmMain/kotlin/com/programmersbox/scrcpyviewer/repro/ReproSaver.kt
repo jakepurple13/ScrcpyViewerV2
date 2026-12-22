@@ -79,13 +79,27 @@ class ReproSaver(
         )
         val file = claimReproFile(dir, model, now())
         val written = try {
-            ReproWriter.write(file, parts, video).also(onSaved)
+            ReproWriter.writeDetailed(file, parts, video).also { onSaved(it.file) }
         } finally {
             releaseReproFile(file)
         }
+        // What is reported is what the file holds; a ticked part that never made it in is named with a reason.
+        val left = written.skipped.toMutableMap()
+        for (p in ticked - ReproPart.BugReport - written.sources - left.keys) left[p] = whyLeftOut(p)
         com.programmersbox.scrcpyviewer.repro.auto.SavedRepro(
-            written, ticked - skipped.keys, skipped.toMap(), runCatching { Files.size(written) }.getOrDefault(0),
+            written.file, written.sources, left, runCatching { Files.size(written.file) }.getOrDefault(0),
         )
+    }
+
+    private fun whyLeftOut(part: ReproPart) = when (part) {
+        ReproPart.Video -> "No video was kept"
+        ReproPart.Steps -> "No taps or keys in the window"
+        ReproPart.Logcat -> "The log couldn't be read"
+        ReproPart.Network -> "No requests were captured (the Network tab isn't capturing, or nothing in the window)"
+        ReproPart.Screenshot -> "There was no frame to capture"
+        ReproPart.Device -> "The device info couldn't be read"
+        ReproPart.Layout -> "The screen layout couldn't be read"
+        ReproPart.BugReport -> "A bug report is added separately"
     }
 
     /** Adds [report] to [file] as `bugreport.zip`, rewriting the zip through a temporary file. */

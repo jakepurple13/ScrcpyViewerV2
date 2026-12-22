@@ -80,4 +80,16 @@ class ReproSaverTest {
         val file = s.save("S", "Pixel 8", snap, setOf(ReproPart.Steps), null, ReproSettings(), exchanges = null, screenshot = null)
         assertEquals(listOf(file), heard)
     }
+
+    @Test
+    fun partsAndSkippedMatchWhatIsInTheFile() = runBlocking {
+        // Network ticked with nothing capturing, Screenshot ticked with no frame, Video whose write fails.
+        val failing = ReproSaver(reads, dir, video = { _, _, _, _, _ -> false }, appVersion = "1.0", now = { LocalDateTime.of(2026, 12, 21, 12, 32) })
+        val ticked = setOf(ReproPart.Steps, ReproPart.Network, ReproPart.Screenshot, ReproPart.Video)
+        val saved = failing.saveDetailed("S", "Pixel 8", snap, ticked, null, ReproSettings(), exchanges = null, screenshot = null)
+        assertEquals(setOf(ReproPart.Steps), saved.parts)
+        assertEquals(setOf(ReproPart.Network, ReproPart.Screenshot, ReproPart.Video), saved.skipped.keys)
+        assertTrue(saved.skipped.values.all { it.isNotBlank() }, saved.skipped.toString())
+        assertEquals(setOf("manifest.json", "steps.json"), names(saved.file))
+    }
 }

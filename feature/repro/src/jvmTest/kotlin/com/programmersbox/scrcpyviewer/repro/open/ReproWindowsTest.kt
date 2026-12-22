@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.repro.open
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.nio.file.Files
@@ -53,5 +54,36 @@ class ReproWindowsTest {
         runCatching { job.await() }
         assertTrue(Files.notExists(dir), "left ${dir}")
         assertEquals(true, job.isCancelled)
+    }
+
+    @Test
+    fun reopeningWhileClosingGivesAFreshWindow() = runBlocking {
+        val w = ReproWindows(cache)
+        val file = cache.resolveSibling("a.vwrrepro")
+        w.open(file)
+        val old = w.open.value.single()
+        w.markClosing(old)
+        val focus = async { kotlinx.coroutines.withTimeoutOrNull(100) { w.focusRequests.first() } }
+        kotlinx.coroutines.yield()
+        w.open(file)
+        assertEquals(null, focus.await(), "a closing window must not be asked to focus")
+        val windows = w.open.value
+        assertEquals(2, windows.size)
+        val fresh = windows.single { !it.closing }
+        assertNotEquals(old.id, fresh.id)
+        w.close(old)
+        assertEquals(listOf(fresh.id), w.open.value.map { it.id })
+    }
+
+    @Test
+    fun reopeningAnOpenWindowStillFocusesIt() = runBlocking {
+        val w = ReproWindows(cache)
+        val file = cache.resolveSibling("a.vwrrepro")
+        w.open(file)
+        val got = async { w.focusRequests.first() }
+        kotlinx.coroutines.yield()
+        w.open(file)
+        assertEquals(1, w.open.value.size)
+        assertEquals(w.open.value.single().file, kotlinx.coroutines.withTimeout(1000) { got.await() })
     }
 }

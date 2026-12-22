@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicLong
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.programmersbox.scrcpyviewer.repro.ReproManifest
+import com.programmersbox.scrcpyviewer.repro.open.MAX_TEXT_BYTES
 import com.programmersbox.scrcpyviewer.repro.open.MarkKind
 import com.programmersbox.scrcpyviewer.repro.open.REPRO_EXTENSION
 import com.programmersbox.scrcpyviewer.repro.open.TimelineMark
@@ -63,9 +64,9 @@ data class ReproSummary(
 
 private val json = Json { ignoreUnknownKeys = true }
 private val EPOCH = Regex("""^\s*(\d+)\.(\d{3})\s""")
-private const val MAX_SUMMARY_TEXT = 16 * 1024 * 1024
+private const val MAX_SUMMARY_TEXT = MAX_TEXT_BYTES
 
-/** Reads [file]'s summary; never throws. The log is streamed line by line for crashes; other text is capped. */
+/** Reads [file]'s summary; never throws. The log is streamed line by line for crashes; other text is capped at the repro window's cap. */
 fun readReproSummary(file: Path): ReproSummary {
     val modified = runCatching { file.getLastModifiedTime().toInstant() }.getOrDefault(Instant.EPOCH)
     val bytes = runCatching { Files.size(file) }.getOrDefault(0)

@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -81,6 +83,7 @@ class ReportLogcatFollowTest {
     @Test
     fun followsAndSeeks() {
         var asked: Long? = null
+        var playhead by androidx.compose.runtime.mutableLongStateOf(log.timeMillis(1) + 500)
         onEdt {
             val d = SceneDriver(ImageComposeScene(360, 600, Density(1f)) {
                 ScrcpyViewerTheme(ThemeMode.Light) {
@@ -89,7 +92,7 @@ class ReportLogcatFollowTest {
                             Box(Modifier.width(360.dp).height(600.dp)) {
                                 ReportLogcatScreen(
                                     state, toast = {}, motion = false,
-                                    followTimeMs = log.timeMillis(1) + 500, onEntryTime = { asked = it },
+                                    followTimeMs = { playhead }, onEntryTime = { asked = it },
                                 )
                             }
                         }
@@ -100,6 +103,14 @@ class ReportLogcatFollowTest {
                 d.frames(60)
                 assertEquals(true, d.rowOf("second line").config.getOrNull(SemanticsProperties.Selected))
                 assertEquals(false, d.rowOf("first line").config.getOrNull(SemanticsProperties.Selected))
+                // The playhead moves on: the highlight moves with it, without the screen being given a new value.
+                playhead = log.timeMillis(2) + 1
+                d.frames(20)
+                assertEquals(true, d.rowOf("third line").config.getOrNull(SemanticsProperties.Selected))
+                assertEquals(false, d.rowOf("second line").config.getOrNull(SemanticsProperties.Selected))
+                playhead = log.timeMillis(1) + 500
+                d.frames(20)
+                assertEquals(true, d.rowOf("second line").config.getOrNull(SemanticsProperties.Selected))
                 val c = d.rowOf("third line").bounds().center
                 d.scene.sendPointerEvent(PointerEventType.Move, c, type = PointerType.Mouse)
                 d.scene.sendPointerEvent(PointerEventType.Press, c, type = PointerType.Mouse, button = PointerButton.Primary)

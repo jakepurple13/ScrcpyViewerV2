@@ -56,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -381,8 +382,11 @@ fun ReportLogcatScreen(
     toast: (String) -> Unit,
     modifier: Modifier = Modifier,
     motion: Boolean = !LocalReduceMotion.current,
-    /** The repro window's playhead: the last shown entry at or before it is highlighted and kept in view. */
-    followTimeMs: Long? = null,
+    /**
+     * The repro window's playhead: the last shown entry at or before it is highlighted and kept in view. A function,
+     * read only where the followed row is worked out, so a playhead that moves every frame does not recompose the list.
+     */
+    followTimeMs: (() -> Long)? = null,
     /** A row was clicked: its entry's time, so the repro window moves its playhead there. */
     onEntryTime: ((Long) -> Unit)? = null,
 ) {
@@ -425,7 +429,7 @@ private fun ReportLogList(
     motion: Boolean,
     toast: (String) -> Unit,
     modifier: Modifier,
-    followTimeMs: Long? = null,
+    followTimeMs: (() -> Long)? = null,
     onEntryTime: ((Long) -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -466,16 +470,22 @@ private fun ReportLogList(
     val wrapGlide = motion && !LocalReduceMotion.current && !dragging
     val jumpGlide = motion && !LocalReduceMotion.current
     // The shown row at the playhead: the last at or before it (the log is in time order), or none before the first.
-    val current = if (followTimeMs == null) -1 else {
-        var lo = 0
-        var hi = shown.size - 1
-        var at = -1
-        while (lo <= hi) {
-            val mid = (lo + hi) ushr 1
-            if (state.timeOf(shown[mid]) <= followTimeMs) { at = mid; lo = mid + 1 } else hi = mid - 1
+    // A derived state: the playhead moves every frame, the followed row only now and then, and only a change of the
+    // row recomposes (the rows read it below, the effect keys on it).
+    val currentRow = remember(shown, state, followTimeMs) {
+        derivedStateOf {
+            val at = followTimeMs?.invoke() ?: return@derivedStateOf -1
+            var lo = 0
+            var hi = shown.size - 1
+            var found = -1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                if (state.timeOf(shown[mid]) <= at) { found = mid; lo = mid + 1 } else hi = mid - 1
+            }
+            found
         }
-        at
     }
+    val current by currentRow
     LaunchedEffect(current) {
         if (current >= 0) {
             val seen = listState.layoutInfo.visibleItemsInfo

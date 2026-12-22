@@ -16,6 +16,9 @@ import kotlin.io.path.outputStream
 /** Writes one mp4 from kept packets ([writeReproVideo] in the app); false when it failed. */
 typealias ReproVideoWriter = (video: KeptStream, meta: VideoCodecMeta?, audio: KeptStream?, audioCodec: Int?, out: Path) -> Boolean
 
+/** What [ReproWriter.writeDetailed] wrote: the [file], the parts in it, and the parts left out with why. */
+data class WrittenRepro(val file: Path, val sources: Set<ReproPart>, val skipped: Map<ReproPart, String>)
+
 /** Writes a `.vwrrepro` zip. */
 object ReproWriter {
     private val json = Json { prettyPrint = true; encodeDefaults = true }
@@ -25,7 +28,10 @@ object ReproWriter {
      * Writes [parts] to [file] through `<file>.tmp`, moved into place once complete, so the folder never shows a
      * half-written repro. A video the [video] writer fails on is left out and named in `skipped`.
      */
-    fun write(file: Path, parts: ReproParts, video: ReproVideoWriter): Path {
+    fun write(file: Path, parts: ReproParts, video: ReproVideoWriter): Path = writeDetailed(file, parts, video).file
+
+    /** [write], answering the manifest's sources and skipped, so what is reported matches what is in the file. */
+    fun writeDetailed(file: Path, parts: ReproParts, video: ReproVideoWriter): WrittenRepro {
         val snap = parts.snapshot
         // Its own temporary file, beside the target so the move is atomic, never shared with another save.
         val tmp = Files.createTempFile(file.toAbsolutePath().parent, "${file.fileName}.", ".tmp")
@@ -81,6 +87,10 @@ object ReproWriter {
         } finally {
             tmp.deleteIfExists()
         }
-        return file
+        return WrittenRepro(
+            file,
+            sources.mapNotNull { n -> ReproPart.entries.firstOrNull { it.name == n } }.toSet(),
+            skipped.mapNotNull { (n, why) -> ReproPart.entries.firstOrNull { it.name == n }?.let { it to why } }.toMap(),
+        )
     }
 }

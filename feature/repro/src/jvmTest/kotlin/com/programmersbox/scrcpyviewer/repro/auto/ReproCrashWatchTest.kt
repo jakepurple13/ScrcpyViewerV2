@@ -52,4 +52,12 @@ class ReproCrashWatchTest {
         assertTrue("-T \"\$(date +%s).000\"" in CRASH_WATCH_COMMAND, CRASH_WATCH_COMMAND)
         assertFalse("-T 1 " in CRASH_WATCH_COMMAND)
     }
+
+    @Test
+    fun nativeCrashesOfSystemBinariesAreNotAppCrashes() {
+        for (name in listOf("/system/bin/surfaceflinger", "/apex/com.android.runtime/bin/crash_dump64", "zygote64", "mediaserver")) {
+            val line = "  1766400002.000  5000  5000 F DEBUG   : pid: 1, tid: 1, name: x  >>> $name <<<"
+            assertNull(CrashLineReader().feed(line), name)
+        }
+    }
 }

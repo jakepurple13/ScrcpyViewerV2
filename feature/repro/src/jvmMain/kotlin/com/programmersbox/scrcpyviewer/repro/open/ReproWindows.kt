@@ -11,8 +11,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.deleteRecursively
 
-/** One open repro window: [file], at cascade step [cascade] so it never lands on an open one. */
-data class OpenReproWindow(val file: Path, val cascade: Int)
+/**
+ * One open repro window: [file], at cascade step [cascade] so it never lands on an open one. [id] tells windows of the
+ * same file apart; [closing] is set while the window fades out, when opening the file again gives a new window.
+ */
+data class OpenReproWindow(val file: Path, val cascade: Int, val id: Int = 0, val closing: Boolean = false)
 
 /**
  * The open repro windows, one per file; `Main.kt` shows one window per entry. Each window extracts its repro under
@@ -28,22 +31,28 @@ class ReproWindows(val cacheDir: Path) {
     val focusRequests: SharedFlow<Path> = _focusRequests.asSharedFlow()
 
     private var nextCascade = 0
+    private var nextId = 0
 
     /** Opens [file] in its own window, or brings its open window to the front. */
     fun open(file: Path) {
         val key = file.toAbsolutePath().normalize()
         var added = false
         _open.update { list ->
-            if (list.any { it.file == key }) list else {
+            if (list.any { it.file == key && !it.closing }) list else {
                 added = true
-                list + OpenReproWindow(key, nextCascade++)
+                list + OpenReproWindow(key, nextCascade++, nextId++)
             }
         }
         if (!added) _focusRequests.tryEmit(key)
     }
 
-    fun close(file: Path) {
-        _open.update { list -> list.filterNot { it.file == file } }
+    /** [window] began fading out: opening its file again now gives a new window rather than focusing this one. */
+    fun markClosing(window: OpenReproWindow) {
+        _open.update { list -> list.map { if (it.id == window.id) it.copy(closing = true) else it } }
+    }
+
+    fun close(window: OpenReproWindow) {
+        _open.update { list -> list.filterNot { it.id == window.id } }
         if (_open.value.isEmpty()) nextCascade = 0
     }
 

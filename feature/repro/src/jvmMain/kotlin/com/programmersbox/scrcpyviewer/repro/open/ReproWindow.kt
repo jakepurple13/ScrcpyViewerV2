@@ -168,7 +168,12 @@ fun ReproWindow(
         }
     }
     LocalNucleusApplicationScope.current.AppWindow(
-        onCloseRequest = { if (motion) closing = true else close() },
+        onCloseRequest = {
+            if (motion) {
+                windows.markClosing(window)
+                closing = true
+            } else close()
+        },
         title = title,
         theme = theme,
         state = windowState,
@@ -195,7 +200,7 @@ fun ReproWindow(
         val flash = remember { Animatable(0f) }
         LaunchedEffect(windows, window.file) {
             windows.focusRequests.collect { file ->
-                if (file != window.file) return@collect
+                if (file != window.file || closing) return@collect
                 bringToFront(nw)
                 repeat(if (motion) 2 else 1) {
                     flash.animateTo(1f, tween(if (motion) 175 else 120))
