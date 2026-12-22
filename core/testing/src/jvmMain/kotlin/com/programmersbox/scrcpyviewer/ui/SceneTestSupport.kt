@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui
 
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
@@ -11,8 +12,12 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.platform.InfiniteAnimationPolicy
 import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import javax.swing.SwingUtilities
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 
 /** Runs [block] on the Swing thread (Navigation 3 lifecycles require it) and rethrows its failure. */
 fun onEdt(block: () -> Unit) {
@@ -57,6 +62,15 @@ fun org.jetbrains.skia.Image.pixelsAndClose(): androidx.compose.ui.graphics.Pixe
     }
 }
 
+/**
+ * A scene's coroutine context (`ImageComposeScene(…, coroutineContext = endlessAnimationsHeld)`) in which endless
+ * animations, such as a pulsing dot, stay at their start, as in Compose's own test rule. With one running, the scene
+ * is never still and [SceneDriver.framesUntilStill] draws every frame.
+ */
+val endlessAnimationsHeld: CoroutineContext = Dispatchers.Unconfined + object : InfiniteAnimationPolicy {
+    override suspend fun <R> onInfiniteOperation(block: suspend () -> R): R = awaitCancellation()
+}
+
 /** Drives an offscreen scene with a virtual clock: frames, mouse drags. */
 @OptIn(ExperimentalComposeUiApi::class)
 class SceneDriver(val scene: ImageComposeScene) {
@@ -70,6 +84,18 @@ class SceneDriver(val scene: ImageComposeScene) {
     }
 
     fun frames(count: Int) = repeat(count) { frame() }
+
+    /**
+     * Like [frames], but draws only the frames that have work: animations, recomposition, layout or drawing. Once a
+     * scene is still, a frame changes nothing and drawing it is most of a large scene's test time. Only for a scene
+     * whose state the test sets itself: idle frames take no real time here, so work on another thread (a flow on
+     * Dispatchers.Default, a delay) gets no time to arrive. Use [frames] for those.
+     */
+    fun framesUntilStill(count: Int) = repeat(count) {
+        // render() sends these itself; without it a state the test just wrote doesn't count as work yet.
+        Snapshot.sendApplyNotifications()
+        if (scene.hasInvalidations()) frame() else time += 16_000_000
+    }
 
     /** The next frame's pixels. */
     fun snapshot(): androidx.compose.ui.graphics.PixelMap {

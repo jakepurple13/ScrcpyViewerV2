@@ -61,7 +61,7 @@ class SaveLookRowTest {
             }
         })
         try {
-            driver.frames(150)
+            driver.framesUntilStill(150)
             driver.block()
         } finally {
             driver.scene.close()

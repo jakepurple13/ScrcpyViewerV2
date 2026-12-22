@@ -290,7 +290,7 @@ class NarrowWidthsTest {
         fun SemanticsNode.has(): Boolean = label in texts() || children.any { it.has() }
         val node = assertNotNull(nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.displayed(width) && it.has() }, "no $label to click")
         node.config[SemanticsActions.OnClick].action?.invoke()
-        frames(150)
+        framesUntilStill(150)
     }
 
     /**
@@ -307,7 +307,7 @@ class NarrowWidthsTest {
             )
             if (tab.displayed(width)) {
                 tab.config[SemanticsActions.OnClick].action?.invoke()
-                frames(150)
+                framesUntilStill(150)
                 return
             }
             scene.sendPointerEvent(
@@ -367,7 +367,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 if (window < 840) d.clickText("SM X710", content)
                 check(d, "Mirror", content, "Devices at $window")
             } finally {
@@ -404,7 +404,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 if (window < 840) d.clickText("Low bandwidth", content)
                 check(d, "Apply", content, "Presets at $window")
             } finally {
@@ -461,7 +461,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 if (window < 840) d.clickText("Logcat errors", content)
                 check(d, "Save", content, "Actions at $window")
             } finally {
@@ -499,7 +499,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, "Run on 3", content, "Run on many at $window")
             } finally {
                 d.scene.close()
@@ -527,7 +527,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, "Run on 2 phones", content, "Devices select mode at $window")
                 assertTrue(d.text("2 selected").any { it.displayed(content) }, "Devices select mode at $window: the count shows")
             } finally {
@@ -576,7 +576,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 if (window < 840) d.clickText("Galaxy A15", content)
                 check(d, "Take back", content, "Agents at $window")
             } finally {
@@ -620,7 +620,7 @@ class NarrowWidthsTest {
             val content = window - RAIL
             val d = agentsScene(window, board)
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 // The list answers at every width; no click needed.
                 check(d, "Allow", content, "Agents waiting at $window")
             } finally {
@@ -644,7 +644,7 @@ class NarrowWidthsTest {
             val content = window - RAIL
             val d = agentsScene(window, board)
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 if (window < 840) d.clickText("Galaxy A15", content)
                 check(d, "End session", content, "Agents no agent at $window")
             } finally {
@@ -677,7 +677,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 val sidebar = assertNotNull(d.nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == SettingsSidebarTag }, "the sidebar at $window")
                 assertTrue(sidebar.unclipped().width >= 64f, "sidebar at $window: ${sidebar.unclipped()}")
                 check(d, "Theme", content, "Settings at $window")
@@ -771,7 +771,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, "Save this look as a skin…", content, "Settings Save this look at $window")
             } finally {
                 d.scene.close()
@@ -814,7 +814,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, "New skin…", content, "Settings Custom skins at $window")
             } finally {
                 d.scene.close()
@@ -849,7 +849,7 @@ class NarrowWidthsTest {
                         }
                     })
                     try {
-                        d.frames(150)
+                        d.framesUntilStill(150)
                         check(d, "Save", window, "Skin editor at $window")
                     } finally {
                         d.scene.close()
@@ -891,7 +891,7 @@ class NarrowWidthsTest {
                         }
                     })
                     try {
-                        d.frames(150)
+                        d.framesUntilStill(150)
                         check(d, first, window, "Skin editor inspector ($first) at $window")
                     } finally {
                         d.scene.close()
@@ -946,7 +946,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, "Open file…", content, "Reports at $window")
                 d.assertPrimary("Cancel", content, "Reports at $window")
                 d.assertPrimary("Collecting · 42%", content, "Reports at $window")
@@ -1042,7 +1042,7 @@ class NarrowWidthsTest {
                     }
                 })
                 try {
-                    d.frames(150)
+                    d.framesUntilStill(150)
                     // The list pane before any click: Open file… inside the window, no text squeezed (check does both).
                     check(d, com.programmersbox.scrcpyviewer.ui.traces.OpenTraceFileText, content, "Traces list at $window")
                     // Record trace, the header's primary action, beside it (its label may drop to an icon).
@@ -1090,7 +1090,7 @@ class NarrowWidthsTest {
                     }
                 })
                 try {
-                    d.frames(150)
+                    d.framesUntilStill(150)
                     check(d, com.programmersbox.scrcpyviewer.ui.traces.OpenInPerfettoText, window, "Trace window at $window")
                 } finally {
                     d.scene.close()
@@ -1138,7 +1138,7 @@ class NarrowWidthsTest {
                         }
                     })
                     try {
-                        d.frames(150)
+                        d.framesUntilStill(150)
                         d.clickTraceTab(com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Frames.label, window)
                         val where = "Frames tab at $window"
                         check(d, "p99", window, where)
@@ -1187,7 +1187,7 @@ class NarrowWidthsTest {
                         }
                     })
                     try {
-                        d.frames(150)
+                        d.framesUntilStill(150)
                         d.clickTraceTab(com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Cpu.label, window)
                         val where = "CPU tab at $window"
                         check(d, "CPU 3", window, where)
@@ -1236,7 +1236,7 @@ class NarrowWidthsTest {
                         }
                     })
                     try {
-                        d.frames(150)
+                        d.framesUntilStill(150)
                         val memory = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Memory.label
                         d.clickTraceTab(memory, window)
                         val where = "Memory tab at $window"
@@ -1286,7 +1286,7 @@ class NarrowWidthsTest {
                         }
                     })
                     try {
-                        d.frames(150)
+                        d.framesUntilStill(150)
                         val power = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Power.label
                         d.clickTraceTab(power, window)
                         val where = "Power tab at $window"
@@ -1336,7 +1336,7 @@ class NarrowWidthsTest {
                         }
                     })
                     try {
-                        d.frames(150)
+                        d.framesUntilStill(150)
                         val logcat = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Logcat.label
                         d.clickTraceTab(logcat, window)
                         val where = "Logcat tab at $window"
@@ -1386,7 +1386,7 @@ class NarrowWidthsTest {
                         }
                     })
                     try {
-                        d.frames(150)
+                        d.framesUntilStill(150)
                         val sql = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Sql.label
                         d.clickTraceTab(sql, window)
                         val where = "SQL tab at $window"
@@ -1444,7 +1444,7 @@ class NarrowWidthsTest {
                     }
                 })
                 try {
-                    d.frames(60)
+                    d.framesUntilStill(60)
                     val where = "Record trace dialog ($picked) at $window"
                     check(d, com.programmersbox.scrcpyviewer.ui.traces.record.RecordText, window, where)
                     // Advanced may be scrolled below the fold at narrow widths: clicked by its action, not by place.
@@ -1452,7 +1452,7 @@ class NarrowWidthsTest {
                         com.programmersbox.scrcpyviewer.ui.traces.record.AdvancedText in texts() || children.any { it.hasAdvanced() }
                     val advanced = assertNotNull(d.nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.hasAdvanced() }, "$where: no Advanced")
                     advanced.config[SemanticsActions.OnClick].action?.invoke()
-                    d.frames(60)
+                    d.framesUntilStill(60)
                     // Opened Advanced makes the body taller than the window: Record stays in the footer.
                     check(d, com.programmersbox.scrcpyviewer.ui.traces.record.RecordText, window, "$where, Advanced open")
                     val record = d.text(com.programmersbox.scrcpyviewer.ui.traces.record.RecordText).filter { it.displayed(window) }
@@ -1492,7 +1492,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, "Search whole report", window, "Report window at $window")
             } finally {
                 d.scene.close()
@@ -1535,7 +1535,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 d.assertPrimary("Find in list", window, "All services at $window")
                 check(d, "battery", window, "All services at $window")
                 d.clickText("FS/data/anr/anr_1", window)
@@ -1589,7 +1589,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, pkg, window, "Apps list at $window")
                 d.clickText(pkg, window)
                 check(d, "janky frames", window, "Apps page at $window")
@@ -1639,7 +1639,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 val open = com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenAsTree
                 d.assertPrimary(open, window, "Files at $window")
                 d.assertNoShortTexts("Files at $window")
@@ -1651,7 +1651,7 @@ class NarrowWidthsTest {
                     "Open as tree to click at $window",
                 )
                 button.config[SemanticsActions.OnClick].action?.invoke()
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, "\"hello\"", window, "Files tree at $window")
                 d.assertPrimary("field 2", window, "Files tree at $window")
             } finally {
@@ -1700,7 +1700,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 val strip = d.nodes().single {
                     it.config.getOrNull(SemanticsProperties.TestTag) ==
                         com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineStripTag
@@ -1754,7 +1754,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, "LawnchairLauncher", window, "What was running at $window")
                 d.clickText("LawnchairLauncher", window)
                 check(d, "TextView", window, "What was running tree at $window")
@@ -1803,7 +1803,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, "Busiest processes", window, "CPU at $window")
                 check(d, "Time stalled waiting (last 10 s)", window, "CPU stalls at $window")
             } finally {
@@ -1849,7 +1849,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, "Janky frames", window, "Graphics at $window")
                 check(d, "Refresh rate", window, "Graphics display at $window")
             } finally {
@@ -1895,7 +1895,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, "USB · 500 mA max · 5 V", window, "Power & Doze charger at $window")
                 check(d, "What woke the CPU most", window, "Power & Doze wake sources at $window")
             } finally {
@@ -1941,7 +1941,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, "Show private details", window, "Radios switch at $window")
                 // One column under 700: the Bluetooth card scrolls into view below the fold at 360.
                 check(d, "390 / 433 Mbps", window, "Radios Wi-Fi card at $window")
@@ -1989,7 +1989,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, "com.sds.emm.cloud.knox.samsung", window, "Device setup owner at $window")
                 check(d, "Changed settings", window, "Device setup settings card at $window")
             } finally {
@@ -2045,7 +2045,7 @@ class NarrowWidthsTest {
             }
         })
         try {
-            d.frames(150)
+            d.framesUntilStill(150)
             d.block()
         } finally {
             d.scene.close()
@@ -2179,7 +2179,7 @@ class NarrowWidthsTest {
                         d.frames(2)
                         Thread.sleep(5)
                     }
-                    d.frames(60)
+                    d.framesUntilStill(60)
                     check(d, "Open in default app", window, "Raw text at $window")
                     d.assertPrimary("Find", window, "Raw text at $window")
                 } finally {
@@ -2220,7 +2220,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 d.clickText("Show", content)
                 check(d, "Reset ID", content, "Privacy at $window")
                 d.assertPrimary("not sent", content, "Privacy at $window")
@@ -2268,7 +2268,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, AGENT_ACCESS_TITLE, content, "AI at $window")
                 for (label in listOf("Add to an AI tool…", "Disconnect all", "Tools set up for 47321 need Update.")) {
                     d.assertPrimary(label, content, "AI at $window")
@@ -2293,7 +2293,7 @@ class NarrowWidthsTest {
             "no $label tab inside $width",
         )
         tab.config[SemanticsActions.OnClick].action?.invoke()
-        frames(150)
+        framesUntilStill(150)
     }
 
     // Settings › AI with agent access off: the master switch is the page's primary action.
@@ -2318,7 +2318,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 check(d, "Agent access", content, "AI master switch at $window")
                 d.assertPrimary(AGENT_ACCESS_TITLE, content, "AI master switch at $window")
             } finally {
@@ -2366,7 +2366,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(150)
+                d.framesUntilStill(150)
                 pressFirst?.let { d.clickText(it, content) }
                 check(d, primary, content, "Tools $name at $window")
                 check(d, TRACE_PROCESSOR_TITLE, content, "Tools $name at $window")
@@ -2389,7 +2389,7 @@ class NarrowWidthsTest {
                 }
             })
             try {
-                d.frames(60)
+                d.framesUntilStill(60)
                 out = d.nodes().filter { it.texts().isNotEmpty() && it.size.width > 0 }.flatMap { it.texts() }
             } finally {
                 d.scene.close()
@@ -2799,7 +2799,7 @@ class NarrowWidthsTest {
                     scheduler.advanceTimeBy(100)
                     scheduler.runCurrent()
                 }
-                d.frames(60)
+                d.framesUntilStill(60)
                 check(d, "Pause logcat", width, "Logcat at $width")
             } finally {
                 d.scene.close()

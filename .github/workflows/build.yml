@@ -21,16 +21,17 @@ jobs:
   # Tests run per OS in parallel with packaging, so no runner does test + package back to back.
   # Screenshot (-Pscreenshots) and device (-PdeviceTests) tests are excluded by default.
   test:
-    name: ${{ matrix.os }} (jvmTest)
+    name: ${{ matrix.os }} (${{ matrix.tests }})
     runs-on: ${{ matrix.os }}
-    # With every module's tests run (no build cache: a release tag, or the first run after a cache reset) the job took
-    # 21-27 minutes (macOS is slowest), the NDK install and the companion's native build included; with the cache,
-    # only changed modules and those above them run. A hung test otherwise holds the runner for GitHub's 6-hour default.
-    timeout-minutes: 55
+    # Two jobs per OS, each with about half of the tests (build.gradle.kts says which modules): in one job they took
+    # 20-31 minutes, because most changes touch a core module, and then the build cache saves little.
+    # A hung test otherwise holds the runner for GitHub's 6-hour default.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, windows-latest, ubuntu-latest]
+        tests: [jvmTestUpper, jvmTestLower]
     steps:
       - uses: actions/checkout@v4
 
@@ -57,32 +58,32 @@ jobs:
       # The Kotlin compiler runs inside Gradle (no separate 4 GB daemon) and the test JVM is capped (CI=true, see
       # build-logic/src/main/kotlin/ScrcpyJvmPlugin.kt): the runner died mid-tests, out of memory, after the real FFmpeg
       # tests were added.
-      # jvmTest runs every module's tests; --continue runs the rest when one module fails, so the log shows them all.
+      # The two halves together run every module's tests; --continue runs the rest when one module fails, so the log shows them all.
       # A release tag runs every test fresh, never from the build cache (TAG_FLAGS).
       - name: Test (Linux)
         if: runner.os == 'Linux'
-        timeout-minutes: 45
+        timeout-minutes: 35
         run: |
           # Diagnostics: memory and the biggest processes every 10 s, so a runner that dies mid-step shows why.
           ( while true; do echo "MEM $(free -m | awk 'NR==2{print "used="$3"M avail="$7"M"}') $(ps -eo rss=,comm= --sort=-rss | head -3 | awk '{printf "%s=%dM ", $2, $1/1024}')"; sleep 10; done ) &
           TAG_FLAGS=()
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAG_FLAGS+=(--no-build-cache); fi
-          xvfb-run --auto-servernum ./gradlew :composeApp:downloadBundledTools jvmTest --continue --stacktrace -Pkotlin.compiler.execution.strategy=in-process "${TAG_FLAGS[@]}"
+          xvfb-run --auto-servernum ./gradlew :composeApp:downloadBundledTools ${{ matrix.tests }} --continue --stacktrace -Pkotlin.compiler.execution.strategy=in-process "${TAG_FLAGS[@]}"
 
       - name: Test
         if: runner.os != 'Linux'
-        timeout-minutes: 45
+        timeout-minutes: 35
         shell: bash
         run: |
           TAG_FLAGS=()
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAG_FLAGS+=(--no-build-cache); fi
-          ./gradlew :composeApp:downloadBundledTools jvmTest --continue --stacktrace "${TAG_FLAGS[@]}"
+          ./gradlew :composeApp:downloadBundledTools ${{ matrix.tests }} --continue --stacktrace "${TAG_FLAGS[@]}"
 
       - name: Upload test reports on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: test-reports-${{ matrix.os }}
+          name: test-reports-${{ matrix.os }}-${{ matrix.tests }}
           path: |
             **/build/reports/tests/**
             **/build/test-results/**
