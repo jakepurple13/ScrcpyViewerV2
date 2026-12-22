@@ -231,7 +231,8 @@ display), `list_actions` (the user's quick actions), `list_macros` (the user's r
 runs), `recording_start` and
 `recording_stop` (a screen recording), `list_databases` and `db_query` (read-only SELECT on an app's SQLite
 database), and `list_dir` and `pull_file` (browse folders and copy a file to Downloads/Scrcpy Vwr/agent), and `save_repro` (a repro of the mirror window: screen video, taps, log and requests). Use these instead of `adb` while Scrcpy Vwr is connected:
-they need no mirror window, and each follows its switch in **Settings › AI › Phone**. A refused call names the
+they need no mirror window, and each follows its switch in **Settings › AI › Phone**. `ui_tree` answers in tens of ms
+when live layout is on for the phone (Inspect › Layout › Make it live); nothing to change in calls. A refused call names the
 switch to ask the user for.
 
 Database tools read debuggable apps, or any app once the user grants root in the mirror window's **Data** tab.

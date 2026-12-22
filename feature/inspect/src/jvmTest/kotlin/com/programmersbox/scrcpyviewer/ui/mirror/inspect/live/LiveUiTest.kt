@@ -56,14 +56,14 @@ class LiveUiTest {
         error("never: $what")
     }
 
-    /** Every text node at least 40 px wide, and inside the window. */
+    /** Every text node at least 40 px wide, and inside the window's width. */
     private fun SceneDriver.textsFit(width: Int) {
         for (n in nodes()) {
             val text = n.config.getOrNull(SemanticsProperties.Text)?.joinToString() ?: continue
             if (text.isBlank()) continue
-            val b = n.boundsInRoot
-            assertTrue(b.width >= 40f, "\"$text\" squeezed to ${b.width} px at $width dp")
-            assertTrue(b.right <= width + 0.5f, "\"$text\" ends at ${b.right}, past $width dp")
+            // Unclipped: words scrolled out of the card's capped body still have their width.
+            assertTrue(n.size.width >= 40, "\"$text\" squeezed to ${n.size.width} px at $width dp")
+            assertTrue(n.positionInRoot.x + n.size.width <= width + 0.5f, "\"$text\" ends past $width dp")
         }
     }
 

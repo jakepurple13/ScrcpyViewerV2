@@ -984,6 +984,16 @@ fun rememberQuickActions(
                     deviceName = { currentTitle },
                     notify = { msg -> currentNotify(msg) },
                     findings = inspectFindings,
+                    live = com.programmersbox.scrcpyviewer.ui.mirror.inspect.live.LiveLayoutState(
+                        com.programmersbox.scrcpyviewer.ui.mirror.inspect.live.liveControl(
+                            serial,
+                            koin.get<com.programmersbox.scrcpyviewer.inspect.live.LiveLayout>(),
+                            koin.get<com.programmersbox.scrcpyviewer.inspect.live.CompanionSetup>(),
+                            koin.get<com.programmersbox.scrcpyviewer.state.AppSettings>(),
+                        ),
+                        scope,
+                    // Opening the mirror finds a service turned on from the phone (rate-limited).
+                    ).also { it.onShown() },
                 )
             },
             runMany = koin.getOrNull<com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation>(),

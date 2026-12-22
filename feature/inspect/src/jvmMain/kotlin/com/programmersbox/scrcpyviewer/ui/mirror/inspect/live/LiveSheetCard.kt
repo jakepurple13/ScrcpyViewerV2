@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +41,9 @@ import com.programmersbox.scrcpyviewer.ui.theme.Checkbox
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 
 const val LIVE_SHEET_TAG = "live-sheet"
+
+/** The card's words scroll past this height; the buttons below them always show. */
+private val BODY_MAX_HEIGHT = 240.dp
 
 private val GAINS = listOf(
     "Follows the screen" to "The tree and the pink bounds update as the screen changes. No Refresh, no 1 s wait.",
@@ -91,51 +97,71 @@ private fun ColumnScope.Variant(state: LiveLayoutState, variant: LiveSheet, phon
     val idle = busy == null
     when (variant) {
         LiveSheet.Offer -> {
-            Title("Make the layout live")
-            Body("Today each read asks the phone for a fresh dump. Live layout keeps the tree ready in Scrcpy Vwr Capture instead.")
-            Gains()
-            Body(
-                "It turns on the accessibility service in Scrcpy Vwr Capture on $phone. The service reads the screen only " +
-                    "when Scrcpy Vwr asks, and sends it only to this computer.",
-            )
-            Tick(state)
+            Scroller {
+                Title("Make the layout live")
+                Body("Today each read asks the phone for a fresh dump. Live layout keeps the tree ready in Scrcpy Vwr Capture instead.")
+                Gains()
+                Body(
+                    "It turns on the accessibility service in Scrcpy Vwr Capture on $phone. The service reads the screen only " +
+                        "when Scrcpy Vwr asks, and sends it only to this computer.",
+                )
+                Tick(state)
+            }
             Buttons("Not now" to state::closeSheet, "Turn on" to state::turnOn, idle)
         }
         is LiveSheet.NeedsCompanion -> {
-            Title("Make the layout live")
-            Body(
-                if (variant.outdated) {
-                    "Live layout needs a newer Scrcpy Vwr Capture on $phone. Updating keeps what the Network tab set up. " +
-                        "Snapshot keeps working meanwhile."
-                } else {
-                    "Live layout needs Scrcpy Vwr Capture on $phone, the small app the Network tab already installs. " +
-                        "Snapshot keeps working without it."
-                },
-            )
-            if (variant.installFailed) Note("Couldn't install Scrcpy Vwr Capture on $phone. Snapshot keeps working.")
-            Gains()
+            Scroller {
+                Title("Make the layout live")
+                Body(
+                    if (variant.outdated) {
+                        "Live layout needs a newer Scrcpy Vwr Capture on $phone. Updating keeps what the Network tab set up. " +
+                            "Snapshot keeps working meanwhile."
+                    } else {
+                        "Live layout needs Scrcpy Vwr Capture on $phone, the small app the Network tab already installs. " +
+                            "Snapshot keeps working without it."
+                    },
+                )
+                if (variant.installFailed) Note("Couldn't install Scrcpy Vwr Capture on $phone. Snapshot keeps working.")
+                Gains()
+            }
             Buttons("Not now" to state::closeSheet, (if (variant.outdated) "Update and turn on" else "Install and turn on") to state::installAndTurnOn, idle)
         }
         LiveSheet.Blocked -> {
-            Title("$phone didn't allow it over USB")
-            Note("This phone blocks accessibility services set from a computer (often a work phone).")
-            Body("You can turn it on on the phone: Settings › Accessibility › Scrcpy Vwr Capture. Snapshot keeps working meanwhile.")
+            Scroller {
+                Title("$phone didn't allow it over USB")
+                Note("This phone blocks accessibility services set from a computer (often a work phone).")
+                Body("You can turn it on on the phone: Settings › Accessibility › Scrcpy Vwr Capture. Snapshot keeps working meanwhile.")
+            }
             Buttons("Keep snapshot" to state::closeSheet, "Open the setting on the phone" to state::openSettingsAndWait, idle)
         }
         LiveSheet.Waiting -> {
-            Title("Waiting for the phone")
-            Body("Accessibility settings is open on $phone. Turn on Scrcpy Vwr Capture there, then tap Allow.")
+            Scroller {
+                Title("Waiting for the phone")
+                Body("Accessibility settings is open on $phone. Turn on Scrcpy Vwr Capture there, then tap Allow.")
+            }
             Buttons("Cancel" to state::closeSheet, null, true)
         }
         LiveSheet.NoAnswer -> {
-            Title("$phone didn't answer")
-            Body(
-                "We checked for 2 minutes and live layout didn't start. If you turned it on, it may need a moment; " +
-                    "Inspect picks it up next time it opens.",
-            )
+            Scroller {
+                Title("$phone didn't answer")
+                Body(
+                    "We checked for 2 minutes and live layout didn't start. If you turned it on, it may need a moment; " +
+                        "Inspect picks it up next time it opens.",
+                )
+            }
             Buttons("Not now" to state::closeSheet, "Try again" to state::openSettingsAndWait, idle)
         }
     }
+}
+
+/** A card's words, capped in height and scrolling, so its buttons stay in view in a short window. */
+@Composable
+private fun Scroller(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().heightIn(max = BODY_MAX_HEIGHT).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        content = content,
+    )
 }
 
 @Composable
