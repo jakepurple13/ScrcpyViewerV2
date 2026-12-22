@@ -106,7 +106,12 @@ fun InspectTab(
     val copy = onCopy ?: { text: String -> clipboard.setText(AnnotatedString(text)) }
     val on by state.on.collectAsState()
     val segment = state.segment.value
-    Column(modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // The whole tab scrolls: the source row, the tree (which keeps its own capped scroll) and the picked view's
+    // details are taller than a short panel together.
+    Column(
+        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         AdaptiveSegmentedButtons(
             options = InspectTool.entries.map { SegmentOption(it, it.label, TOOL_ICONS[it]) },
             selected = segment,
@@ -153,8 +158,9 @@ private fun ToolHeader(title: String, status: String, on: Boolean, onChange: (Bo
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OffCard(tool: InspectTool, words: ToolCopy, onTurnOn: () -> Unit) {
+    // The tab scrolls as a whole (see InspectTab), so this card needs no scroll of its own.
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
