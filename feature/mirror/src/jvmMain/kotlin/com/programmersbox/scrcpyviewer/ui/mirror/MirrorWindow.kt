@@ -761,8 +761,9 @@ fun MirrorWindow(
             if (isOpenReportKey(event)) {
                 if (event.type == KeyEventType.KeyDown) openReport()
                 true
-            } else if (isSaveReproKey(event)) {
-                // ⌘⇧R opens the save sheet; its release is kept from the phone too.
+            } else if (reproStrip != null && isSaveReproKey(event)) {
+                // ⌘⇧R opens the save sheet; its release is kept from the phone too. A window with no keeper has no
+                // sheet to open, so the phone gets the key.
                 if (event.type == KeyEventType.KeyDown) reproStrip?.onClick?.invoke()
                 true
             } else if (isRecordMacroKey(event)) {
@@ -1254,13 +1255,13 @@ fun MirrorWindow(
                             val saver = reproSaver ?: return@ReproSaveSheet
                             sheet.phase = com.programmersbox.scrcpyviewer.repro.ui.SavePhase.Saving
                             reproScope.launch {
-                                saveRepro(sheet, saver, serial, model, captureRegistry, { Screenshot.copyLatest { session.frames.value } }) {
+                                saveRepro(
+                                    sheet, saver, serial, model, captureRegistry, { Screenshot.copyLatest { session.frames.value } },
+                                    bugReportJobs.finished, bugReportJobs.jobs,
+                                ) {
                                     val d = currentDevice
                                     d != null && bugReportJobs.start(d, com.programmersbox.scrcpyviewer.bugreport.ReportOrigin.MirrorTile) is
                                         com.programmersbox.scrcpyviewer.bugreport.StartResult.Started
-                                }
-                                if (com.programmersbox.scrcpyviewer.repro.ReproPart.BugReport in sheet.ticked() && sheet.phase is com.programmersbox.scrcpyviewer.repro.ui.SavePhase.Saved) {
-                                    awaitReproBugReport(sheet, saver, serial, bugReportJobs.finished)
                                 }
                             }
                         },
