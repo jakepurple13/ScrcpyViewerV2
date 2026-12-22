@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.graphics.Point
 import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
@@ -22,22 +24,48 @@ class LayoutService : AccessibilityService() {
     private val reader = Executors.newSingleThreadExecutor { Thread(it, "layout-dump").apply { isDaemon = true } }
     private val requests = LayoutRequests(dump = ::dump, send = { link?.send(it) })
     private val throttle = ChangeThrottle(now = System::currentTimeMillis)
+    private val handler = Handler(Looper.getMainLooper())
+    private val offOnDisconnect by lazy {
+        val prefs = getSharedPreferences("layout", MODE_PRIVATE)
+        OffOnDisconnect(
+            store = object : FlagStore {
+                override var offOnDisconnect: Boolean
+                    get() = prefs.getBoolean("offOnDisconnect", false)
+                    set(value) = prefs.edit().putBoolean("offOnDisconnect", value).apply()
+            },
+            schedule = { delay, action ->
+                val r = Runnable(action)
+                handler.postDelayed(r, delay)
+                Cancel { handler.removeCallbacks(r) }
+            },
+            turnOff = ::disableSelf,
+        )
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        // Armed before the socket opens, so a desktop that connects at once cancels it rather than racing it.
+        offOnDisconnect.onServiceConnected()
         link = synchronized(SOCKET_LOCK) {
             // An instance Android has given up on (its process killed by an update, then the service turned on again)
             // may never get onUnbind and would keep the socket: the newest instance takes it over.
             openLink?.close()
             runCatching {
-                LayoutLink(onMessage = ::onMessage, onConnect = {}, onDisconnect = {}).also { it.start() }
+                LayoutLink(
+                    onMessage = ::onMessage,
+                    onConnect = offOnDisconnect::onClientConnected,
+                    onDisconnect = offOnDisconnect::onClientGone,
+                ).also { it.start() }
             }.onFailure { Log.e(TAG, "couldn't open the layout socket", it) }.getOrNull().also { openLink = it }
         }
     }
 
     private fun onMessage(m: LayoutMessage) {
         when (m) {
-            is LayoutMessage.Hello -> link?.send(LayoutMessage.Hello(appVersion()))
+            is LayoutMessage.Hello -> {
+                offOnDisconnect.onHello(m.offOnDisconnect)
+                link?.send(LayoutMessage.Hello(appVersion()))
+            }
             is LayoutMessage.Dump -> reader.execute { requests.handle(m) }
             else -> Unit
         }
@@ -77,6 +105,7 @@ class LayoutService : AccessibilityService() {
     }
 
     private fun shutdown() {
+        handler.removeCallbacksAndMessages(null)
         synchronized(SOCKET_LOCK) {
             link?.close()
             if (openLink === link) openLink = null
