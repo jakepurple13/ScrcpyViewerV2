@@ -154,7 +154,6 @@ fun main(args: Array<String>) {
     val devRun = System.getProperty("scrcpyviewer.devLabel") != null
     if (!devRun && handoff.handOff(launchRepros)) return
     launchRepros.forEach(OsOpenedFiles::offer)
-    OsOpenedFiles.installMacHandler()
     // First, so a crash anywhere is reported: Telemetry is set below, once Koin has built it.
     val crashTelemetry = AtomicReference<Telemetry?>(null)
     CrashCapture.install(crashTelemetry::get)
@@ -212,7 +211,9 @@ fun main(args: Array<String>) {
         .onFailure { System.getLogger("scrcpyviewer.Tray").log(System.Logger.Level.WARNING, "No tray icon files", it) }
         .getOrNull()
     // Single instance off: a dev run next to the installed app must not hand off to it and exit.
-    nucleusApplication(enableSingleInstance = false) {
+    nucleusApplication(args, enableSingleInstance = false) {
+        // A repro opened from Finder (or a link) while running: Tao hands it over as a file: deep link.
+        remember { onDeepLink(OsOpenedFiles::offerUri) }
         // Composition runs on the UI thread: from now on a crash there is queued without blocking it.
         remember { CrashCapture.markUiThread() }
         val settings by appSettings.settings.collectAsState()

@@ -93,7 +93,7 @@ class OpenFileHandoff(private val inbox: Path, private val pollMs: Long = 300) {
 
 /**
  * Repro files the OS asked this copy to open: from its launch arguments, from a second copy ([OpenFileHandoff]), and
- * on macOS from Finder's open-file event, which can come before the app has built its windows. Collect once.
+ * on macOS from Finder's open event, which can come before the app has built its windows. Collect once.
  */
 object OsOpenedFiles {
     private val pending = kotlinx.coroutines.channels.Channel<Path>(kotlinx.coroutines.channels.Channel.UNLIMITED)
@@ -103,13 +103,13 @@ object OsOpenedFiles {
         pending.trySend(file)
     }
 
-    /** Finder sends a double-clicked file to the running app as an event, not as an argument. */
-    fun installMacHandler() {
-        if (!java.awt.Desktop.isDesktopSupported()) return
-        val desktop = java.awt.Desktop.getDesktop()
-        if (!desktop.isSupported(java.awt.Desktop.Action.APP_OPEN_FILE)) return
-        runCatching {
-            desktop.setOpenFileHandler { event -> reproArgs(event.files.map { it.path }.toTypedArray()).forEach(::offer) }
-        }
+    /**
+     * Finder sends a double-clicked file to the running app as an open event, not as an argument. Nucleus' Tao
+     * backend passes it on as a `file:` deep link ([dev.nucleusframework.application.NucleusApplicationScope.onDeepLink]).
+     */
+    fun offerUri(uri: java.net.URI) {
+        if (!uri.scheme.equals("file", ignoreCase = true)) return
+        val path = runCatching { Paths.get(uri) }.getOrNull() ?: return
+        reproArgs(arrayOf(path.toString())).forEach(::offer)
     }
 }
