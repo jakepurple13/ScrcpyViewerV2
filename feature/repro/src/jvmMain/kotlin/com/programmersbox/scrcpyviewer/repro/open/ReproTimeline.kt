@@ -36,8 +36,14 @@ class ReproTimeline(
             repro.videos.drop(1).map { TimelineMark(it.startMs, MarkKind.Reconnected) }
         ).sortedBy { it.atMs }
 
-    private val segmentEnds: List<Long> = repro.videos.mapIndexed { i, v ->
-        durations[v.path]?.let { v.startMs + it } ?: repro.videos.getOrNull(i + 1)?.startMs ?: endMs
+    private val segmentEnds = androidx.compose.runtime.mutableStateListOf<Long>().apply {
+        repro.videos.forEachIndexed { i, v -> add(durations[v.path]?.let { v.startMs + it } ?: repro.videos.getOrNull(i + 1)?.startMs ?: endMs) }
+    }
+
+    /** [path]'s video turned out to last [ms] (its frames are read): it ends there, not at the next one's start. */
+    fun videoLength(path: Path, ms: Long) {
+        val i = repro.videos.indexOfFirst { it.path == path }
+        if (i >= 0) segmentEnds[i] = repro.videos[i].startMs + ms
     }
 
     private var playhead by mutableLongStateOf(startMs)
@@ -50,6 +56,12 @@ class ReproTimeline(
         }
 
     var playing by mutableStateOf(false)
+
+    /** Plays or pauses; a play from the end starts over. */
+    fun togglePlay() {
+        if (!playing && playhead >= endMs) playheadMs = startMs
+        playing = !playing
+    }
 
     fun seek(ms: Long) {
         playheadMs = ms

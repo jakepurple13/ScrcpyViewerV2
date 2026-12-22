@@ -171,6 +171,7 @@ fun main() {
     val inputFollowing = koin.get<InputFollowing>()
     // Now, before any bug report job can finish: it opens finished reports, and those are not replayed.
     val bugReportWindows = koin.get<BugReportWindows>()
+    val reproWindows = koin.get<com.programmersbox.scrcpyviewer.repro.open.ReproWindows>()
     val traceWindows = koin.get<TraceWindows>()
     val skinEditorWindows = koin.get<SkinEditorWindows>()
     val bugReportCacheDir = koin.get<BugReportCacheDir>()
@@ -206,6 +207,7 @@ fun main() {
         val mirrors by mirrorController.open.collectAsState()
         val backgroundMirrors by mirrorController.background.collectAsState()
         val reports by bugReportWindows.open.collectAsState()
+        val repros by reproWindows.open.collectAsState()
         val rawWindows by bugReportWindows.raw.collectAsState()
         val loadedReports by bugReportWindows.loaded.collectAsState()
         val traceWindowsOpen by traceWindows.open.collectAsState()
@@ -434,6 +436,15 @@ fun main() {
         for ((serial, session) in mirrors - backgroundMirrors) {
             key(serial) {
                 MirrorWindow(serial, session, mirrorController, appTheme, settings.captureDir, afterScreenshot = settings.afterShot, animate = settings.animateMirrorWindows, adb = adbClient)
+            }
+        }
+        // One window per open repro; they close with the app.
+        for (r in repros) {
+            key(r.file) {
+                com.programmersbox.scrcpyviewer.repro.open.ReproWindow(
+                    r, appTheme, windows = reproWindows,
+                    opener = { LastActiveWindow.bounds() ?: mainWindow?.screenRect() },
+                ) { reproWindows.close(r.file) }
             }
         }
         // One window per open bug report; they close with the app.
