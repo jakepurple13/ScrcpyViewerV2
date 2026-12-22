@@ -60,7 +60,14 @@ class A11yState internal constructor(
     private val frame: () -> Pixels?,
     /** Where the frame is grabbed and sampled: off the UI thread. */
     private val work: kotlin.coroutines.CoroutineContext,
+    private val findings: InspectFindings = InspectFindings(),
 ) {
+    /** The newest agent `check_accessibility` of this phone, for the "Checked by <agent>" card. */
+    val agentCheck: StateFlow<AgentCheck?> = findings.of(serial)
+
+    /** Dismisses the agent's check. */
+    fun dismissAgentCheck() = findings.clear(serial)
+
     private val _run = MutableStateFlow<A11yRun>(A11yRun.NotChecked)
     val run: StateFlow<A11yRun> = _run.asStateFlow()
 
@@ -153,28 +160,38 @@ class A11yState internal constructor(
     }
 
     private suspend fun analyze(tree: ScreenTree): A11yRun.Done {
-        val skipped = LinkedHashMap<IssueKind, String>()
         val dpi = runCatching { density() }.getOrNull()
-        val targets = if (dpi != null) targetIssues(tree, dpi) else emptyList<A11yIssue>().also { skipped[IssueKind.Targets] = "screen density unknown" }
-        val size = runCatching { screenSize() }.getOrNull() ?: tree.size?.let { it.right to it.bottom }
+        val size = runCatching { screenSize() }.getOrNull()
         // A frame released between the read and the copy gives null: one more try.
         val pixels = frame() ?: frame()
-        val contrast = when {
-            pixels == null -> emptyList<A11yIssue>().also { skipped[IssueKind.Contrast] = "no mirror frame" }
-            size == null -> emptyList<A11yIssue>().also { skipped[IssueKind.Contrast] = "screen size unknown" }
-            else -> contrast(tree, pixels, size, dpi ?: 160)
-        }
-        return A11yRun.Done(labelIssues(tree) + targets + contrast, app(tree), wallClock(), skipped)
+        return checkScreen(tree, dpi, size, pixels, wallClock())
     }
-
-    private fun contrast(tree: ScreenTree, pixels: Pixels, size: Pair<Int, Int>, dpi: Int): List<A11yIssue> {
-        val (sw, sh) = size
-        return tree.all().map { it.first }.filter { !it.text.isNullOrBlank() }.mapNotNull { node ->
-            val region = pixels.region(treeToFrame(node.bounds, sw, sh, pixels.width, pixels.height))
-            contrastIssue(node, region, node.bounds.height, dpi)
-        }.toList()
-    }
-
-    private fun app(tree: ScreenTree): String =
-        tree.all().mapNotNull { it.first.pkg }.toList().groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: ""
 }
+
+/**
+ * Every check on [tree]: labels always, targets with [densityDpi], contrast with [pixels] (the screen's frame, any
+ * scale) and [screenSize] (else the tree's root bounds). A check it can't run is named in [A11yRun.Done.skipped].
+ * The tab and the agent's `check_accessibility` both use it.
+ */
+fun checkScreen(tree: ScreenTree, densityDpi: Int?, screenSize: Pair<Int, Int>?, pixels: Pixels?, at: Long): A11yRun.Done {
+    val skipped = LinkedHashMap<IssueKind, String>()
+    val targets = if (densityDpi != null) targetIssues(tree, densityDpi) else emptyList<A11yIssue>().also { skipped[IssueKind.Targets] = "screen density unknown" }
+    val size = screenSize ?: tree.size?.let { it.right to it.bottom }
+    val contrast = when {
+        pixels == null -> emptyList<A11yIssue>().also { skipped[IssueKind.Contrast] = "no mirror frame" }
+        size == null -> emptyList<A11yIssue>().also { skipped[IssueKind.Contrast] = "screen size unknown" }
+        else -> contrastIssues(tree, pixels, size, densityDpi ?: 160)
+    }
+    return A11yRun.Done(labelIssues(tree) + targets + contrast, mainApp(tree), at, skipped)
+}
+
+private fun contrastIssues(tree: ScreenTree, pixels: Pixels, size: Pair<Int, Int>, dpi: Int): List<A11yIssue> {
+    val (sw, sh) = size
+    return tree.all().map { it.first }.filter { !it.text.isNullOrBlank() }.mapNotNull { node ->
+        val region = pixels.region(treeToFrame(node.bounds, sw, sh, pixels.width, pixels.height))
+        contrastIssue(node, region, node.bounds.height, dpi)
+    }.toList()
+}
+
+private fun mainApp(tree: ScreenTree): String =
+    tree.all().mapNotNull { it.first.pkg }.toList().groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: ""

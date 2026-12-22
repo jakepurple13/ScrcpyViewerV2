@@ -23,10 +23,12 @@ enum class AgentGroup(val title: String, val tab: AgentTab) {
     Capture("Network capture", AgentTab.Network),
     Conditions("Network conditions", AgentTab.Network),
     Screen("Screen", AgentTab.Phone),
+    Inspect("Inspect", AgentTab.Phone),
     Apps("Apps", AgentTab.Phone),
     Files("Files", AgentTab.Phone),
     Device("Device", AgentTab.Phone),
     QuickActions("Quick actions", AgentTab.Phone),
+    Send("Send", AgentTab.Phone),
     Macros("Macros", AgentTab.Phone),
 }
 
@@ -58,6 +60,8 @@ enum class AgentSwitch(
     ScreenRecording("recording", "Screen recording", "Record the phone's screen, in a window or in the background, to your Recordings folder", SwitchKind.PrivateData, AgentGroup.Screen, true),
     Input("input", "Tap, swipe and type", "Tap, swipe, type text and press keys on the phone", SwitchKind.Changes, AgentGroup.Screen, true, "tap and type"),
     Sessions("sessions", "Start and end sessions", "Run a phone in the background or open its mirror window", SwitchKind.Changes, AgentGroup.Screen, true, "start a session on"),
+    CheckAccessibility("check_accessibility", "Check accessibility", "Find unlabeled elements, small touch targets and low-contrast text on the screen", SwitchKind.Reads, AgentGroup.Inspect, true),
+    ReadPerformance("performance_stats", "Read performance", "Frame rate, janky frames, CPU and memory of the app in front", SwitchKind.Reads, AgentGroup.Inspect, true),
     AppsList("apps_list", "List apps", "See installed apps, versions and permissions", SwitchKind.Reads, AgentGroup.Apps, true),
     AppDatabases("db", "App databases", "Read databases of debuggable apps, or any app on a rooted phone", SwitchKind.PrivateData, AgentGroup.Apps, true),
     AppControl("app_control", "Open, stop and reset apps", "Open and force-stop apps, clear their data, change permissions, open links", SwitchKind.Changes, AgentGroup.Apps, true, "open and stop apps"),
@@ -66,6 +70,9 @@ enum class AgentSwitch(
     DeviceState("device_state", "Read device state", "Battery, network, language, display and animation settings", SwitchKind.Reads, AgentGroup.Device, true),
     DeviceSettings("device_settings", "Change device settings", "Dark mode, font size, animations, stay awake, show taps", SwitchKind.Changes, AgentGroup.Device, true, "change settings on"),
     ActionsList("actions_list", "See your quick actions", "List the quick actions you've made", SwitchKind.Reads, AgentGroup.QuickActions, true),
+    PostNotifications("post_notification", "Post notifications", "Post a test notification on the phone (it shows as Shell)", SwitchKind.Changes, AgentGroup.Send, true, "post a notification on"),
+    SendBroadcasts("send_broadcast", "Send broadcasts", "Send a broadcast to an app's receiver, with extras. The shell can reach system receivers too.", SwitchKind.Changes, AgentGroup.Send, true, "send a broadcast to"),
+    StartActivities("start_activity", "Start activities", "Start an app's activity with an action, data, flags and extras", SwitchKind.Changes, AgentGroup.Send, true, "start an activity on"),
     RunActions("actions_run", "Run quick actions", "Run the quick actions you've made, toggles included", SwitchKind.Changes, AgentGroup.QuickActions, true, "run quick actions on"),
     MacrosList("macros_list", "See macros", "List the macros you've recorded and their steps", SwitchKind.Reads, AgentGroup.Macros, true),
     MacrosPlay("macros_play", "Play macros", "Play the macros you've recorded on a phone", SwitchKind.Changes, AgentGroup.Macros, true, "play macros on"),
@@ -79,14 +86,14 @@ enum class ChangeLevel { Off, Ask, Allow }
 
 /**
  * A Changes switch's level on a new install (null for the other kinds): Allow, but Ask for apps (it can erase an app's
- * data) and Off for Watch every app (it reaches past the apps the user picked) and for Offline on the whole phone (it
+ * data) and for broadcasts (the shell reaches system receivers), and Off for Watch every app (it reaches past the apps the user picked) and for Offline on the whole phone (it
  * turns off the phone's radios).
  */
 val AgentSwitch.defaultLevel: ChangeLevel?
     get() = when {
         kind != SwitchKind.Changes -> null
         this == AgentSwitch.AllApps || this == AgentSwitch.WholePhoneOffline -> ChangeLevel.Off
-        this == AgentSwitch.AppControl -> ChangeLevel.Ask
+        this == AgentSwitch.AppControl || this == AgentSwitch.SendBroadcasts -> ChangeLevel.Ask
         else -> ChangeLevel.Allow
     }
 
@@ -97,7 +104,12 @@ fun AgentSettings.level(s: AgentSwitch): ChangeLevel {
     require(s.isChange) { "${s.id} isn't a Changes switch" }
     changeLevels[s.id]?.let { return it }
     val d = requireNotNull(s.defaultLevel)
-    return if (d == ChangeLevel.Allow) newToolLevel else d
+    return when {
+        d == ChangeLevel.Allow -> newToolLevel
+        // An install whose new tools start Off gets broadcasts Off too: Ask would be more than it gives any new tool.
+        s == AgentSwitch.SendBroadcasts && newToolLevel == ChangeLevel.Off -> ChangeLevel.Off
+        else -> d
+    }
 }
 
 fun AgentSettings.withLevel(s: AgentSwitch, l: ChangeLevel): AgentSettings {

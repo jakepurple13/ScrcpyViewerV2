@@ -91,6 +91,11 @@ class PhoneDeps(
     val home: () -> Path = { Path.of(System.getProperty("user.home")) },
     /** How long `db_query` lets one statement run before stopping it. */
     val dbQueryTimeoutMs: Long = 10_000,
+    /** The Send tab's recent sends: what agents send lands there too, marked with the agent. */
+    val sends: com.programmersbox.scrcpyviewer.send.SendStore? = null,
+    /** Where `check_accessibility` leaves its issues for the phone's Inspect tab ("Checked by <agent>"). */
+    val inspectFindings: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings =
+        com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings(),
     /** Plays macros for `play_macro`; null where macros can't play. */
     val macros: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner? = null,
 ) {
