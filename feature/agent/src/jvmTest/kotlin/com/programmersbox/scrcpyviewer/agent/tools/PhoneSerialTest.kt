@@ -92,12 +92,15 @@ class PhoneSerialTest {
             "launch_app" to AgentSwitch.AppControl, "stop_app" to AgentSwitch.AppControl,
             "clear_app_data" to AgentSwitch.AppControl, "set_permission" to AgentSwitch.AppControl,
             "open_link" to AgentSwitch.AppControl, "push_file" to AgentSwitch.FilesPush,
+            "post_notification" to AgentSwitch.PostNotifications, "send_broadcast" to AgentSwitch.SendBroadcasts,
+            "start_activity" to AgentSwitch.StartActivities,
             "set_device_setting" to AgentSwitch.DeviceSettings, "run_action" to AgentSwitch.RunActions,
             "list_macros" to AgentSwitch.MacrosList, "play_macro" to AgentSwitch.MacrosPlay,
             "save_repro" to AgentSwitch.SaveRepros,
             "logcat_clear" to AgentSwitch.LogcatClear,
             "start_session" to AgentSwitch.Sessions, "stop_session" to AgentSwitch.Sessions,
             "set_network_conditions" to AgentSwitch.NetworkConditions, "clear_network_conditions" to AgentSwitch.NetworkConditions,
+            "check_accessibility" to AgentSwitch.CheckAccessibility, "performance_stats" to AgentSwitch.ReadPerformance,
         )
         // list_devices and stop_capture are never refused, so no switch governs them.
         val unswitched = setOf("list_devices", "stop_capture")

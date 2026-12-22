@@ -59,7 +59,15 @@ class InspectState(
     work: kotlin.coroutines.CoroutineContext = kotlinx.coroutines.Dispatchers.Default,
     /** Shows a short message in the window (Save's result). */
     val notify: (String) -> Unit = {},
+    /** Agents' accessibility checks, app-wide: this window shows its phone's. */
+    findings: InspectFindings = InspectFindings(),
 ) {
+    /** The Performance tool. */
+    val perf: PerfState = PerfState(scope, shell, clock)
+
+    /** Opens the record dialog for a 10 s trace of a package; set by the mirror window. */
+    var onRecordTrace: (pkg: String) -> Unit = {}
+
     /** The mirror's current frame, for contrast; set by the mirror window. */
     var frameSource: () -> com.programmersbox.scrcpyviewer.media.VideoFrame? = { null }
 
@@ -108,6 +116,7 @@ class InspectState(
         screenSize = { _screenSize.value ?: readOrNull("wm size")?.let(::parseWmSize)?.also { _screenSize.value = it } },
         frame = { frameSource()?.grab() },
         work = work,
+        findings = findings,
     )
 
     private var loop: Job? = null
@@ -122,6 +131,7 @@ class InspectState(
         anyOnState.value = _on.value.isNotEmpty()
         if (tool == InspectTool.Layout) if (on) startLayout() else stopLayout()
         if (tool == InspectTool.Accessibility) if (on) a11y.start() else a11y.stop()
+        if (tool == InspectTool.Performance) if (on) perf.start() else perf.stop()
     }
 
     fun setFrozen(frozen: Boolean) {

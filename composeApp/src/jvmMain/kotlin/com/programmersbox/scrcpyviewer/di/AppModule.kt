@@ -194,6 +194,15 @@ class StorageModule {
     @Singleton
     fun linkStore(@Provided dataDir: DataDir): LinkStore = LinkStore(dataDir.path.resolve("links.json"))
 
+    /** Agents' accessibility checks, shared by the agent tools and every mirror window's Inspect tab. */
+    @Singleton
+    fun inspectFindings(): com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings =
+        com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings()
+
+    @Singleton
+    fun sendStore(@Provided dataDir: DataDir): com.programmersbox.scrcpyviewer.send.SendStore =
+        com.programmersbox.scrcpyviewer.send.SendStore(dataDir.path.resolve("send.json"))
+
     /** Watches `actions-inbox` for action files AI tools drop in; `main()` starts it. */
     @Singleton
     fun actionInbox(@Provided dataDir: DataDir, store: ActionStore): ActionInbox =
@@ -740,6 +749,8 @@ class AgentModule {
         scope: AppScope,
         windows: DeviceWindows,
         background: BackgroundSessions,
+        sends: com.programmersbox.scrcpyviewer.send.SendStore,
+        inspectFindings: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings,
         macroRunner: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner,
         reproSaves: com.programmersbox.scrcpyviewer.repro.auto.ReproSaves,
     ): AgentTools {
@@ -769,6 +780,8 @@ class AgentModule {
                 grantedRoot = databaseRoots::granted,
                 dbCacheDir = { dbCache },
                 pushCacheDir = { pushCache },
+                sends = sends,
+                inspectFindings = inspectFindings,
                 macros = macroRunner,
                 repros = reproSaves,
             ),

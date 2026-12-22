@@ -595,6 +595,9 @@ class AgentServer(
               recording_start records the phone's session (a window or background session; it never asks first),
               recording_stop saves the video. To record the phone while you test it, call recording_start before and
               recording_stop after. Recordings stop on their own after a time limit.
+            - Inspect: check_accessibility checks the screen for missing labels, small touch targets and low
+              contrast, and its issues also show in the user's Inspect tab; performance_stats measures the app in
+              front for a few seconds (fps, janky frames, worst frame, CPU, memory).
             - Apps: list_apps lists installed packages, app_info reads one app's version and permissions;
               list_databases lists an app's SQLite databases, db_query runs one read-only SELECT on a copy of one
               (a debuggable app, or any app once the user grants root in the mirror window's Data tab).
@@ -621,7 +624,11 @@ class AgentServer(
               folders); set_device_setting changes dark mode, font size, animations, stay awake or show taps (it
               answers the previous value to pass back to undo; locale is refused); run_action runs a quick action
               (one that asks to confirm, or one an agent made or changed, asks the user every time; values are
-              filled quoted and refused for commands that evaluate text); logcat_clear empties the log.
+              filled quoted and refused for commands that evaluate text); logcat_clear empties the log;
+              post_notification posts a test notification (it shows as Shell, Android 10+), send_broadcast sends
+              am broadcast with an action, an optional receiver component and typed extras, and start_activity starts
+              an activity (component, or package for its launcher activity) with an action, data, flags and extras and
+              answers the launch time. Each answers the command it ran; what they send shows in the Send tab's Recent.
             Changing the phone follows each tool's setting in Settings › AI, Off, Ask or Allow: Off refuses it; Ask
             prompts the user on the first change, in the mirror window or on a notification for a background session,
             and waits up to 60 s (if they say no, don't retry for a minute), and the user's yes covers every tool

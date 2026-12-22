@@ -169,7 +169,14 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
 - **Logcat.** Live `adb logcat` with Android Studio's filter language (`tag:`, `package:`, `level:`, `is:crash`,
   regex and more), level colors, folded stack traces and autocomplete. **Show in Logcat** in the Apps tab filters to
   one app. **Open in new window** moves Logcat to its own window, with an always-on-top pin.
-- **Links.** Open a web link, custom-scheme link or intent URI on the device. Pick the app to open it with, force-stop
+- **Send.** Four segments: Link, Notification, Broadcast and Activity. **Notification** posts a test notification (title,
+  text and a Big text, Default or Inbox style) on Android 10 and newer. It shows as “Shell” on the phone, and a new one
+  replaces the last. Each form shows the adb command it runs, with Copy command, and keeps the phone's last 20 sends
+  under Recent: click one to fill the form, or send it again. **Broadcast** sends `am broadcast` with an action, an
+  optional receiver (typed, or picked from an app's receivers) and typed extras (string, int, long, float, bool).
+  **Activity** starts an app's activity (picked or typed) with an action, a data URI, flags and extras, and shows the
+  launch time. **Save as quick action** turns any of them into a custom action.
+  **Link:** open a web link, custom-scheme link or intent URI on the device. Pick the app to open it with, force-stop
   first for a cold start, and see the launch time. History is kept per device, and starred links are shared by all
   devices. **Save as quick action** turns a link into a custom action.
 - **Shell.** An `adb shell` console with live output, Stop and Ctrl+C, a filter, Pause, Copy and command history.
@@ -184,7 +191,13 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
     contrast with its background is too low (read from the frame the mirror already shows). Each issue is numbered,
     with a pin on the mirror at the same number; click a row to see the fix and box the element. Filter by Labels,
     Targets or Contrast, turn on **Check again when the screen changes**, and copy or save the list as Markdown for a
-    ticket.
+    ticket. When an AI agent runs `check_accessibility` on the phone, its issues show under your list in a
+    **Checked by <agent>** card (no pins), until you press **Dismiss** or it checks again.
+  - **Performance:** frame rate, janky frames, CPU and memory (PSS) of the app in front, with a chart of its last 48
+    frame times against the display's frame interval. A small overlay (HUD) sits in a top corner of the mirror and
+    stays there whatever tab is open: **Compact** shows the numbers, **Graph** adds the frame bars, and a click on it
+    switches the two. Scrcpy Vwr draws it, so it never shows in screenshots or recordings. **Record trace (10 s)**
+    opens the trace recorder with the app filled in. It reads nothing until you turn it on.
 
 ### Custom actions
 - **Actions page** in the main window. Build a **Toggle** (with a command that reads its state) or a **Run once**
@@ -292,6 +305,13 @@ the running app.
     custom numbers on a phone while it captures. The strip in the Network tab names the agent that set it. The
     condition ends when the agent's session ends, unless you changed it since. **Offline for the whole phone**
     (Off by default) also lets it turn off the phone's Wi-Fi and mobile data, over USB only.
+  - **Send** (Settings › AI › Phone): **Post notifications** and **Start activities** (Allow by default) and **Send
+    broadcasts** (Ask by default, since the shell can reach system receivers). Agents can post notifications, send
+    broadcasts and start activities; their sends show under Recent in the Send tab with the agent's name.
+  - **Inspect** (Settings › AI › Phone): **Check accessibility** and **Read performance** (on by default; neither
+    changes the phone). `check_accessibility` returns the screen's accessibility issues as JSON, using the mirror's
+    frame for contrast, or one screenshot when no window is open. `performance_stats` measures the app in front for
+    1 to 30 seconds: fps, janky frames, the worst frame, CPU and memory.
   - **See macros** (on by default) and **Play macros** (Ask by default): `list_macros` lists your macros with a
     summary of each step (what a step types stays hidden), and `play_macro` plays one on a phone and answers each
     step's result. Text left out of a macro is passed for that play only.

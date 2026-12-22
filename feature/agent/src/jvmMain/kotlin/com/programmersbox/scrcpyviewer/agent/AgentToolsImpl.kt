@@ -10,6 +10,8 @@ import com.programmersbox.scrcpyviewer.agent.tools.macroTools
 import com.programmersbox.scrcpyviewer.agent.tools.reproTools
 import com.programmersbox.scrcpyviewer.agent.tools.actionTools
 import com.programmersbox.scrcpyviewer.agent.tools.appControlTools
+import com.programmersbox.scrcpyviewer.agent.tools.inspectTools
+import com.programmersbox.scrcpyviewer.agent.tools.sendTools
 import com.programmersbox.scrcpyviewer.agent.tools.appTools
 import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
 import com.programmersbox.scrcpyviewer.agent.tools.databaseTools
@@ -178,6 +180,8 @@ class AgentToolsImpl(
         sessionTools(reg)
         appTools(reg)
         appControlTools(reg)
+        sendTools(reg)
+        inspectTools(reg)
         databaseTools(reg)
         fileTools(reg)
         pushTools(reg)
@@ -252,6 +256,16 @@ class AgentToolsImpl(
                 .filter { it.isNotEmpty() }
             is JsonPrimitive -> v.contentOrNull?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
             else -> throw BadArgs("$name must list strings.")
+        }
+
+        /** [name] as a list of objects (each field read as text), or null when left out. */
+        fun objects(name: String): List<Map<String, String?>>? = when (val v = args[name]) {
+            null, JsonNull -> null
+            is JsonArray -> v.map { e ->
+                (e as? JsonObject)?.mapValues { (_, f) -> (f as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull }
+                    ?: throw BadArgs("$name must list objects.")
+            }
+            else -> throw BadArgs("$name must list objects.")
         }
 
         /** The device: [SERIAL], or the only one with a mirror window open when it is left out. */
@@ -825,6 +839,8 @@ class AgentToolsImpl(
             "bugreport_summary" to "read a bug report",
             "ui_tree" to "read the screen layout",
             "screenshot" to "took a screenshot",
+            "check_accessibility" to "checked accessibility",
+            "performance_stats" to "measured performance",
             "recording_start" to "started recording",
             "recording_stop" to "stopped recording",
             "list_apps" to "listed apps",
@@ -844,6 +860,9 @@ class AgentToolsImpl(
             "clear_app_data" to "cleared app data",
             "set_permission" to "changed a permission",
             "open_link" to "opened a link",
+            "post_notification" to "posted a notification",
+            "send_broadcast" to "sent a broadcast",
+            "start_activity" to "started an activity",
             "push_file" to "copied a file to the phone",
             "set_device_setting" to "changed a setting",
             "run_action" to "ran a quick action",
@@ -873,10 +892,12 @@ class AgentToolsImpl(
             "logcat_query", "logcat_wait_for",
             "bugreport_start", "bugreport_status", "bugreport_summary",
             "ui_tree", "screenshot", "recording_start", "recording_stop",
+            "check_accessibility", "performance_stats",
             "list_apps", "app_info", "list_databases", "db_query",
             "list_dir", "pull_file", "device_state", "list_actions",
             "tap", "swipe", "type_text", "press_key",
             "launch_app", "stop_app", "clear_app_data", "set_permission", "open_link",
+            "post_notification", "send_broadcast", "start_activity",
             "push_file", "set_device_setting", "run_action", "logcat_clear", "list_macros", "play_macro", "save_repro",
             "start_session", "stop_session",
         )
