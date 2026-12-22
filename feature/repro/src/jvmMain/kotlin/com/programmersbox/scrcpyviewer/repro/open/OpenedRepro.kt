@@ -122,6 +122,17 @@ suspend fun openRepro(file: Path, workDir: Path, zone: ZoneId = ZoneId.systemDef
     }
 }
 
+/** [file]'s manifest and its steps as a macro, without extracting anything; null when it can't be read. */
+suspend fun readReproMacro(file: Path): Pair<ReproManifest, List<MacroStep>>? = withContext(Dispatchers.IO) {
+    runCatching {
+        ZipFile(file.toFile()).use { zip ->
+            fun text(name: String) = zip.getEntry(name)?.let { e -> zip.getInputStream(e).use { it.readNBytes(MAX_TEXT_BYTES) }.decodeToString() }
+            val manifest = json.decodeFromString(ReproManifest.serializer(), text("manifest.json")!!)
+            manifest to (text("steps.json")?.let(::readSteps)?.second.orEmpty())
+        }
+    }.getOrNull()
+}
+
 /** `steps.json` (`{macro, times, by}`): one row per macro step, and the steps themselves. */
 private fun readSteps(text: String): Pair<List<ReproStep>, List<MacroStep>> = runCatching {
     val o = json.parseToJsonElement(text).jsonObject

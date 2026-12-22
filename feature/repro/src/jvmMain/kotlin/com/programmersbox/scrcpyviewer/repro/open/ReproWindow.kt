@@ -221,12 +221,35 @@ fun reproMacroName(savedAtMs: Long): String = "Repro ${TITLE_TIME.format(Instant
 @Composable
 private fun rememberOpenAsMacro(): (OpenedRepro) -> String {
     val drafts = org.koin.compose.getKoin().getOrNull<com.programmersbox.scrcpyviewer.macros.MacroDrafts>()
-    return remember(drafts) {
-        { repro ->
-            when (drafts?.offer(repro.manifest.serial, reproMacroName(repro.manifest.savedAtMs), repro.macroSteps)) {
-                null -> "Macros aren't available"
-                com.programmersbox.scrcpyviewer.macros.MacroDraftPlace.MirrorWindow -> "Opened in ${repro.manifest.model ?: "the phone"}'s Macros tab"
-                com.programmersbox.scrcpyviewer.macros.MacroDraftPlace.Library -> "Saved to your macros"
+    return remember(drafts) { { repro -> offerAsMacro(drafts, repro.manifest, repro.macroSteps) } }
+}
+
+/** Offers [steps] to [drafts] as a macro named for [manifest]; gives the line to show. */
+fun offerAsMacro(
+    drafts: com.programmersbox.scrcpyviewer.macros.MacroDrafts?,
+    manifest: com.programmersbox.scrcpyviewer.repro.ReproManifest,
+    steps: List<com.programmersbox.scrcpyviewer.actions.macros.MacroStep>,
+): String = when (drafts?.offer(manifest.serial, reproMacroName(manifest.savedAtMs), steps)) {
+    null -> "Macros aren't available"
+    com.programmersbox.scrcpyviewer.macros.MacroDraftPlace.MirrorWindow -> "Opened in ${manifest.model ?: "the phone"}'s Macros tab"
+    com.programmersbox.scrcpyviewer.macros.MacroDraftPlace.Library -> "Saved to your macros"
+}
+
+/**
+ * Open as macro for a repro file (the Repros tab): reads its manifest and steps, offers them, and says where they
+ * went in the window's snackbar.
+ */
+@Composable
+fun rememberOpenFileAsMacro(): (Path) -> Unit {
+    val drafts = org.koin.compose.getKoin().getOrNull<com.programmersbox.scrcpyviewer.macros.MacroDrafts>()
+    val snackbar = com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState.current
+    val scope = rememberCoroutineScope()
+    return remember(drafts, snackbar, scope) {
+        { file ->
+            scope.launch {
+                val read = readReproMacro(file)
+                val line = if (read == null) "Couldn't read the steps in ${file.fileName}" else offerAsMacro(drafts, read.first, read.second)
+                snackbar?.showSnackbar(line)
             }
         }
     }

@@ -173,11 +173,16 @@ class ReproLibrary(
 
     /** Moves [file] to the system trash, then drops its row. */
     fun delete(file: Path) {
-        scope.launch(io) {
-            if (trash.trash(file)) {
-                synchronized(cache) { cache.remove(file) }
-                _entries.update { list -> list.filterNot { it.file == file } }
-            }
+        scope.launch { trash(file) }
+    }
+
+    /** Moves [file] to the system trash and drops its row; false when it was kept (the move failed). */
+    suspend fun trash(file: Path): Boolean {
+        val gone = withContext(io) { trash.trash(file) }
+        if (gone) {
+            synchronized(cache) { cache.remove(file) }
+            _entries.update { list -> list.filterNot { it.file == file } }
         }
+        return gone
     }
 }
