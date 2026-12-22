@@ -1,7 +1,5 @@
 package com.programmersbox.scrcpyviewer.capture.ui
 
-import com.programmersbox.scrcpyviewer.capture.layout.LayoutStatus
-import com.programmersbox.scrcpyviewer.capture.layout.layoutCardText
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateContentSize
@@ -56,6 +54,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.programmersbox.scrcpyviewer.capture.CaptureState
+import com.programmersbox.scrcpyviewer.capture.layout.LayoutStatus
+import com.programmersbox.scrcpyviewer.capture.layout.layoutCardText
 
 // Material path data, same glyphs as the approved mockup.
 private const val EYE = "M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"
@@ -328,7 +328,8 @@ private fun LayoutRow(status: LayoutStatus, onOpenSettings: () -> Unit) {
         AnimatedContent(
             targetState = status,
             transitionSpec = { stateTransition() },
-            contentKey = { it::class },
+            // Keyed by what the card says: the computer's name arriving, or the tick changing, slides like a state change.
+            contentKey = { layoutCardText(it) },
             modifier = Modifier.weight(1f),
             label = "layout",
         ) { shown ->

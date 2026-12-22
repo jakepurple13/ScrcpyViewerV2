@@ -48,7 +48,6 @@ class LayoutService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        LayoutStatusHolder.set(LayoutStatus.On(computer = "", offOnDisconnect = offOnDisconnectStore.offOnDisconnect))
         // Armed before the socket opens, so a desktop that connects at once cancels it rather than racing it.
         offOnDisconnect.onServiceConnected()
         synchronized(SOCKET_LOCK) {
@@ -66,6 +65,8 @@ class LayoutService : AccessibilityService() {
             link = opened
             openLink = opened
             opened?.start()
+            // On only once the socket is open: otherwise the card says it couldn't, instead of a false On.
+            LayoutStatusHolder.set(this, statusAfterOpen(opened != null, offOnDisconnectStore.offOnDisconnect))
         }
     }
 
@@ -73,7 +74,7 @@ class LayoutService : AccessibilityService() {
         when (m) {
             is LayoutMessage.Hello -> {
                 offOnDisconnect.onHello(m.offOnDisconnect)
-                LayoutStatusHolder.set(LayoutStatus.On(m.computer, m.offOnDisconnect))
+                LayoutStatusHolder.set(this, LayoutStatus.On(m.computer, m.offOnDisconnect))
                 link?.send(LayoutMessage.Hello(appVersion()))
             }
             is LayoutMessage.Dump -> reader.execute { requests.handle(m) }
@@ -116,7 +117,9 @@ class LayoutService : AccessibilityService() {
 
     private fun shutdown() {
         handler.removeCallbacksAndMessages(null)
-        LayoutStatusHolder.set(LayoutStatus.Off)
+        LayoutStatusHolder.clear(this)
+        // Safe twice (onUnbind, then onDestroy). A Dump arriving after this is rejected, which the link logs.
+        reader.shutdownNow()
         synchronized(SOCKET_LOCK) {
             link?.close()
             if (openLink === link) openLink = null
