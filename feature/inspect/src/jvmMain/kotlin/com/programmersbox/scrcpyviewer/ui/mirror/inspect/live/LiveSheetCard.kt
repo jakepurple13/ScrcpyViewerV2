@@ -43,7 +43,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 const val LIVE_SHEET_TAG = "live-sheet"
 
 /** The card's words scroll past this height; the buttons below them always show. */
-private val BODY_MAX_HEIGHT = 240.dp
+private val BODY_MAX_HEIGHT = 180.dp
 
 private val GAINS = listOf(
     "Follows the screen" to "The tree and the pink bounds update as the screen changes. No Refresh, no 1 s wait.",
@@ -101,12 +101,13 @@ private fun ColumnScope.Variant(state: LiveLayoutState, variant: LiveSheet, phon
                 Title("Make the layout live")
                 Body("Today each read asks the phone for a fresh dump. Live layout keeps the tree ready in Scrcpy Vwr Capture instead.")
                 Gains()
-                Body(
-                    "It turns on the accessibility service in Scrcpy Vwr Capture on $phone. The service reads the screen only " +
-                        "when Scrcpy Vwr asks, and sends it only to this computer.",
-                )
-                Tick(state)
             }
+            // What turning on does, and the tick, stay outside the scroll: never hidden below the fold.
+            Body(
+                "It turns on the accessibility service in Scrcpy Vwr Capture on $phone. The service reads the screen only " +
+                    "when Scrcpy Vwr asks, and sends it only to this computer.",
+            )
+            Tick(state)
             Buttons("Not now" to state::closeSheet, "Turn on" to state::turnOn, idle)
         }
         is LiveSheet.NeedsCompanion -> {

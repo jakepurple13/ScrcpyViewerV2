@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -77,6 +78,30 @@ class LiveLayoutTest {
         assertTrue(l.probe("S"))
         assertTrue(l.probeSoon("S"))
         assertEquals(1, phone.forwards.size)
+    }
+
+    @Test
+    fun aCancelledTurnOnLeavesALiveConnectionOn(): Unit = runBlocking {
+        // Another window connected while this one's turn on was still waiting: cancelling it must not mark the phone Off.
+        phone.sayHello = false
+        val l = live()
+        val turning = launch(Dispatchers.IO) { l.turnOn("S") }
+        withTimeout(2_000) { while (l.state("S") != LiveState.TurningOn) kotlinx.coroutines.delay(10) }
+        phone.sayHello = true
+        assertTrue(l.probe("S"))
+        turning.cancel()
+        turning.join()
+        assertIs<LiveState.On>(l.state("S"))
+        assertEquals(FakeLayoutPhone.XML, l.dump("S"))
+    }
+
+    @Test
+    fun probeOfAConnectedPhoneRestoresAStaleOffState(): Unit = runBlocking {
+        val l = live()
+        assertTrue(l.probe("S"))
+        l.setState("S", LiveState.Off)
+        assertTrue(l.probe("S"))
+        assertIs<LiveState.On>(l.state("S"))
     }
 
     @Test

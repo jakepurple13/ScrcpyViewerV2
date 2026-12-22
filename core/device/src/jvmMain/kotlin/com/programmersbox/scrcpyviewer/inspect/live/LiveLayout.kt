@@ -87,7 +87,13 @@ class LiveLayout(
 
     /** Connects to [serial]'s service if it's on: true (state On) when it answers Hello in time. */
     suspend fun probe(serial: String): Boolean = locks.getOrPut(serial) { Mutex() }.withLock {
-        conns[serial]?.let { if (!it.closed.get()) return@withLock true }
+        conns[serial]?.let {
+            if (!it.closed.get()) {
+                // Connected: a state another caller left behind (a cancelled turn on) is put right.
+                if (state(serial) !is LiveState.On) setState(serial, LiveState.On(lastReadMs = null, reads = 0))
+                return@withLock true
+            }
+        }
         // Any app can hold the socket name while our service is off: only trust it when the phone lists our service.
         val listed = runCatching { adb.shell(serial, "settings get secure enabled_accessibility_services") }.getOrNull()
         if (!hasLayoutService(listed)) return@withLock false
@@ -172,7 +178,8 @@ class LiveLayout(
     suspend fun turnOn(serial: String): LiveState = try {
         turnOnSteps(serial)
     } catch (e: CancellationException) {
-        setState(serial, LiveState.Off)
+        // Another caller may have connected meanwhile: only a phone with no live connection goes Off.
+        if (conns[serial]?.closed?.get() != false) setState(serial, LiveState.Off)
         throw e
     } catch (_: Exception) {
         // The phone left or adb failed mid-way: nothing is turning on any more.

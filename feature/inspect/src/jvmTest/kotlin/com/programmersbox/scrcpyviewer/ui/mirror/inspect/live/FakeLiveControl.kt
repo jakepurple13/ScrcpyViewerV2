@@ -22,6 +22,14 @@ class FakeLiveControl : LiveControl {
     var onAtProbe: Int? = null
     var probeSoonFinds = false
 
+    /** Calls that throw as adb does when the phone is gone: "turnOff", "openSettings", "status", "install". */
+    var failing = emptySet<String>()
+    var turnOnCancelled = false
+
+    private fun fail(op: String) {
+        if (op in failing) throw java.io.IOException("device 'S' not found")
+    }
+
     var turnOns = 0
     var turnOffs = 0
     var probes = 0
@@ -45,24 +53,35 @@ class FakeLiveControl : LiveControl {
 
     override suspend fun turnOn(): LiveState {
         turnOns++
-        turnOnGate?.await()
+        try {
+            turnOnGate?.await()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            turnOnCancelled = true
+            throw e
+        }
         state.value = turnOnResult
         return turnOnResult
     }
 
     override suspend fun turnOff() {
         turnOffs++
+        fail("turnOff")
         state.value = LiveState.Off
     }
 
     override suspend fun openSettingsOnPhone() {
         settingsOpened++
+        fail("openSettings")
     }
 
-    override suspend fun companionStatus() = companion
+    override suspend fun companionStatus(): CompanionLayoutStatus {
+        fail("status")
+        return companion
+    }
 
     override suspend fun installCompanion(): Boolean {
         installs++
+        fail("install")
         installGate?.await()
         return installResult
     }

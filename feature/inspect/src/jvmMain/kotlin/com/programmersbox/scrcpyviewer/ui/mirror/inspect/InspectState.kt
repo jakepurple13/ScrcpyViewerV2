@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -221,14 +221,24 @@ class InspectState(
         }
     }
 
-    /** While [l] is On, each burst of change notices (gathered for [LIVE_DEBOUNCE_MS]) wakes one read. */
+    /**
+     * While [l] is On, change notices wake reads, at most one per [LIVE_DEBOUNCE_MS] (sampled, not debounced: a screen
+     * that never stops sends a notice every 100 ms and must still read). Going On reads at once.
+     */
     @OptIn(kotlinx.coroutines.FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private suspend fun followLive(l: com.programmersbox.scrcpyviewer.ui.mirror.inspect.live.LiveLayoutState) {
+        var wasOff = false
         l.control.state
             .map { it is com.programmersbox.scrcpyviewer.inspect.live.LiveState.On }
             .distinctUntilChanged()
             .collectLatest { on ->
-                if (on) l.control.changes().debounce(LIVE_DEBOUNCE_MS).collect { if (!_frozen.value) wake.trySend(Unit) }
+                if (!on) {
+                    wasOff = true
+                    return@collectLatest
+                }
+                // Off to On: replace the snapshot tree now. Already On when Layout turned on: its first read covers it.
+                if (wasOff && !_frozen.value) wake.trySend(Unit)
+                l.control.changes().sample(LIVE_DEBOUNCE_MS).collect { if (!_frozen.value) wake.trySend(Unit) }
             }
     }
 
@@ -236,6 +246,9 @@ class InspectState(
         // Cancelling drops a read in flight: its result never lands.
         loop?.cancel()
         loop = null
+        // A card or menu left open would come back when Layout turns on again.
+        live?.closeSheet()
+        live?.menuOpen?.value = false
         current = null
         hovered.value = null
         picked.value = null

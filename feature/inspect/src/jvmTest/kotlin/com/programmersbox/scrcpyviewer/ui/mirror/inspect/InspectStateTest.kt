@@ -91,11 +91,13 @@ class InspectStateTest {
         advanceTimeBy(100); runCurrent()
         repeat(5) { live.changeFlow.emit(it.toLong()); advanceTimeBy(10) }
         advanceTimeBy(500); runCurrent()
-        assertEquals(2, src.calls, "five changes, one read")
+        // Sampled every 100 ms: five notices in 50 ms read once or twice, never five times.
+        assertTrue(src.calls in 2..3, "five changes: ${src.calls - 1} reads")
+        val beforeFreeze = src.calls
         s.setFrozen(true)
         live.changeFlow.emit(9)
         advanceTimeBy(500); runCurrent()
-        assertEquals(2, src.calls)
+        assertEquals(beforeFreeze, src.calls)
     }
 
     @Test
@@ -126,6 +128,42 @@ class InspectStateTest {
         live.changeFlow.emit(1)
         settle()
         assertEquals(2, src.calls, "no notices once off")
+    }
+
+    @Test
+    fun aScreenThatNeverStopsStillGetsReads() = runTest {
+        // The phone sends a notice at most every 100 ms: a steady stream must still read, not wait for quiet.
+        live.state.value = on
+        val src = FakeSource(readMs = 30, tree = tree)
+        val (s, _) = liveState(src)
+        s.setOn(InspectTool.Layout, true)
+        advanceTimeBy(100); runCurrent()
+        // 90 ms apart: the phone's 100 ms gap plus adb jitter either way.
+        repeat(22) { live.changeFlow.emit(it.toLong()); advanceTimeBy(90); runCurrent() }
+        assertTrue(src.calls >= 10, "reads during 2 s of notices: ${src.calls}")
+    }
+
+    @Test
+    fun goingLiveReadsAtOnce() = runTest {
+        val src = FakeSource(readMs = 50, tree = tree)
+        val (s, _) = liveState(src)
+        s.setOn(InspectTool.Layout, true)
+        advanceTimeBy(100); runCurrent()
+        assertEquals(1, src.calls)
+        live.state.value = on; runCurrent()
+        advanceTimeBy(200); runCurrent()
+        assertEquals(2, src.calls, "the snapshot tree is replaced without waiting for a change")
+    }
+
+    @Test
+    fun turningLayoutOffClosesTheCardAndMenu() = runTest {
+        val (s, l) = liveState(FakeSource(tree = tree))
+        s.setOn(InspectTool.Layout, true)
+        l.openSheet(); runCurrent()
+        l.menuOpen.value = true
+        s.setOn(InspectTool.Layout, false); runCurrent()
+        assertNull(l.sheet.value)
+        assertEquals(false, l.menuOpen.value)
     }
 
     @Test

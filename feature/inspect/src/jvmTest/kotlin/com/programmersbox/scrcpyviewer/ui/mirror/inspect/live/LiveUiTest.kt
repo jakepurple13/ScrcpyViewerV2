@@ -106,6 +106,11 @@ class LiveUiTest {
                         "only when Scrcpy Vwr asks, and sends it only to this computer.",
                 ),
             )
+            // The consent words and the tick are never hidden below the card's scroll.
+            for (t in listOf("Turn off when this phone disconnects", "It turns on the accessibility service in Scrcpy Vwr Capture on Pixel 8. The service reads the screen only when Scrcpy Vwr asks, and sends it only to this computer.")) {
+                val n = assertNotNull(d.node(t))
+                assertEquals(n.size.height.toFloat(), n.boundsInRoot.height, 0.5f, "\"${t.take(30)}\" clipped at $w")
+            }
             val tick = assertNotNull(d.node("Turn off when this phone disconnects"))
             assertNotNull(tick)
             assertTrue(s.control.offOnDisconnect.value)

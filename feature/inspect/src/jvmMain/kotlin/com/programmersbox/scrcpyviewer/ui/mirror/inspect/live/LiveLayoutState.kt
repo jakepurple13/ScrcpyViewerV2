@@ -62,11 +62,15 @@ class LiveLayoutState(
 
     private var job: Job? = null
 
+    /** True while [job] is the waiting poll: reaching On ends only that, never a turn on or an install. */
+    @Volatile private var waiting = false
+
     init {
         scope.launch {
             control.state.collect { s ->
                 if (s is LiveState.On) {
-                    job?.cancel()
+                    // Cancelling a turn on would mark the phone Off in LiveLayout; it ends by itself now.
+                    if (waiting) job?.cancel()
                     _sheet.value = null
                     _busy.value = null
                 } else {
@@ -81,7 +85,12 @@ class LiveLayoutState(
         job = scope.launch {
             try {
                 block()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // adb failed (the phone left): nothing is running any more. The window's scope stays whole.
             } finally {
+                waiting = false
                 _busy.value = null
             }
         }
@@ -94,7 +103,8 @@ class LiveLayoutState(
 
     fun openSheet() {
         scope.launch {
-            _sheet.value = when (control.companionStatus()) {
+            val status = runCatching { control.companionStatus() }.getOrNull() ?: return@launch
+            _sheet.value = when (status) {
                 CompanionLayoutStatus.Missing -> LiveSheet.NeedsCompanion(outdated = false)
                 CompanionLayoutStatus.Outdated -> LiveSheet.NeedsCompanion(outdated = true)
                 CompanionLayoutStatus.Ready -> LiveSheet.Offer
@@ -102,9 +112,9 @@ class LiveLayoutState(
         }
     }
 
-    /** Closes the card; a waiting poll stops with it. */
+    /** Closes the card; whatever it started (a wait, an install, a turn on) stops with it, so it can't come back. */
     fun closeSheet() {
-        if (_sheet.value == LiveSheet.Waiting) job?.cancel()
+        job?.cancel()
         _sheet.value = null
     }
 
@@ -131,6 +141,7 @@ class LiveLayoutState(
     /** Opens Accessibility settings on the phone, then checks every second for up to 2 minutes. */
     fun openSettingsAndWait() = run {
         control.openSettingsOnPhone()
+        waiting = true
         _sheet.value = LiveSheet.Waiting
         _busy.value = LiveBusy.Waiting
         val on = withTimeoutOrNull(waitLimitMs) {
@@ -145,11 +156,11 @@ class LiveLayoutState(
 
     fun turnOff() {
         menuOpen.value = false
-        scope.launch { control.turnOff() }
+        scope.launch { runCatching { control.turnOff() } }
     }
 
     fun setOffOnDisconnect(on: Boolean) {
-        scope.launch { control.setOffOnDisconnect(on) }
+        scope.launch { runCatching { control.setOffOnDisconnect(on) } }
     }
 
     /** A snapshot read failed with [reason]: a screen that kept moving may show the hint. */

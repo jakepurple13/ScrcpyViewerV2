@@ -183,6 +183,49 @@ class LiveLayoutStateTest {
     }
 
     @Test
+    fun reachingOnElsewhereDoesNotCancelATurnOn() = runTest {
+        val s = state()
+        val gate = CompletableDeferred<Unit>().also { fake.turnOnGate = it }
+        s.turnOn(); runCurrent()
+        fake.state.value = LiveState.On(null, 0); runCurrent() // another window connected
+        assertFalse(fake.turnOnCancelled, "cancelling a turn on marks the phone Off in LiveLayout")
+        gate.complete(Unit); runCurrent()
+        assertNull(s.busy.value)
+        assertNull(s.sheet.value)
+    }
+
+    @Test
+    fun adbFailuresStayInsideTheState() = runTest {
+        fake.failing = setOf("turnOff", "openSettings", "status", "install")
+        fake.state.value = LiveState.On(1, 1)
+        val s = state()
+        s.turnOff(); runCurrent()
+        fake.state.value = LiveState.Off; runCurrent()
+        s.openSheet(); runCurrent()
+        assertNull(s.sheet.value, "no card when the phone can't be asked")
+        s.openSettingsAndWait(); runCurrent()
+        assertNull(s.busy.value)
+        fake.companion = CompanionLayoutStatus.Missing
+        s.installAndTurnOn(); runCurrent()
+        assertNull(s.busy.value)
+        // backgroundScope fails the test on an uncaught exception, so reaching here is the check.
+    }
+
+    @Test
+    fun closingTheCardDuringAnInstallKeepsItClosed() = runTest {
+        val s = state()
+        fake.companion = CompanionLayoutStatus.Missing
+        fake.installResult = false
+        val gate = CompletableDeferred<Unit>().also { fake.installGate = it }
+        s.openSheet(); runCurrent()
+        s.installAndTurnOn(); runCurrent()
+        s.closeSheet(); runCurrent()
+        gate.complete(Unit); runCurrent()
+        assertNull(s.sheet.value, "the card the user closed doesn't come back")
+        assertNull(s.busy.value)
+    }
+
+    @Test
     fun ageTextRules() {
         assertEquals("just now", ageText(400))
         assertEquals("1.4 s ago", ageText(1_400))
