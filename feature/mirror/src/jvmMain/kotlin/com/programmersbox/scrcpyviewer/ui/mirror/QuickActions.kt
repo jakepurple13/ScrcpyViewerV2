@@ -372,6 +372,13 @@ class QuickActions internal constructor(
         runMany?.open(listOf(serial), com.programmersbox.scrcpyviewer.ui.navigation.RunMode.Action, actionId = id)
     }
 
+    /** A repro's steps opened as a macro here: the Macros tab shows them in Review. */
+    fun openMacroDraft(name: String, steps: List<com.programmersbox.scrcpyviewer.actions.macros.MacroStep>) {
+        val m = macros ?: return
+        m.review(name, steps)
+        showMacrosTab()
+    }
+
     private fun showMacrosTab() {
         if (tab != SheetTab.Macros) select(SheetTab.Macros)
         if (!open && enabled) {
@@ -882,6 +889,8 @@ fun rememberQuickActions(
     traceTile: () -> TraceTileState = { TraceTileState() },
     /** Asks for a folder on the computer (the Apps tab's Save APK to…); null when cancelled. */
     chooseFolder: suspend (title: String) -> java.nio.file.Path? = { null },
+    /** Brings the window to the front (a repro's steps arrived as a macro draft). */
+    onFront: () -> Unit = {},
     store: ActionStore = koinInject(),
     memory: QuickActionsMemory = koinInject(),
     history: ShellHistory = koinInject(),
@@ -1049,10 +1058,19 @@ fun rememberQuickActions(
             traceTile = { currentTraceTile() },
         ) { currentNotify(it) }
     }
+    val currentOnFront by rememberUpdatedState(onFront)
     DisposableEffect(actions) {
+        // A repro's Open as macro for this phone lands in this window's Macros tab.
+        val drafts = actions.macros?.let {
+            koin.getOrNull<com.programmersbox.scrcpyviewer.macros.MacroDrafts>()?.join(serial) { name, steps ->
+                actions.openMacroDraft(name, steps)
+                currentOnFront()
+            }
+        }
         actions.logcat?.let { logcatBuffers.register(serial, it) }
         actions.database?.let { databaseRoots.register(serial, it) }
         onDispose {
+            drafts?.close()
             actions.logcat?.let { logcatBuffers.unregister(serial, it) }
             actions.database?.let { databaseRoots.unregister(serial, it) }
             actions.database?.close()

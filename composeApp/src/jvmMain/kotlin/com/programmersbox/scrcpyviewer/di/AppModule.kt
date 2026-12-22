@@ -365,6 +365,11 @@ class AdbModule {
     fun bugReportJobs(client: AdbClient, scope: AppScope, saveDir: BugReportSaveDir, telemetry: Telemetry): BugReportJobs =
         BugReportJobs(client, scope, saveDir, telemetry)
 
+    /** Steps opened as a macro from a repro: to that phone's mirror window, or to the library. */
+    @Singleton
+    fun macroDrafts(store: ActionStore): com.programmersbox.scrcpyviewer.macros.MacroDrafts =
+        com.programmersbox.scrcpyviewer.macros.MacroDrafts(store)
+
     /** The open repro windows; each extracts its repro under the bug reports' cache. */
     @Singleton
     fun reproWindows(cacheDir: BugReportCacheDir): com.programmersbox.scrcpyviewer.repro.open.ReproWindows =

@@ -199,6 +199,20 @@ class MacrosState(
         mode.value = Mode.Review(draft(macro.id, macro.name, macro.steps, macro.timing))
     }
 
+    /** Opens [steps] from elsewhere (a repro) in Review as a new macro named [name]; a recording or a play stops first. */
+    fun review(name: String, steps: List<MacroStep>) {
+        when (mode.value) {
+            is Mode.Playing -> stop()
+            is Mode.Recording -> {
+                stopRecording()
+                // A recording that is still finishing (Record again) keeps the tab.
+                if (mode.value is Mode.Recording) return
+            }
+            else -> Unit
+        }
+        mode.value = Mode.Review(draft(null, store.uniqueName(name), steps, PlayTiming.WaitForScreen))
+    }
+
     fun updateDraft(d: Draft) = updateReview { d }
 
     /** The draft's name: changes only the name of the draft as it is now. */

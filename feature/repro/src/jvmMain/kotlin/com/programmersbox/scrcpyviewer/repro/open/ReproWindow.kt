@@ -91,7 +91,7 @@ fun ReproWindow(
     windows: ReproWindows = koinInject(),
     screenGeometry: ScreenGeometry = koinInject(),
     opener: () -> Rectangle? = { null },
-    onOpenAsMacro: (OpenedRepro) -> String = { "" },
+    onOpenAsMacro: (OpenedRepro) -> String = rememberOpenAsMacro(),
     onClose: () -> Unit,
 ) {
     val motion = remember { !systemReducesMotion() }
@@ -205,6 +205,24 @@ fun ReproWindow(
                 }
                 FlashOutline(flash.value)
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+            }
+        }
+    }
+}
+
+/** "Repro Dec 21, 12:30": the name a repro's steps get as a macro. */
+fun reproMacroName(savedAtMs: Long): String = "Repro ${TITLE_TIME.format(Instant.ofEpochMilli(savedAtMs))}"
+
+/** Sends a repro's steps to [com.programmersbox.scrcpyviewer.macros.MacroDrafts]; gives the line the window shows. */
+@Composable
+private fun rememberOpenAsMacro(): (OpenedRepro) -> String {
+    val drafts = org.koin.compose.getKoin().getOrNull<com.programmersbox.scrcpyviewer.macros.MacroDrafts>()
+    return remember(drafts) {
+        { repro ->
+            when (drafts?.offer(repro.manifest.serial, reproMacroName(repro.manifest.savedAtMs), repro.macroSteps)) {
+                null -> "Macros aren't available"
+                com.programmersbox.scrcpyviewer.macros.MacroDraftPlace.MirrorWindow -> "Opened in ${repro.manifest.model ?: "the phone"}'s Macros tab"
+                com.programmersbox.scrcpyviewer.macros.MacroDraftPlace.Library -> "Saved to your macros"
             }
         }
     }
