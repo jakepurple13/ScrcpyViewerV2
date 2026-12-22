@@ -16,16 +16,19 @@ data class ActionImportItem(
 fun CustomAction.withId(id: String): CustomAction = when (this) {
     is ToggleAction -> copy(id = id)
     is RunOnceAction -> copy(id = id)
+    is StepsAction -> copy(id = id)
 }
 
 fun CustomAction.withName(name: String): CustomAction = when (this) {
     is ToggleAction -> copy(name = name)
     is RunOnceAction -> copy(name = name)
+    is StepsAction -> copy(name = name)
 }
 
 fun CustomAction.withSource(source: ActionSource): CustomAction = when (this) {
     is ToggleAction -> copy(source = source)
     is RunOnceAction -> copy(source = source)
+    is StepsAction -> copy(source = source)
 }
 
 object ActionImportPlan {

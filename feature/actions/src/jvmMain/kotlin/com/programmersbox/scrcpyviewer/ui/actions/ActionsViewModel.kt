@@ -16,6 +16,7 @@ import com.programmersbox.scrcpyviewer.actions.MatchMode
 import com.programmersbox.scrcpyviewer.actions.OnWhen
 import com.programmersbox.scrcpyviewer.actions.OutputTarget
 import com.programmersbox.scrcpyviewer.actions.RunOnceAction
+import com.programmersbox.scrcpyviewer.actions.StepsAction
 import com.programmersbox.scrcpyviewer.actions.ToggleAction
 import com.programmersbox.scrcpyviewer.actions.Variable
 import com.programmersbox.scrcpyviewer.adb.AdbClient
@@ -120,7 +121,8 @@ data class ActionsUiState(
 data class OpenDraft(val draft: ActionDraft, val editorKey: Int)
 
 /** The import being reviewed. When [error] is set the file was rejected and [items] is empty. */
-data class ActionImportUiState(val items: List<ActionImportItem> = emptyList(), val error: String? = null) {
+/** [note]: what the file held that this app can't read ("1 macro needs a newer Scrcpy Vwr"), left out. */
+data class ActionImportUiState(val items: List<ActionImportItem> = emptyList(), val error: String? = null, val note: String? = null) {
     /** Actions that confirming would add or change: included, and not a conflict that is set to Skip. */
     val importCount: Int
         get() = items.count { it.include && !(it.conflictsWith != null && it.choice == ConflictChoice.Skip) }
@@ -217,7 +219,7 @@ class ActionsViewModel(
                 val stored = actions.firstOrNull { it.id == id }
                 if (stored != null) {
                     // Changed elsewhere (the inbox, the sheet's Move to Your actions): show it, or Save would undo it.
-                    val storedDraft = stored.toDraft()
+                    val storedDraft = stored.toDraft() ?: return@collect
                     if (storedDraft == e.baseline) return@collect
                     if (e.draft == e.baseline) {
                         load(id)
@@ -299,7 +301,7 @@ class ActionsViewModel(
         if (!errors.isEmpty) return false
         val action = draft.toAction(draft.id ?: UUID.randomUUID().toString())
         store.upsert(action)
-        val saved = action.toDraft()
+        val saved = checkNotNull(action.toDraft()) { "a draft never saves as a macro" }
         editor.update { it.copy(selectedId = action.id, draft = saved, baseline = saved) }
         return true
     }
@@ -391,7 +393,8 @@ class ActionsViewModel(
     }
 
     /** The file text for the actions in [ids], in list order. */
-    fun exportJson(ids: Collection<String>): String = ActionCodec.encode(store.actions.value.filter { it.id in ids })
+    fun exportJson(ids: Collection<String>, leaveTypedTextOut: Boolean = false): String =
+        ActionCodec.encode(store.actions.value.filter { it.id in ids }, leaveTypedTextOut)
 
     /** Enters selection mode with every action ticked. */
     fun startExport() {
@@ -416,7 +419,8 @@ class ActionsViewModel(
 
     fun beginImport(text: String) {
         _importState.value = try {
-            ActionImportUiState(ActionImportPlan.plan(store.actions.value, ActionCodec.decode(text)))
+            val file = ActionCodec.decodeAll(text)
+            ActionImportUiState(ActionImportPlan.plan(store.actions.value, file.actions), note = file.needsNewer)
         } catch (e: ActionFileException) {
             ActionImportUiState(error = e.message ?: "Not a Scrcpy Vwr actions file")
         }
@@ -444,14 +448,18 @@ class ActionsViewModel(
 
     private fun load(id: String) {
         val action = store.actions.value.firstOrNull { it.id == id } ?: return
-        open(action.id, action.toDraft())
+        val draft = action.toDraft() ?: run {
+            _messages.tryEmit(MACRO_EDIT_MESSAGE)
+            return
+        }
+        open(action.id, draft)
     }
 
     private fun startNew() = open(null, ActionDraft(id = null, type = ActionType.Toggle, name = "", icon = ActionIcons.TOGGLE_DEFAULT))
 
     /** The draft has no baseline, so it counts as unsaved until Save. */
     private fun startFromTemplate(template: ActionTemplate, banner: Boolean = true) =
-        open(null, template.action.toDraft().copy(id = null, fromTemplate = template.name, templateBanner = banner), baseline = null)
+        open(null, checkNotNull(template.action.toDraft()) { "no template is a macro" }.copy(id = null, fromTemplate = template.name, templateBanner = banner), baseline = null)
 
     private fun open(id: String?, draft: ActionDraft, baseline: ActionDraft? = draft) {
         cancelTest()
@@ -593,6 +601,8 @@ class ActionsViewModel(
     }
 
     private companion object {
+        const val MACRO_EDIT_MESSAGE = "Edit macros in a mirror window's Macros tab"
+
         const val STOPPED_NOTE = "Stopped after 30 s"
         const val NO_DEVICE_NOTE = "No device connected"
         const val NOTHING_TO_RUN_NOTE = "Nothing to run"
@@ -610,7 +620,8 @@ class ActionsViewModel(
             ActionType.RunOnce -> ActionIcons.RUN_ONCE_DEFAULT
         }
 
-        fun CustomAction.toDraft(): ActionDraft = when (this) {
+        /** The editor's draft of this action; null for a macro, which is edited in a mirror window's Macros tab. */
+        fun CustomAction.toDraft(): ActionDraft? = when (this) {
             is ToggleAction -> ActionDraft(
                 id = id, type = ActionType.Toggle, name = name, icon = icon,
                 on = on, off = off, read = read.orEmpty(),
@@ -620,6 +631,7 @@ class ActionsViewModel(
                 id = id, type = ActionType.RunOnce, name = name, icon = icon,
                 command = command, variables = variables, output = output, confirm = confirm, source = source,
             )
+            is StepsAction -> null
         }
 
         fun ActionDraft.toAction(id: String): CustomAction = when (type) {

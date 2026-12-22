@@ -14,6 +14,8 @@ import com.programmersbox.scrcpyviewer.actions.ActionInbox
 import com.programmersbox.scrcpyviewer.actions.ActionStore
 import com.programmersbox.scrcpyviewer.actions.AgentConfigInstaller
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
+import com.programmersbox.scrcpyviewer.actions.macros.MacroRunner
+import com.programmersbox.scrcpyviewer.actions.macros.stepInputOrNull
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.agent.AgentAccess
 import com.programmersbox.scrcpyviewer.agent.AgentActivity
@@ -434,6 +436,10 @@ class MirrorModule {
     fun openMirrors(mirrors: Lazy<MirrorController>): OpenMirrors = OpenMirrors { mirrors.value.open.value.keys }
 
     @Singleton
+    fun macroRunner(mirrors: Lazy<MirrorController>, adb: AdbClient): MacroRunner =
+        MacroRunner({ mirrors.value.open.value[it]?.stepInputOrNull() }, adb::shell)
+
+    @Singleton
     fun serverLauncher(client: AdbClient, tools: BundledTools): ServerLauncher = ServerLauncher(client, tools)
 
     /** Open mirror sessions; they run on [AppScope], so they live until their window or the app is closed. */
@@ -676,6 +682,7 @@ class AgentModule {
         background: BackgroundSessions,
         sends: com.programmersbox.scrcpyviewer.send.SendStore,
         inspectFindings: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings,
+        macroRunner: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner,
     ): AgentTools {
         val dbCache = dataDir.path.resolve(PhoneDeps.DB_CACHE)
         // db_query's private copies from the last run go at start, off the UI thread, as the Data tab's do.
@@ -705,6 +712,7 @@ class AgentModule {
                 pushCacheDir = { pushCache },
                 sends = sends,
                 inspectFindings = inspectFindings,
+                macros = macroRunner,
             ),
             windows = windows,
             sessions = MirrorAgentSessions(mirrors, background) { serial -> deviceName(tracker, serial) },

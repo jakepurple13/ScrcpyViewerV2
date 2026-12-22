@@ -25,6 +25,14 @@ sealed interface RunTask {
 
     /** A quick action; [command] already has its variables filled in. */
     data class Action(val name: String, val command: String) : RunTask
+
+    /** A macro: its [steps] played on each phone, with [texts] (1-based step number to text) for text left out. */
+    data class Macro(
+        val name: String,
+        val steps: List<com.programmersbox.scrcpyviewer.actions.macros.MacroStep>,
+        val timing: com.programmersbox.scrcpyviewer.actions.macros.PlayTiming,
+        val texts: Map<Int, String> = emptyMap(),
+    ) : RunTask
 }
 
 /** A one-click fix a failed phone offers. */

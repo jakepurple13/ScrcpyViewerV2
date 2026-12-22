@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.actions
 
+import com.programmersbox.scrcpyviewer.actions.ActionCodec
+import com.programmersbox.scrcpyviewer.actions.StepsAction
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -66,12 +68,12 @@ class ActionsScreenTest {
         trackerScope.cancel()
     }
 
-    private fun show() {
+    private fun show(files: PresetFileDialogs = NoFiles) {
         onEdt {
             driver = SceneDriver(ImageComposeScene(900, 1000, Density(1f)) {
                 ScrcpyViewerTheme(ThemeMode.Light) {
                     Surface(Modifier.fillMaxSize()) {
-                        ActionsScreen(vm, NoFiles, introSeen = true, onIntroSeen = {}, panes = screenshotPanes(pushed = true))
+                        ActionsScreen(vm, files, introSeen = true, onIntroSeen = {}, panes = screenshotPanes(pushed = true))
                     }
                 }
             })
@@ -141,5 +143,59 @@ class ActionsScreenTest {
         val after = handles()
         assertEquals(2, after.size)
         assertEquals(step, after[1].y - after[0].y, 0.5f)
+    }
+
+    private fun texts(): List<SemanticsNode> {
+        val all = mutableListOf<SemanticsNode>()
+        fun walk(n: SemanticsNode) {
+            all += n
+            n.children.forEach(::walk)
+        }
+        onEdt { driver!!.scene.semanticsOwners.forEach { walk(it.rootSemanticsNode) } }
+        return all
+    }
+
+    private fun node(text: String) = texts().firstOrNull { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true }
+
+    private fun click(text: String) {
+        val at = kotlin.test.assertNotNull(node(text), "no $text").boundsInRoot.center
+        onEdt {
+            val scene = driver!!.scene
+            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Move, at)
+            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, at)
+            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, at)
+        }
+        settle()
+    }
+
+    @Test
+    fun `export offers to leave typed text out`() {
+        val out = Files.createTempDirectory("actions-export").resolve("actions.json")
+        val files = object : PresetFileDialogs {
+            override suspend fun chooseExportFile(suggestedName: String): Path = out
+            override suspend fun chooseImportFile(): Path? = null
+        }
+        store.upsert(StepsAction("m", "Log in", steps = listOf(com.programmersbox.scrcpyviewer.actions.macros.Type("hunter2"))))
+        store.upsert(run("q"))
+        show(files)
+        onEdt { vm.startExport() }
+        settle()
+        onEdt { vm.toggleExport("q") }
+        settle()
+        click("Leave typed text out")
+        click("Export 1")
+        val end = System.currentTimeMillis() + 5_000
+        while (!(Files.exists(out) && Files.size(out) > 0) && System.currentTimeMillis() < end) Thread.sleep(20)
+        val back = ActionCodec.decode(Files.readString(out)).single() as StepsAction
+        assertEquals(com.programmersbox.scrcpyviewer.actions.macros.Type(null), back.steps[0])
+    }
+
+    @Test
+    fun `quick actions alone offer nothing to leave out`() {
+        store.upsert(run("q"))
+        show()
+        onEdt { vm.startExport() }
+        settle()
+        kotlin.test.assertNull(node("Leave typed text out"))
     }
 }

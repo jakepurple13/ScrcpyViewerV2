@@ -96,6 +96,8 @@ class PhoneDeps(
     /** Where `check_accessibility` leaves its issues for the phone's Inspect tab ("Checked by <agent>"). */
     val inspectFindings: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings =
         com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings(),
+    /** Plays macros for `play_macro`; null where macros can't play. */
+    val macros: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner? = null,
 ) {
     companion object {
         internal const val UNAVAILABLE = "Phone tools aren't available"

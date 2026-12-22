@@ -354,4 +354,41 @@ class RunManyViewModelTest {
     private companion object {
         const val FRAME = 16L
     }
+
+    @Test
+    fun macroWithTextLeftOutAsksOnceThenRuns() = runTest(UnconfinedTestDispatcher()) {
+        val steps = listOf(com.programmersbox.scrcpyviewer.actions.macros.Key(4), com.programmersbox.scrcpyviewer.actions.macros.Type(null))
+        actions.upsert(com.programmersbox.scrcpyviewer.actions.StepsAction("m", "Login", steps = steps))
+        val (vm, _) = viewModel(device("A"), device("B"))
+        vm.on(RunManyEvent.ScreenShown)
+        vm.on(RunManyEvent.SetMode(RunMode.Action))
+        vm.on(RunManyEvent.PickTile("m"))
+        vm.on(RunManyEvent.Run)
+        assertEquals(MacroTextPrompt("m", "Login", listOf(2)), vm.state.value.macroTexts)
+        assertTrue(jobs.started.isEmpty())
+
+        vm.on(RunManyEvent.DismissMacroTexts)
+        assertNull(vm.state.value.macroTexts)
+        assertTrue(jobs.started.isEmpty(), "cancelling runs nothing")
+
+        vm.on(RunManyEvent.Run)
+        vm.on(RunManyEvent.MacroTexts(mapOf(2 to "pw")))
+        assertNull(vm.state.value.macroTexts)
+        assertEquals(listOf("A", "B"), jobs.startedSerials.sorted())
+        val task = assertIs<RunTask.Macro>(jobs.started.map { it.second }.distinct().single())
+        assertEquals(mapOf(2 to "pw"), task.texts)
+        assertEquals(steps, task.steps)
+    }
+
+    @Test
+    fun requestPicksTheMacroTile() = runTest(UnconfinedTestDispatcher()) {
+        actions.upsert(com.programmersbox.scrcpyviewer.actions.StepsAction("m", "Login", steps = listOf(com.programmersbox.scrcpyviewer.actions.macros.Key(4))))
+        val (vm, _) = viewModel(device("A"), device("B"))
+        vm.on(RunManyEvent.ScreenShown)
+        nav.open(listOf("A"), RunMode.Action, actionId = "m")
+        settle()
+        assertEquals(RunMode.Action, vm.state.value.mode)
+        assertEquals("m", vm.state.value.tileId)
+        assertEquals(setOf("A"), vm.state.value.picks)
+    }
 }

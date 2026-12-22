@@ -95,6 +95,7 @@ class PhoneSerialTest {
             "post_notification" to AgentSwitch.PostNotifications, "send_broadcast" to AgentSwitch.SendBroadcasts,
             "start_activity" to AgentSwitch.StartActivities,
             "set_device_setting" to AgentSwitch.DeviceSettings, "run_action" to AgentSwitch.RunActions,
+            "list_macros" to AgentSwitch.MacrosList, "play_macro" to AgentSwitch.MacrosPlay,
             "logcat_clear" to AgentSwitch.LogcatClear,
             "start_session" to AgentSwitch.Sessions, "stop_session" to AgentSwitch.Sessions,
             "set_network_conditions" to AgentSwitch.NetworkConditions, "clear_network_conditions" to AgentSwitch.NetworkConditions,

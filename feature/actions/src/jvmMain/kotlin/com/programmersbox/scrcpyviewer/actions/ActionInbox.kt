@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.actions
 
+import com.programmersbox.scrcpyviewer.actions.macros.Type
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -35,6 +36,14 @@ fun validateInbox(file: InboxFile, existing: List<CustomAction>): String? {
             }
 
             is RunOnceAction -> if (action.command.isBlank()) return "Action $n: command is required"
+
+            is StepsAction -> {
+                if (action.steps.isEmpty()) return "Action $n: a macro needs at least one step"
+                action.steps.forEachIndexed { i, step ->
+                    // Null text was left out on purpose; blank text is a broken step.
+                    if (step is Type && step.text?.isBlank() == true) return "Action $n: step ${i + 1} has no text"
+                }
+            }
         }
         if (existing.any { it.id == action.id } &&
             existing.any { it.id != action.id && it.name.equals(action.name, ignoreCase = true) }

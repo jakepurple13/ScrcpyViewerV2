@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.actions.ActionSource
 import com.programmersbox.scrcpyviewer.actions.CommandTemplate
 import com.programmersbox.scrcpyviewer.actions.CustomAction
 import com.programmersbox.scrcpyviewer.actions.RunOnceAction
+import com.programmersbox.scrcpyviewer.actions.StepsAction
 import com.programmersbox.scrcpyviewer.actions.ToggleAction
 import com.programmersbox.scrcpyviewer.agent.AgentSwitch
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
@@ -59,6 +60,7 @@ internal fun AgentToolsImpl.actionRunTools(reg: AgentToolsImpl.Registrar) {
                 (if (on) action.on else action.off) to "run ${action.name.take(CHIP_NAME)} (${if (on) "on" else "off"})"
             }
             is RunOnceAction -> substitute(action, stringMap("values").orEmpty()) to "run ${action.name.take(CHIP_NAME)}"
+            is StepsAction -> return@tool AgentToolsImpl.Reply.Error("\"${action.name}\" is a macro, not a quick action. Use play_macro.", "macro")
         }
         // A confirm action, or one an agent wrote or changed, gets one prompt for this run alone; the others go
         // through the usual gate.

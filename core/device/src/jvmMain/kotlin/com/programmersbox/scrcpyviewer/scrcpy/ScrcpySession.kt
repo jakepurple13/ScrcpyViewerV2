@@ -161,7 +161,8 @@ class ScrcpySession(
     private val streamsJob = SupervisorJob(job)
     private val streamsScope = CoroutineScope(sessionScope.coroutineContext + streamsJob)
 
-    private val controlEnabled = "no-control" !in values.entries
+    /** False for a view-only session (`no-control`): it takes no input. */
+    val controlEnabled = "no-control" !in values.entries
     private val controlQueue = Channel<ControlMessage>(CONTROL_QUEUE_CAPACITY)
 
     private val videoSinks = CopyOnWriteArrayList<VideoSink>()
@@ -243,8 +244,15 @@ class ScrcpySession(
         if (!controlEnabled) return false
         val queued = controlQueue.trySend(msg).isSuccess
         if (!queued && !tornDown.get()) log.log(System.Logger.Level.WARNING, "Control queue full, dropping $msg")
-        return queued && !tornDown.get()
+        val sentNow = queued && !tornDown.get()
+        if (sentNow) _sent.tryEmit(msg)
+        return sentNow
     }
+
+    private val _sent = MutableSharedFlow<ControlMessage>(extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Every message [offer] queued, as it was queued: what a macro recording reads. */
+    val sent: SharedFlow<ControlMessage> = _sent.asSharedFlow()
 
     /** For the video sink: publishes the latest decoded frame. */
     fun publishFrame(frame: VideoFrame?) {

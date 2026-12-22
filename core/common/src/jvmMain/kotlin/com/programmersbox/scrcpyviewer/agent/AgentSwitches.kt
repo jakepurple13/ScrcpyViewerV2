@@ -29,6 +29,7 @@ enum class AgentGroup(val title: String, val tab: AgentTab) {
     Device("Device", AgentTab.Phone),
     QuickActions("Quick actions", AgentTab.Phone),
     Send("Send", AgentTab.Phone),
+    Macros("Macros", AgentTab.Phone),
 }
 
 /**
@@ -73,6 +74,8 @@ enum class AgentSwitch(
     SendBroadcasts("send_broadcast", "Send broadcasts", "Send a broadcast to an app's receiver, with extras. The shell can reach system receivers too.", SwitchKind.Changes, AgentGroup.Send, true, "send a broadcast to"),
     StartActivities("start_activity", "Start activities", "Start an app's activity with an action, data, flags and extras", SwitchKind.Changes, AgentGroup.Send, true, "start an activity on"),
     RunActions("actions_run", "Run quick actions", "Run the quick actions you've made, toggles included", SwitchKind.Changes, AgentGroup.QuickActions, true, "run quick actions on"),
+    MacrosList("macros_list", "See macros", "List the macros you've recorded and their steps", SwitchKind.Reads, AgentGroup.Macros, true),
+    MacrosPlay("macros_play", "Play macros", "Play the macros you've recorded on a phone", SwitchKind.Changes, AgentGroup.Macros, true, "play macros on"),
 }
 
 /** The old global "Ask me / Allow" for every change; read only to migrate old settings files ([AgentSettings.changeMode]). */

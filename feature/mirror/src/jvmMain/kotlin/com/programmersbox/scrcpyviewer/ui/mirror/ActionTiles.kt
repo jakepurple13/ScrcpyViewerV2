@@ -81,6 +81,7 @@ import com.programmersbox.scrcpyviewer.actions.ActionSource
 import com.programmersbox.scrcpyviewer.actions.CommandTemplate
 import com.programmersbox.scrcpyviewer.actions.CustomAction
 import com.programmersbox.scrcpyviewer.actions.RunOnceAction
+import com.programmersbox.scrcpyviewer.actions.StepsAction
 import com.programmersbox.scrcpyviewer.actions.ToggleAction
 
 /**
@@ -92,6 +93,7 @@ fun tileStateLine(action: CustomAction, state: Boolean?): String? = when (action
     is RunOnceAction -> CommandTemplate.variables(action.command).firstOrNull()
         ?.let { "Asks for ${action.variables[it]?.label ?: it}" }
         ?: "Asks first".takeIf { action.confirm }
+    is StepsAction -> "${action.steps.size} ${if (action.steps.size == 1) "step" else "steps"}"
 }
 
 private val TileShape = RoundedCornerShape(16.dp)

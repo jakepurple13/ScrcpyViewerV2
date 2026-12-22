@@ -109,4 +109,90 @@ class ActionCodecTest {
     fun `decodeInbox without author is null`() {
         assertEquals(null, ActionCodec.decodeInbox(example).author)
     }
+
+    @Test
+    fun stepsRoundTrip() {
+        val macro = StepsAction(
+            "m1", "Add a tent",
+            steps = listOf(
+                com.programmersbox.scrcpyviewer.actions.macros.Tap(
+                    com.programmersbox.scrcpyviewer.actions.macros.Point(0.5f, 0.2f),
+                    com.programmersbox.scrcpyviewer.actions.macros.StepTarget(resourceId = "com.x:id/add", text = "Add"),
+                ),
+                com.programmersbox.scrcpyviewer.actions.macros.Type(null),
+            ),
+        )
+        val text = ActionCodec.encode(listOf(macro))
+        kotlin.test.assertTrue("\"type\": \"steps\"" in text, text)
+        kotlin.test.assertEquals(listOf<CustomAction>(macro), ActionCodec.decode(text))
+    }
+
+    private fun file(vararg actions: String) =
+        """{"format": "scrcpy-viewer.actions", "version": 1, "actions": [${actions.joinToString(",")}]}"""
+
+    private val once = """{"id": "o", "name": "Reboot", "type": "once", "command": "reboot"}"""
+    private val timer = """{"id": "t", "name": "Later", "type": "timer", "seconds": 5}"""
+    private val pinchMacro = """{"id": "p", "name": "Zoom", "type": "steps", "steps": [{"type": "pinch", "scale": 2.0}]}"""
+
+    @Test
+    fun `unknown kinds are skipped and counted`() {
+        val d = ActionCodec.decodeAll(file(timer, pinchMacro, once))
+        assertEquals(listOf("o"), d.actions.map { it.id })
+        assertEquals("1 action and 1 macro need a newer Scrcpy Vwr", d.needsNewer)
+        assertEquals("1 macro needs a newer Scrcpy Vwr", ActionCodec.decodeAll(file(pinchMacro, once)).needsNewer)
+        assertEquals(
+            "2 macros need a newer Scrcpy Vwr",
+            ActionCodec.decodeAll(file(pinchMacro, pinchMacro.replace("\"p\"", "\"q\""))).needsNewer,
+        )
+        assertEquals(null, ActionCodec.decodeAll(file(once)).needsNewer)
+    }
+
+    @Test
+    fun `a malformed action still fails the file`() {
+        val e = assertFailsWith<ActionFileException> {
+            ActionCodec.decodeAll(file(once, """{"id": "x", "type": "once", "command": "reboot"}"""))
+        }
+        assertTrue(e.message!!.startsWith("Action 2:"), e.message)
+    }
+
+    @Test
+    fun `decode clamps step times`() {
+        val m = com.programmersbox.scrcpyviewer.actions.macros.Point(1.7f, -0.2f)
+        val raw = StepsAction(
+            "m", "Times",
+            steps = listOf(
+                com.programmersbox.scrcpyviewer.actions.macros.WaitFor(900_000),
+                com.programmersbox.scrcpyviewer.actions.macros.WaitForText("Hi", timeoutMs = 0),
+                com.programmersbox.scrcpyviewer.actions.macros.LongPress(com.programmersbox.scrcpyviewer.actions.macros.Point(0.5f, 0.5f), durationMs = 99_000),
+                com.programmersbox.scrcpyviewer.actions.macros.Tap(m, delayMs = -5),
+                com.programmersbox.scrcpyviewer.actions.macros.Key(4, delayMs = 500_000),
+            ),
+        )
+        val back = assertIs<StepsAction>(ActionCodec.decode(ActionCodec.encode(listOf(raw))).single())
+        assertEquals(
+            listOf(
+                com.programmersbox.scrcpyviewer.actions.macros.WaitFor(30_000),
+                com.programmersbox.scrcpyviewer.actions.macros.WaitForText("Hi", timeoutMs = 1_000),
+                com.programmersbox.scrcpyviewer.actions.macros.LongPress(com.programmersbox.scrcpyviewer.actions.macros.Point(0.5f, 0.5f), durationMs = 10_000),
+                com.programmersbox.scrcpyviewer.actions.macros.Tap(com.programmersbox.scrcpyviewer.actions.macros.Point(1f, 0f), delayMs = 0),
+                com.programmersbox.scrcpyviewer.actions.macros.Key(4, delayMs = 60_000),
+            ),
+            back.steps,
+        )
+    }
+
+    @Test
+    fun `typed text can be left out`() {
+        val macro = StepsAction(
+            "m", "Login",
+            steps = listOf(com.programmersbox.scrcpyviewer.actions.macros.Type("hunter2"), com.programmersbox.scrcpyviewer.actions.macros.Key(4)),
+        )
+        assertEquals(1, typedTextSteps(listOf(macro)))
+        val text = ActionCodec.encode(listOf(macro), leaveTypedTextOut = true)
+        assertTrue("hunter2" !in text, text)
+        val back = assertIs<StepsAction>(ActionCodec.decode(text).single())
+        assertEquals(com.programmersbox.scrcpyviewer.actions.macros.Type(null), back.steps[0])
+        assertEquals(0, typedTextSteps(listOf(back)))
+        assertTrue("hunter2" in ActionCodec.encode(listOf(macro)), "kept by default")
+    }
 }

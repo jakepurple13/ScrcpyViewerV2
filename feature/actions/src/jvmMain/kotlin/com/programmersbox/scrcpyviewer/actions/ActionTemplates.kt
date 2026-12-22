@@ -151,5 +151,6 @@ object ActionTemplates {
     private fun commandText(action: CustomAction): String = when (action) {
         is RunOnceAction -> action.command
         is ToggleAction -> listOfNotNull(action.on, action.off, action.read).joinToString("\n")
+        is StepsAction -> "" // no template is a macro
     }
 }

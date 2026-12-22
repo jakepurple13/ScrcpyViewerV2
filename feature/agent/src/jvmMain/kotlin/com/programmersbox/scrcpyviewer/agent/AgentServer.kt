@@ -605,6 +605,9 @@ class AgentServer(
               on this computer.
             - Device: device_state reads battery, network, language, display and animation settings.
             - Quick actions: list_actions lists the quick actions the user made.
+            - Macros: list_macros lists the user's recorded macros, each step summarized (typed text is hidden;
+              textLeftOut names steps that need text). play_macro plays one on a phone (it needs a session, see
+              Sessions) and answers each step's result.
             - Sessions: the changes below and recording_start need a session on the phone, its mirror window or a
               background session with no window; list_devices shows each phone's session (window, background, or
               none) and the user's sessionMode. Before one of them on a phone with no session: under sessionMode

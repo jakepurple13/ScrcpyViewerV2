@@ -19,6 +19,12 @@ import com.programmersbox.scrcpyviewer.actions.OutputTarget
 import com.programmersbox.scrcpyviewer.actions.PendingRun
 import com.programmersbox.scrcpyviewer.actions.prepareRun
 import com.programmersbox.scrcpyviewer.actions.RunOnceAction
+import com.programmersbox.scrcpyviewer.actions.StepsAction
+import com.programmersbox.scrcpyviewer.macros.MacrosScreen
+import com.programmersbox.scrcpyviewer.macros.MacrosState
+import com.programmersbox.scrcpyviewer.macros.RecordSource
+import com.programmersbox.scrcpyviewer.actions.macros.MacroRunner
+import com.programmersbox.scrcpyviewer.ui.mirror.inspect.frameSignature
 import com.programmersbox.scrcpyviewer.actions.ToggleAction
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.apps.AppFilter
@@ -143,6 +149,9 @@ sealed interface QuickActionEvent {
     data object DeveloperOptions : QuickActionEvent
     data object Reboot : QuickActionEvent
     data object Close : QuickActionEvent
+
+    /** ⌘⇧M: starts a recording on the Macros tab (opening the sheet), or stops the one running into Review. */
+    data object RecordMacro : QuickActionEvent
     data class SelectTab(val tab: SheetTab) : QuickActionEvent
     data class CustomToggle(val id: String, val on: Boolean) : QuickActionEvent
 
@@ -239,6 +248,10 @@ class QuickActions internal constructor(
     val network: NetworkController? = null,
     /** The Inspect tab; null without adb. Every tool starts off and turns off when the window is minimized. */
     val inspect: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState? = null,
+    /** The Macros tab; null without adb. A recording ends in Review when the window minimizes or the session ends. */
+    val macros: MacrosState? = null,
+    /** Opens the Many screen: Play on many… in the Macros tab. Null where there is no Many screen. */
+    private val runMany: com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation? = null,
     /** Gets `sheet_tab_opened` and `quick_action_run` (a built-in's name, or `custom`: never a custom action's own). */
     private val telemetry: Telemetry = Telemetry.Noop,
     /** The Bug report tile was tapped. */
@@ -344,6 +357,7 @@ class QuickActions internal constructor(
         connected = status != SessionStatus.Disconnected && status != SessionStatus.Failed
         logcat?.connected = connected
         if (!connected) {
+            macros?.onSessionEnded()
             logcat?.takeIf { it.popped }?.pause()
             close()
         }
@@ -353,6 +367,47 @@ class QuickActions internal constructor(
      * Shows [to]: leaving Logcat stops its stream, and coming back to a stopped one pulses Play. Not while Logcat is in
      * its own window: it keeps running there, and its Play is there.
      */
+    /** Shows the Macros tab, opening the sheet when it can. */
+    /** True when the Macros tab can offer Play on many…. */
+    val canPlayOnMany: Boolean get() = runMany != null
+
+    /** Opens the Many screen on macro [id], with this window's phone picked. */
+    fun playOnMany(id: String) {
+        runMany?.open(listOf(serial), com.programmersbox.scrcpyviewer.ui.navigation.RunMode.Action, actionId = id)
+    }
+
+    private fun showMacrosTab() {
+        if (tab != SheetTab.Macros) select(SheetTab.Macros)
+        if (!open && enabled) {
+            open = true
+            refresh()
+        }
+        syncNetworkVisible()
+    }
+
+    private fun recordMacro() {
+        val m = macros ?: return
+        showMacrosTab()
+        when (m.screen.value) {
+            is MacrosScreen.Recording -> m.stopRecording()
+            MacrosScreen.FirstTime, MacrosScreen.Library -> m.record()
+            else -> Unit
+        }
+    }
+
+    /** Esc in the window: stops a macro that's playing (true), and nothing else. */
+    fun onEscape(): Boolean {
+        val m = macros ?: return false
+        if (m.screen.value !is MacrosScreen.Playing) return false
+        m.stop()
+        return true
+    }
+
+    /** The window was minimized (or shown again): a recording ends in Review. */
+    fun onMinimized(minimized: Boolean) {
+        if (minimized) macros?.onMinimized()
+    }
+
     private fun select(to: SheetTab) {
         val from = tab
         if (from == SheetTab.Logcat && to != SheetTab.Logcat) logcat?.takeUnless { it.popped }?.stopForLeaving()
@@ -468,6 +523,7 @@ class QuickActions internal constructor(
                 }
             }
             QuickActionEvent.Close -> close()
+            QuickActionEvent.RecordMacro -> recordMacro()
             is QuickActionEvent.SelectTab -> {
                 if (event.tab != tab) telemetry.track(TelemetryEvent.SheetTabOpened(event.tab.name.lowercase()))
                 select(event.tab)
@@ -654,7 +710,19 @@ class QuickActions internal constructor(
 
     /** A run-once tap: the variable prompt, then the confirm dialog, then the run; the steps it doesn't need are skipped. */
     private fun startRun(id: String, fromChip: Boolean) {
-        val action = custom.firstOrNull { it.id == id } as? RunOnceAction ?: return
+        val found = custom.firstOrNull { it.id == id }
+        if (found is StepsAction) {
+            // A macro tile plays here with the title-bar chip; nothing starts while the tab records, reviews or plays.
+            val m = macros ?: return
+            if (m.screen.value == MacrosScreen.Library || m.screen.value == MacrosScreen.FirstTime) {
+                ran("custom")
+                // A macro that left text out asks for it in the tab.
+                if (m.needsText(id)) showMacrosTab()
+                m.play(id)
+            }
+            return
+        }
+        val action = found as? RunOnceAction ?: return
         val toConsole = fromChip || action.output == OutputTarget.Shell
         if (toConsole && console?.running == true) {
             notify(ShellConsole.BUSY_MESSAGE)
@@ -845,6 +913,8 @@ fun rememberQuickActions(
     val currentBugReportTile by rememberUpdatedState(bugReportTile)
     val currentOnRecordTrace by rememberUpdatedState(onRecordTrace)
     val currentTraceTile by rememberUpdatedState(traceTile)
+    // The macro recording reads the session the window has now.
+    val currentSession by rememberUpdatedState(session)
     val scope = rememberCoroutineScope()
     val actions = remember(serial, adb) {
         val runner = adb?.let { ShellRunner(it, serial) }
@@ -871,7 +941,7 @@ fun rememberQuickActions(
             widths = settings.settings.value.let {
                 SheetWidths.fromSettings(
                     it.quickActionsWidth, it.shellWidth, it.appsWidth, it.filesWidth, it.logcatWidth, it.linksWidth, it.databaseWidth,
-                    it.networkWidth, it.inspectWidth,
+                    it.networkWidth, it.inspectWidth, it.macrosWidth,
                 )
             },
             // Only the tab that changed: another mirror window may have saved the others since this one opened.
@@ -888,6 +958,7 @@ fun rememberQuickActions(
                         SheetTab.Logcat -> it.copy(logcatWidth = dp)
                         SheetTab.Network -> it.copy(networkWidth = dp)
                         SheetTab.Inspect -> it.copy(inspectWidth = dp)
+                        SheetTab.Macros -> it.copy(macrosWidth = dp)
                     }
                 }
             },
@@ -903,6 +974,30 @@ fun rememberQuickActions(
                     deviceName = { currentTitle },
                     notify = { msg -> currentNotify(msg) },
                     findings = inspectFindings,
+                )
+            },
+            runMany = koin.getOrNull<com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation>(),
+            macros = adb?.let { client ->
+                val macroRunner = koin.get<MacroRunner>()
+                MacrosState(
+                    serial, store, macroRunner,
+                    recordSource = {
+                        val s = currentSession
+                        val e = s.values.entries
+                        RecordSource(
+                            sent = s.sent,
+                            signature = { s.frames.value?.let(::frameSignature) },
+                            frameSize = { s.frameSize.value },
+                            display = { macroRunner.displaySize(serial) },
+                            tree = com.programmersbox.scrcpyviewer.inspect.UiAutomatorSource(client::shell),
+                            serial = serial,
+                            uhidMouse = s.controlEnabled && e["mouse"] == "uhid",
+                            uhidKeyboard = s.controlEnabled && e["keyboard"] == "uhid",
+                            controlEnabled = s.controlEnabled,
+                            camera = e["video-source"] == "camera",
+                        )
+                    },
+                    scope = scope,
                 )
             },
             database = if (adb != null && runner != null) {

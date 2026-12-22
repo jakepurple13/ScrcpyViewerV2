@@ -45,6 +45,8 @@ kotlin {
             implementation(libs.ktor.client.mock)
             implementation(project(":feature:database", "testOutput"))
             implementation(project(":feature:traces", "testOutput"))
+            // FakeStepInput, for play_macro.
+            implementation(project(":feature:actions", "testOutput"))
             implementation(project(":feature:bugreport", "testOutput"))
             implementation(project(":feature:network", "testOutput"))
             implementation(project(":feature:devices", "testOutput"))

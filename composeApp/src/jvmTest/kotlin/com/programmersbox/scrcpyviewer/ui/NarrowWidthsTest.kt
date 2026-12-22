@@ -2318,6 +2318,53 @@ class NarrowWidthsTest {
     }
 
     @Test
+    fun `Macros - first time and library at every sheet width`() {
+        val tree = object : com.programmersbox.scrcpyviewer.inspect.TreeSource {
+            override suspend fun read(serial: String) = com.programmersbox.scrcpyviewer.inspect.ScreenTree(emptyList())
+        }
+        for (width in listOf(280, 340, 420, 600)) onEdt {
+            val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+            val store = com.programmersbox.scrcpyviewer.actions.ActionStore(java.nio.file.Files.createTempDirectory("macros").resolve("actions.json"))
+            try {
+                val state = com.programmersbox.scrcpyviewer.macros.MacrosState(
+                    "s", store, com.programmersbox.scrcpyviewer.actions.macros.MacroRunner({ null }, { _, _ -> "" }),
+                    recordSource = {
+                        com.programmersbox.scrcpyviewer.macros.RecordSource(
+                            kotlinx.coroutines.flow.MutableSharedFlow(), { 1L }, { androidx.compose.ui.unit.IntSize(540, 1170) },
+                            { androidx.compose.ui.unit.IntSize(1080, 2340) }, tree, "s", false, false,
+                        )
+                    },
+                    scope = scope,
+                )
+                for ((label, where) in listOf("Record a macro" to "first time", "Play" to "library", "Import…" to "library")) {
+                    if (where == "library") {
+                        store.upsert(
+                            com.programmersbox.scrcpyviewer.actions.StepsAction(
+                                "m", "Log in as the test user and open the cart",
+                                steps = listOf(com.programmersbox.scrcpyviewer.actions.macros.Key(4)),
+                            ),
+                        )
+                        kotlinx.coroutines.runBlocking {
+                            kotlinx.coroutines.withTimeout(5_000) {
+                                while (state.screen.value != com.programmersbox.scrcpyviewer.macros.MacrosScreen.Library) kotlinx.coroutines.delay(10)
+                            }
+                        }
+                    }
+                    val d = sheet(width) { com.programmersbox.scrcpyviewer.macros.ui.MacrosTab(state, width.dp, motion = false, deviceName = "Pixel 8") }
+                    try {
+                        d.frames(5)
+                        check(d, label, width, "Macros $where at $width")
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
     fun `Inspect - Layout off and on at every sheet width`() {
         val add = com.programmersbox.scrcpyviewer.inspect.ScreenNode(
             "android.widget.Button", "com.trailhead:id/add_to_cart_0", "Add", null,

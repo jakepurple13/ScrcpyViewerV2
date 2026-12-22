@@ -35,4 +35,4 @@ class QuickActionsMemory {
 }
 
 /** The sheet's tabs, in the order the segmented control shows them. */
-enum class SheetTab { Actions, Apps, Files, Database, Network, Logcat, Send, Shell, Inspect }
+enum class SheetTab { Actions, Apps, Files, Database, Network, Logcat, Send, Macros, Shell, Inspect }

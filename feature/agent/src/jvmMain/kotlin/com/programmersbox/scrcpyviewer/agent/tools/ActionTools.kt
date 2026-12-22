@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
 import com.programmersbox.scrcpyviewer.actions.RunOnceAction
+import com.programmersbox.scrcpyviewer.actions.StepsAction
 import com.programmersbox.scrcpyviewer.actions.ToggleAction
 import com.programmersbox.scrcpyviewer.agent.AgentSwitch
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
@@ -32,10 +33,12 @@ internal fun AgentToolsImpl.actionTools(reg: AgentToolsImpl.Registrar) {
         schema(),
         readOnly = true, switch = AgentSwitch.ActionsList,
     ) {
-        val actions = phone.actions().map {
+        // Macros aren't commands: list_macros lists them.
+        val actions = phone.actions().filterNot { it is StepsAction }.map {
             when (it) {
                 is ToggleAction -> ActionDto(it.id, it.name, "toggle", null, it.on, it.off, it.read, emptyList())
                 is RunOnceAction -> ActionDto(it.id, it.name, "once", it.command, null, null, null, it.variables.keys.toList())
+                is StepsAction -> error("filtered out above")
             }
         }
         ok(ActionListDto(actions), "${actions.size} actions")

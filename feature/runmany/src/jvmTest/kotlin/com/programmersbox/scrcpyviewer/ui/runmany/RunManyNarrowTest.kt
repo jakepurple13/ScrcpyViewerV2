@@ -168,4 +168,35 @@ class RunManyNarrowTest {
             scene.close()
         }
     }
+
+    @Test
+    fun macrosChipAndPromptAtEveryWidth() {
+        val actions = List(8) { com.programmersbox.scrcpyviewer.actions.RunOnceAction("q$it", "Action $it", command = "echo $it") } +
+            listOf(
+                com.programmersbox.scrcpyviewer.actions.StepsAction("m1", "Log in", steps = listOf(com.programmersbox.scrcpyviewer.actions.macros.Type(null))),
+                com.programmersbox.scrcpyviewer.actions.StepsAction("m2", "Add to cart", steps = listOf(com.programmersbox.scrcpyviewer.actions.macros.Key(4))),
+            )
+        val base = pickedState().copy(mode = com.programmersbox.scrcpyviewer.ui.navigation.RunMode.Action, tiles = com.programmersbox.scrcpyviewer.runmany.actionTiles(actions))
+        for (w in widths) {
+            onEdt {
+                val scene = runManyScene(w, base)
+                try {
+                    scene.driver.frames(90)
+                    // The filter chips scroll sideways when they don't fit: the Macros chip is there to scroll to.
+                    val chip = scene.nodes().filter { "Macros" in scene.texts(it) }.map { scene.unclipped(it) }
+                    assertTrue(chip.isNotEmpty(), "Macros chip at $w: ${scene.nodes().flatMap { scene.texts(it) }.filter { it.length < 15 }}")
+                    if (w >= 700) assertTrue(chip.all { it.left >= -0.5f && it.right <= w + 0.5f }, "Macros chip inside at $w: $chip")
+                    scene.state.value = scene.state.value.copy(macroTexts = MacroTextPrompt("m1", "Log in", listOf(1)))
+                    scene.driver.frames(60)
+                    val run = scene.text("Run").map { scene.unclipped(it) }
+                    assertTrue(run.isNotEmpty() && run.all { it.left >= -0.5f && it.right <= w + 0.5f && it.bottom <= scene.height + 0.5f }, "prompt Run inside at $w: $run")
+                    assertTrue(scene.text("Step 1").isNotEmpty(), "Step 1 field at $w")
+                    val squeezed = scene.squeezedTexts()
+                    assertTrue(squeezed.isEmpty(), "texts squeezed at $w: $squeezed")
+                } finally {
+                    scene.close()
+                }
+            }
+        }
+    }
 }

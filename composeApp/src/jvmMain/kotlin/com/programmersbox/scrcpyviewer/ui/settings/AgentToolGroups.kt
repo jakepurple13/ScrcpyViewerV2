@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Insights
@@ -170,6 +171,7 @@ internal val AgentGroup.icon: ImageVector
         AgentGroup.Device -> Icons.Outlined.Info
         AgentGroup.QuickActions -> Icons.Outlined.Bolt
         AgentGroup.Send -> Icons.AutoMirrored.Outlined.Send
+        AgentGroup.Macros -> Icons.Outlined.TouchApp
     }
 
 /** How long tag, count and row-dim fades take. */

@@ -519,6 +519,20 @@ class ActionsViewModelTest {
     }
 
     @Test
+    fun `import notes what needs a newer app`() {
+        val vm = vm()
+        vm.beginImport(
+            """{"format": "scrcpy-viewer.actions", "version": 1, "actions": [
+                {"id": "t", "name": "Later", "type": "timer"},
+                {"id": "p", "name": "Zoom", "type": "steps", "steps": [{"type": "pinch"}]},
+                {"id": "o", "name": "Reboot", "type": "once", "command": "reboot"}]}""",
+        )
+        val import = assertNotNull(vm.importState.value)
+        assertEquals("1 action and 1 macro need a newer Scrcpy Vwr", import.note)
+        assertEquals(listOf("Reboot"), import.items.map { it.action.name })
+    }
+
+    @Test
     fun `confirmImport applies the plan`() {
         store.upsert(stayAwake)
         val vm = vm()

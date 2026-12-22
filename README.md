@@ -209,6 +209,20 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
 - **AI skill.** Settings › AI installs a skill into Claude Code, Gemini CLI, Codex, Grok CLI or a folder you pick.
   The AI tool can then write actions that appear in the app within about 2 seconds, in a "Made by AI" group.
 
+### Macros
+- **Record** taps, swipes, keys and typing in the mirror window's **Macros** tab, or press ⌘⇧M (Ctrl+Shift+M on
+  Windows and Linux). Steps that hit a button with an accessibility id or text find it again by that, so a macro
+  keeps working when the screen moves.
+- **Review** before saving: rename, drop or re-record a step, add waits ("Wait until text shows", or a pause), and
+  pick **Keep my timing** or **As fast as possible**.
+- **Play** from the Macros tab or from its tile in the quick actions sheet. The tab follows each step, and Esc stops.
+- **Play on many** from a macro's ⋮ menu, or from the **Macros** filter in the Many screen's Quick action grid.
+  Each phone shows its own step and its own failure.
+- **Import and export** macros as JSON, with the quick actions in the same file format. **Leave typed text out**
+  keeps passwords off the file; a step left out asks for its text when the macro plays, and the text isn't saved.
+  The Actions page's export offers the same switch. A file from a newer Scrcpy Vwr imports what this one knows and
+  says what it skipped.
+
 ### AI agents
 An AI agent on your computer (Claude Code, Gemini CLI, Codex or Grok CLI) can look at what the Network tab captures
 and, if you let it, start and stop watching. Ask it things like "why did checkout fail?", "did login send the right
@@ -258,6 +272,9 @@ the running app.
     changes the phone). `check_accessibility` returns the screen's accessibility issues as JSON, using the mirror's
     frame for contrast, or one screenshot when no window is open. `performance_stats` measures the app in front for
     1 to 30 seconds: fps, janky frames, the worst frame, CPU and memory.
+  - **See macros** (on by default) and **Play macros** (Ask by default): `list_macros` lists your macros with a
+    summary of each step (what a step types stays hidden), and `play_macro` plays one on a phone and answers each
+    step's result. Text left out of a macro is passed for that play only.
 
   Letting go is always allowed, even with control Off or right after you pressed Don't allow: an agent can always
   stop, drop apps from its list or switch back to Picked apps, and **Take back** always works.
