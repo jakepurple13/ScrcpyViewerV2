@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.ui.mirror.inspect
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -89,5 +90,37 @@ class PerfParsersTest {
         assertEquals(44010L, parsePssKb(res("meminfo-api31.txt")))
         assertEquals(150L, parsePssKb("** MEMINFO in pid 1 [a] **\n TOTAL PSS:      100 TOTAL RSS: 9\n** MEMINFO in pid 2 [a:b] **\n TOTAL PSS:       50 TOTAL RSS: 9\n"))
         assertNull(parsePssKb("No process found for: x"))
+    }
+
+    /** Android 10 and 11 print no FrameInterval or FrameStartTime: framestats says nothing of the refresh rate. */
+    private val api29Header = "Flags,IntendedVsync,Vsync,OldestInputEvent,NewestInputEvent,HandleInputStart,AnimationStart," +
+        "PerformTraversalsStart,DrawStart,SyncQueued,SyncStart,IssueDrawCommandsStart,SwapBuffers,FrameCompleted,"
+
+    private fun api29Stats(vararg rows: String) =
+        "Total frames rendered: ${rows.size}\n---PROFILEDATA---\n$api29Header\n${rows.joinToString("\n")}\n---PROFILEDATA---\n"
+
+    private fun api29Row(vsync: Long, start: Long, done: Long) = "0,$vsync,$vsync,0,0,$start,0,0,0,0,0,0,0,$done,"
+
+    @Test
+    fun framestatsWithoutAnIntervalUsesTheFallback() {
+        val text = api29Stats(api29Row(100, 0, 7_000_000), api29Row(200, 0, 12_000_000))
+        val plain = parseFramestats(text, 0)
+        assertEquals(false, plain.measured)
+        assertEquals(listOf(false, false), plain.frames.map { it.janky })
+        val b = parseFramestats(text, 0, fallbackIntervalMs = 8.333)
+        assertEquals(8.333, b.intervalMs, 1e-9)
+        assertEquals(listOf(false, true), b.frames.map { it.janky })
+    }
+
+    private val display = """
+        Display Devices: size=1
+          DisplayDeviceInfo{"Built-in Screen": uniqueId="local:0", 1080 x 2400, modeId 2, defaultModeId 1, supportedModes [{id=1, width=1080, height=2400, fps=60.000004}, {id=2, width=1080, height=2400, fps=90.0}], colorMode 0
+    """.trimIndent()
+
+    @Test
+    fun displayRefreshComesFromTheActiveMode() {
+        assertEquals(1000.0 / 90.0, assertNotNull(parseRefreshIntervalMs(display)), 1e-9)
+        assertEquals(1000.0 / 60.000004, assertNotNull(parseRefreshIntervalMs(display.replace("modeId 2", "modeId 1"))), 1e-9)
+        assertNull(parseRefreshIntervalMs("Display Devices: size=0"))
     }
 }

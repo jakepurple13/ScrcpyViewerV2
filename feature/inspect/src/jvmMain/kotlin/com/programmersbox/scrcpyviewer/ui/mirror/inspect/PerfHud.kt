@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -39,6 +40,7 @@ import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import kotlin.math.roundToInt
 
 const val PERF_HUD_TAG = "perf-hud"
+const val PERF_HUD_TOGGLE_TAG = "perf-hud-toggle"
 
 private val HUD_BACKGROUND = Color(0xDB0A1615)
 private val HUD_TEXT = Color(0xFFE8FFFE)
@@ -52,7 +54,8 @@ private const val HUD_CHART_TOP_MS = 40.0
 
 /**
  * The performance HUD over the mirror, in [PerfState.corner]: fps, jank, CPU and memory (Compact), plus the frame bars
- * (Graph). A click switches the two. Its width and corner move with a spring when [motion], and its width never passes
+ * (Graph). The HUD takes no clicks, drags or scrolls itself: they reach the phone beneath it (its top sits over the status
+ * bar, which a pull-down starts from). Only its small handle at the bottom switches the two. Its width and corner move with a spring when [motion], and its width never passes
  * the view's.
  */
 @Composable
@@ -77,7 +80,6 @@ fun BoxScope.PerfHud(state: PerfState, motion: Boolean) {
                 .width(width)
                 .clipToBounds()
                 .background(HUD_BACKGROUND, RoundedCornerShape(10.dp))
-                .clickable { state.hud.value = if (state.hud.value == HudMode.Graph) HudMode.Compact else HudMode.Graph }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
@@ -103,6 +105,14 @@ fun BoxScope.PerfHud(state: PerfState, motion: Boolean) {
                 HudRow("jank", jank?.let(::pctLabel) ?: "—", text, if (jank != null && jank > JANK_WARN_PCT) HUD_BAD else HUD_TEXT)
                 HudRow("cpu", r?.cpuPct?.let { "${it.roundToInt()}%" } ?: "—", text)
                 HudRow("mem", r?.memMb?.let { "${it}M" } ?: "—", text)
+            }
+            // The one control: everything else on the HUD passes pointer input through to the phone.
+            Box(
+                Modifier.fillMaxWidth().testTag(PERF_HUD_TOGGLE_TAG)
+                    .clickable { state.hud.value = if (state.hud.value == HudMode.Graph) HudMode.Compact else HudMode.Graph },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(if (mode == HudMode.Graph) "▴" else "▾", style = text.copy(fontSize = 11.sp), maxLines = 1)
             }
         }
     }
