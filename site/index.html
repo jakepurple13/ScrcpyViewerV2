@@ -99,7 +99,8 @@ code,.mono{font-family:var(--font-mono); font-size:.9em}
 .hero h1{font-size:clamp(2.6rem, 6.4vw, 4.8rem); line-height:.98; font-weight:700; font-variation-settings:"wdth" 125, "opsz" 144; letter-spacing:-.025em}
 .hero h1 em{font-style:normal; color:var(--primary); font-variation-settings:"wdth" 151, "opsz" 144; font-weight:800}
 .hero-copy{display:flex; flex-direction:column; gap:24px; min-width:0}
-.hero-ctas{display:flex; flex-wrap:wrap; gap:12px}
+.hero-ctas{display:flex; flex-wrap:wrap; align-items:center; gap:12px}
+.hero-link{padding:12px; font-weight:600; text-underline-offset:4px}
 .ver{display:inline-flex; align-items:center; gap:8px; align-self:flex-start; padding:6px 12px 6px 6px; border-radius:8px; background:var(--sc-high); font-size:.85rem; color:var(--on-surface-variant)}
 .ver b{background:var(--primary-container); color:var(--on-primary-container); border-radius:6px; padding:3px 8px; font-weight:600}
 .hero-in > *{animation:rise .8s var(--ease-decel) both}
@@ -328,7 +329,8 @@ footer nav{display:flex; flex-wrap:wrap; gap:20px}
         <p class="lede">Scrcpy Vwr shows your Android phone on your Mac, Windows or Linux computer, and lets you use it with your mouse and keyboard. Plug it in and press Mirror. Record it, test on it, or build for it, all from one window.</p>
         <div class="hero-ctas">
           <a class="btn btn-filled" id="heroDl" href="#download"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 16 7 11l1.4-1.45 2.6 2.6V4h2v8.15l2.6-2.6L17 11zm-6 4q-.825 0-1.412-.587T4 18v-3h2v3h12v-3h2v3q0 .825-.587 1.413T18 20z"/></svg><span id="heroDlText">Download</span></a>
-          <a class="btn btn-outline" href="#how">How it works</a>
+          <a class="btn btn-outline" href="demo.html">View demo</a>
+          <a class="hero-link" href="#how">How it works</a>
         </div>
       </div>
       <div class="stage" id="stage" aria-label="Scrcpy Vwr device list opening a mirror window" role="img">

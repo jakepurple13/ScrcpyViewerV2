@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the GitHub Pages site into _site/ (or the folder given as $1).
 #
-# site/index.html holds placeholders that this script fills from the latest GitHub release:
+# site/index.html (the main page) and site/demo.html (the clickable demo) may hold placeholders that this script fills
+# from the latest GitHub release:
 #   __VERSION__    release version without the "v" (1.28.0)
 #   __MAC_URL__    direct link to the macOS .dmg
 #   __WIN_URL__    direct link to the Windows NSIS .exe
@@ -52,18 +53,20 @@ mkdir -p "$out"
 cp "$root/core/common/src/jvmMain/resources/icon.png" "$out/icon.png"
 
 # '|' never appears in these values (versions, GitHub URLs, file names), so it is a safe sed delimiter.
-sed -e "s|__VERSION__|$version|g" \
-    -e "s|__MAC_URL__|$mac|g" \
-    -e "s|__WIN_URL__|$win|g" \
-    -e "s|__LINUX_URL__|$linux|g" \
-    -e "s|__DEB_NAME__|$deb|g" \
-    -e "s|__SCRCPY__|$scrcpy|g" \
-    "$root/site/index.html" > "$out/index.html"
+for page in index.html demo.html; do
+  sed -e "s|__VERSION__|$version|g" \
+      -e "s|__MAC_URL__|$mac|g" \
+      -e "s|__WIN_URL__|$win|g" \
+      -e "s|__LINUX_URL__|$linux|g" \
+      -e "s|__DEB_NAME__|$deb|g" \
+      -e "s|__SCRCPY__|$scrcpy|g" \
+      "$root/site/$page" > "$out/$page"
 
-if grep -q '__[A-Z_]*__' "$out/index.html"; then
-  echo "::error::Unfilled placeholders left in index.html:"
-  grep -o '__[A-Z_]*__' "$out/index.html" | sort -u
-  exit 1
-fi
+  if grep -q '__[A-Z_]*__' "$out/$page"; then
+    echo "::error::Unfilled placeholders left in $page:"
+    grep -o '__[A-Z_]*__' "$out/$page" | sort -u
+    exit 1
+  fi
+done
 
 echo "Built $out for $tag"

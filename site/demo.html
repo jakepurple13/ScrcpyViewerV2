@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scrcpy Vwr demo: try it in your browser</title>
+<meta name="description" content="A clickable demo of Scrcpy Vwr with made-up data. Mirror a pretend phone, use the quick actions and look around, with nothing to install.">
+<meta property="og:title" content="Scrcpy Vwr demo">
+<meta property="og:description" content="Try Scrcpy Vwr in your browser, with made-up data.">
+<meta property="og:image" content="icon.png">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wdth,wght@8..144,25..151,300..1000&family=Roboto+Mono:wght@400;500&display=swap">
+<!--
+  A hand-built copy of the app's screens for the website. Nothing here talks to a phone, and nothing is stored or sent.
+  Script sections, in order: helpers, theme, controls, phone, windows, main screens, mirror, sheet tabs, start.
+  When the app's UI changes, change it here too. Checks: site/test/demo.cjs.
+-->
+<style>
+:root{
+  --font:system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-site:"Roboto Flex", Roboto, system-ui, sans-serif;
+  --mono:"Roboto Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --decel:cubic-bezier(.05,.7,.1,1); --accel:cubic-bezier(.3,0,.8,.15); --emph:cubic-bezier(.2,0,0,1);
+  --spring:linear(0, .009, .035 2.1%, .141 4.4%, .723 12.9%, .938 16.7%, 1.017 20.3%, 1.039 24.1%, 1.034 28.2%, 1.009 37.6%, .998 46.3%, 1);
+  --bar:56px;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0; overflow:hidden; background:var(--page); color:var(--on-surface); font:400 14px/20px var(--font); -webkit-font-smoothing:antialiased; letter-spacing:.01em}
+button,input,select,textarea{font:inherit; color:inherit; letter-spacing:inherit}
+button{cursor:pointer; background:none; border:0; padding:0; text-align:inherit}
+h1,h2,h3,p{margin:0}
+.mono{font-family:var(--mono); letter-spacing:0}
+.t-l{font-size:20px; line-height:28px; font-weight:500} .t-m{font-size:16px; line-height:24px; font-weight:500}
+.t-s{font-size:14px; line-height:20px; font-weight:500} .b-s{font-size:12px; line-height:16px} .l-s{font-size:11px; line-height:16px; font-weight:500}
+.dim{color:var(--on-surface-variant)} .pri{color:var(--primary)} .err{color:var(--error)} .warn{color:var(--warn)} .good{color:var(--good)}
+.over{font-size:12px; line-height:16px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--primary)}
+.grow{flex:1; min-width:0} .col{display:flex; flex-direction:column; min-width:0} .rowx{display:flex; align-items:center; min-width:0}
+.g4{gap:4px} .g8{gap:8px} .g12{gap:12px} .g16{gap:16px} .wrapx{flex-wrap:wrap}
+.cut{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0} .brk{overflow-wrap:anywhere}
+.scroll{overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--outline-variant) transparent}
+svg.i{width:24px; height:24px; fill:currentColor; flex:none; display:block}
+svg.i.s18{width:18px; height:18px} svg.i.s16{width:16px; height:16px} svg.i.s20{width:20px; height:20px}
+:focus-visible{outline:2px solid var(--primary); outline-offset:2px}
+.hr{height:1px; background:var(--outline-variant); flex:none; border:0; margin:0; width:100%}
+
+/* Page bar */
+.page-bar{position:fixed; inset:0 0 auto; height:var(--bar); z-index:900; display:flex; align-items:center; gap:12px; padding:0 max(16px, env(safe-area-inset-right,0px)) 0 max(16px, env(safe-area-inset-left,0px)); background:var(--bar-bg); border-bottom:1px solid var(--outline-variant); font-family:var(--font-site)}
+.page-bar .brand{display:flex; align-items:center; gap:10px; color:var(--on-surface); text-decoration:none; font-weight:650; font-size:17px; white-space:nowrap}
+.page-bar img{width:28px; height:28px; border-radius:7px}
+.demo-tag{padding:4px 10px; border-radius:8px; background:var(--tertiary-container); color:var(--on-tertiary-container); font-size:12px; line-height:16px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
+.page-bar .site{color:var(--primary); font-weight:500; text-decoration:none; white-space:nowrap; padding:8px}
+@media (max-width:640px){ .page-bar .site span,.page-bar .brand span{display:none} .page-bar{gap:8px} }
+
+/* Buttons */
+.btn{position:relative; display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:40px; padding:8px 24px; border-radius:var(--btn-r); background:var(--btn-bg); color:var(--btn-fg); font-weight:500; line-height:20px; white-space:nowrap; text-decoration:none; box-shadow:var(--raise); flex:none; max-width:100%; transition:background .2s, color .2s, box-shadow .2s, opacity .2s, transform .3s var(--spring)}
+.btn .i{width:18px; height:18px; margin-left:-8px}
+.btn.tonal{background:var(--tonal-bg); color:var(--tonal-fg)}
+.btn.outline{background:var(--outline-bg); color:var(--outline-fg); box-shadow:var(--outline-line)}
+.btn.text{background:var(--text-bg); color:var(--outline-fg); padding:8px 12px; box-shadow:var(--text-shadow)}
+.btn.text .i{margin-left:0}
+.btn.danger{background:var(--error); color:var(--on-error)}
+.btn.danger-text{color:var(--error)}
+.btn.sm{min-height:32px; padding:4px 14px; font-size:13px}
+.btn:disabled,.ib:disabled{opacity:.38; cursor:default; box-shadow:none}
+.btn:not(:disabled):active{box-shadow:var(--press); transform:scale(.98)}
+.btn::after,.ib::after,.hov::after,.chip::after{content:""; position:absolute; inset:0; border-radius:inherit; background:currentColor; opacity:0; pointer-events:none; transition:opacity .15s}
+.btn:hover:not(:disabled)::after,.ib:hover:not(:disabled)::after,.hov:hover::after,.chip:hover::after{opacity:.08}
+.btn:active:not(:disabled)::after,.ib:active:not(:disabled)::after,.hov:active::after{opacity:.12}
+.ib{position:relative; width:40px; height:40px; border-radius:var(--pill-r); display:grid; place-items:center; color:var(--on-surface-variant); flex:none; transition:background .2s, color .2s}
+.ib.sm{width:32px; height:32px} .ib.sm .i{width:18px; height:18px}
+.ib[aria-pressed="true"]{color:var(--primary)}
+.ib.fill{background:var(--tonal-bg); color:var(--tonal-fg); box-shadow:var(--raise)}
+.hov{position:relative}
+
+/* Chips */
+.chip{position:relative; display:inline-flex; align-items:center; gap:6px; min-height:32px; padding:0 14px; border-radius:var(--r-s); box-shadow:var(--chip-line); color:var(--on-surface-variant); background:var(--chip-bg); font-weight:500; line-height:20px; white-space:nowrap; flex:none; transition:background .2s, color .2s, box-shadow .2s}
+.chip .i{width:16px; height:16px}
+.chip .ck{width:0; overflow:hidden; margin-right:-6px; transition:width .3s var(--spring), margin .3s var(--spring); display:inline-flex}
+.chip[aria-pressed="true"],.chip.on{background:var(--sel-bg); color:var(--sel-fg); box-shadow:var(--chip-on)}
+.chip[aria-pressed="true"] .ck{width:16px; margin-right:0}
+.badge{display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:var(--r-xs); font-size:11px; line-height:16px; font-weight:600; background:var(--sc-highest); color:var(--on-surface-variant); white-space:nowrap; flex:none}
+.badge.good{background:color-mix(in srgb, var(--good) 16%, transparent); color:var(--good)} .badge.warn{background:var(--warn-c); color:var(--on-warn-c)}
+.badge.err{background:var(--error-container); color:var(--on-error-container)} .badge.pri{background:var(--primary-container); color:var(--on-primary-container)}
+
+/* Switch, checkbox, radio, slider */
+.sw{position:relative; width:52px; height:32px; border-radius:var(--pill-r); background:var(--sc-highest); box-shadow:var(--sw-line); flex:none; transition:background .25s, box-shadow .25s}
+.sw::after{content:""; position:absolute; top:8px; left:8px; width:16px; height:16px; border-radius:var(--pill-r); background:var(--outline); transition:transform .45s var(--spring), width .3s var(--spring), height .3s var(--spring), top .3s var(--spring), background .2s}
+.sw[aria-checked="true"]{background:var(--primary); box-shadow:var(--sink)} .sw[aria-checked="true"]::after{transform:translateX(16px); width:24px; height:24px; top:4px; background:var(--on-primary)}
+[data-style="retro"] .sw{width:18px; height:18px; background:var(--sc-lowest)!important; box-shadow:var(--sink)!important}
+[data-style="retro"] .sw::after{display:none} [data-style="retro"] .sw[aria-checked="true"]::before{content:"✓"; position:absolute; inset:0; display:grid; place-items:center; font-weight:800; font-size:14px; color:var(--on-surface)}
+.cb{position:relative; width:18px; height:18px; border-radius:2px; box-shadow:inset 0 0 0 2px var(--on-surface-variant); flex:none; transition:background .2s, box-shadow .2s}
+.cb::after{content:""; position:absolute; left:6px; top:2px; width:5px; height:10px; border:solid var(--on-primary); border-width:0 2px 2px 0; transform:rotate(45deg) scale(0); transition:transform .3s var(--spring)}
+.cb[aria-checked="true"]{background:var(--primary); box-shadow:none} .cb[aria-checked="true"]::after{transform:rotate(45deg) scale(1)}
+[data-style="retro"] .cb{background:var(--sc-lowest); box-shadow:var(--sink)} [data-style="retro"] .cb::after{border-color:var(--on-surface)}
+.cb.hit::before{content:""; position:absolute; inset:-11px}
+input[type=range]{appearance:none; -webkit-appearance:none; width:100%; height:20px; background:none; margin:0; cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:6px; border-radius:var(--pill-r); background:linear-gradient(90deg, var(--primary) var(--p,50%), var(--sc-highest) var(--p,50%)); box-shadow:var(--sink)}
+input[type=range]::-moz-range-track{height:6px; border-radius:3px; background:var(--sc-highest)} input[type=range]::-moz-range-progress{height:6px; border-radius:3px; background:var(--primary)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none; width:18px; height:18px; margin-top:-6px; border-radius:var(--pill-r); background:var(--primary)}
+input[type=range]::-moz-range-thumb{border:0; width:18px; height:18px; background:var(--primary)}
+
+/* Fields */
+.field{position:relative; display:flex; align-items:center; gap:8px; min-height:40px; padding:0 12px; border-radius:var(--r-xs); background:var(--field-bg); box-shadow:var(--field-line); min-width:0; transition:box-shadow .2s}
+.field.pill{border-radius:var(--pill-r)}
+.field:focus-within{box-shadow:var(--field-focus)}
+.field.bad{box-shadow:inset 0 0 0 2px var(--error)}
+.field input,.field textarea{flex:1; width:100%; min-width:0; border:0; outline:0; background:none; padding:8px 0; resize:none}
+.field ::placeholder{color:var(--on-surface-variant); opacity:.8}
+.field.sm{min-height:34px; padding:0 9px; font-size:13px} .field.sm input{padding:5px 0}
+.field.off{opacity:.45}
+.lab{display:flex; flex-direction:column; gap:4px; min-width:0} .lab>span{font-size:12px; line-height:16px; color:var(--on-surface-variant)}
+
+/* Segmented */
+.seg{position:relative; display:flex; min-height:36px; border-radius:var(--pill-r); box-shadow:var(--seg-line); background:var(--seg-bg); isolation:isolate; min-width:0; overflow:hidden}
+.seg button{position:relative; z-index:1; flex:1 1 0; min-width:0; display:flex; align-items:center; justify-content:center; gap:6px; padding:6px 10px; font-weight:500; font-size:13px; white-space:nowrap; color:var(--on-surface); transition:color .2s}
+.seg button .i{width:16px; height:16px}
+.seg button[aria-checked="true"],.seg button[aria-selected="true"]{color:var(--sel-fg)}
+.seg button+button::before{content:""; position:absolute; left:0; top:0; bottom:0; width:1px; background:var(--seg-div)}
+.seg .ind{position:absolute; z-index:0; top:0; bottom:0; left:0; background:var(--sel-bg); box-shadow:var(--sel-line); transition:transform .5s var(--spring), width .5s var(--spring)}
+
+/* Cards, rows */
+.card{background:var(--card-bg); border-radius:var(--r-m); box-shadow:var(--pane); padding:16px; min-width:0}
+.row{position:relative; display:flex; align-items:center; gap:12px; width:100%; padding:10px 12px; border-radius:var(--r-m); text-align:left; min-width:0; transition:background .25s, color .25s, box-shadow .25s}
+.row.sel{background:var(--sel-bg); color:var(--sel-fg); box-shadow:var(--sel-line)} .row.sel .dim{color:inherit; opacity:.8}
+.empty{display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; padding:32px 20px; text-align:center; color:var(--on-surface-variant); flex:1}
+.empty .i{width:40px; height:40px; opacity:.6}
+.spin{width:18px; height:18px; border-radius:50%; border:2.5px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color:currentColor; animation:spin .9s linear infinite; flex:none}
+@keyframes spin{to{transform:rotate(1turn)}}
+.bar{height:4px; border-radius:var(--pill-r); background:var(--sc-highest); overflow:hidden} .bar i{display:block; height:100%; background:var(--primary); border-radius:inherit; transition:width .3s var(--emph)}
+
+/* Menu, dialog, snackbar */
+.menu{position:fixed; z-index:950; min-width:160px; max-width:min(320px, calc(100vw - 16px)); max-height:min(420px, 70vh); padding:8px 0; border-radius:var(--r-s); background:var(--menu-bg); color:var(--on-surface); box-shadow:var(--menu-shadow); backdrop-filter:var(--blur)}
+.menu button{position:relative; display:flex; align-items:center; gap:12px; width:100%; min-height:40px; padding:6px 16px; text-align:left}
+.menu button:hover,.menu button:focus-visible{background:color-mix(in srgb, var(--on-surface) 9%, transparent); outline:0}
+.menu .i{width:20px; height:20px; color:var(--on-surface-variant)} .menu .danger{color:var(--error)} .menu .danger .i{color:inherit} .menu .head{padding:8px 16px 4px}
+.scrim{position:absolute; inset:0; z-index:60; display:grid; place-items:center; padding:16px; background:rgb(0 0 0/.36)}
+.dlg{width:min(420px,100%); max-height:100%; padding:24px; border-radius:var(--r-xl); background:var(--menu-bg); color:var(--on-surface); box-shadow:var(--menu-shadow); display:flex; flex-direction:column; gap:16px; backdrop-filter:var(--blur)}
+.dlg .acts{display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px}
+.snacks{position:fixed; left:0; right:0; bottom:max(20px, env(safe-area-inset-bottom,0px)); z-index:980; display:grid; justify-items:center; padding:0 16px; pointer-events:none}
+.snack{grid-area:1/1; pointer-events:auto; display:flex; align-items:center; gap:12px; min-height:48px; max-width:560px; padding:6px 8px 6px 16px; border-radius:var(--r-xs); background:var(--inverse-surface); color:var(--inverse-on-surface); box-shadow:0 6px 20px rgb(0 0 0/.3)}
+.snack a,.snack button{color:var(--inverse-primary); font-weight:600; padding:8px 12px; border-radius:var(--pill-r); text-decoration:none; white-space:nowrap}
+.leaving{position:absolute!important; pointer-events:none!important}
+.host{position:relative; min-width:0; min-height:0} .host>.leaving{inset:0}
+
+/* Desktop */
+#desk{position:fixed; inset:var(--bar) 0 0; overflow:hidden; isolation:isolate; background:
+  radial-gradient(60% 70% at 12% 18%, var(--desk-a), transparent 70%), radial-gradient(55% 60% at 90% 12%, var(--desk-b), transparent 70%),
+  radial-gradient(70% 70% at 60% 105%, var(--desk-c), transparent 70%), var(--desk)}
+
+::view-transition-old(root),::view-transition-new(root){animation:none; mix-blend-mode:normal}
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{transition-property:opacity,color,background-color!important; transition-duration:.12s!important; animation:none!important}
+  .spin{border-style:dotted}
+}
+/*CSS-END*/
+</style>
+</head>
+<body>
+<header class="page-bar">
+  <a class="brand" href="index.html" aria-label="Scrcpy Vwr website"><img src="icon.png" alt=""><span>Scrcpy Vwr</span></a>
+  <span class="demo-tag">Demo with made-up data</span>
+  <span class="grow"></span>
+  <button class="ib" id="pageTheme" aria-label="Switch light or dark theme"></button>
+  <a class="site" href="index.html" aria-label="Back to the website"><span>Back to the website</span></a>
+  <a class="btn" id="pageDl" href="index.html#download">Download</a>
+</header>
+<main id="desk" aria-label="Demo desktop"></main>
+<div class="snacks" id="snacks" role="status"></div>
+
+<script>
+/* ===== Icons: Material Icons, Apache 2.0 ===== */
+const ICONS = {'check': '<path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>', 'class': '<path d="M18 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 4h5v8l-2.5-1.5L6 12V4z"/>', 'close': '<path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>', 'dark_mode': '<path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/>', 'desk': '<path d="M2 6v12h2V8h10v10h2v-2h4v2h2V6H2zm18 2v2h-4V8h4zm-4 6v-2h4v2h-4z"/>', 'light': '<path d="M13 6.06V3h-2v3.06c-4.5.5-8 4.31-8 8.93C3 16.1 3.9 17 5.01 17H8c0 2.21 1.79 4 4 4s4-1.79 4-4h2.99c1.11 0 2.01-.9 2.01-2.01 0-4.62-3.5-8.43-8-8.93zM12 15H5c0-3.86 3.14-7 7-7s7 3.14 7 7h-7z"/>', 'light_mode': '<path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 0 0 0-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z"/>', 'menu': '<path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/>', 'opacity': '<path d="M17.66 8 12 2.35 6.34 8A8.02 8.02 0 0 0 4 13.64c0 2 .78 4.11 2.34 5.67a7.99 7.99 0 0 0 11.32 0c1.56-1.56 2.34-3.67 2.34-5.67S19.22 9.56 17.66 8zM6 14c.01-2 .62-3.27 1.76-4.4L12 5.27l4.24 4.38C17.38 10.77 17.99 12 18 14H6z"/>', 'radio': '<path d="M3.24 6.15C2.51 6.43 2 7.17 2 8v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8c0-1.11-.89-2-2-2H8.3l8.26-3.34L15.88 1 3.24 6.15zM7 20c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm13-8h-2v-2h-2v2H4V8h16v4z"/>', 'style': '<path d="m2.53 19.65 1.34.56v-9.03l-2.43 5.86c-.41 1.02.08 2.19 1.09 2.61zm19.5-3.7L17.07 3.98a2.013 2.013 0 0 0-1.81-1.23c-.26 0-.53.04-.79.15L7.1 5.95a1.999 1.999 0 0 0-1.08 2.6l4.96 11.97a1.998 1.998 0 0 0 2.6 1.08l7.36-3.05a1.994 1.994 0 0 0 1.09-2.6zM7.88 8.75c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-2 11c0 1.1.9 2 2 2h1.45l-3.45-8.34v6.34z"/>'};
+</script>
+
+<script>
+/* ===== Helpers ===== */
+const REDUCE = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const EASE = {spring: 'linear(0, .009, .035 2.1%, .141 4.4%, .723 12.9%, .938 16.7%, 1.017 20.3%, 1.039 24.1%, 1.034 28.2%, 1.009 37.6%, .998 46.3%, 1)',
+  decel: 'cubic-bezier(.05,.7,.1,1)', accel: 'cubic-bezier(.3,0,.8,.15)', emph: 'cubic-bezier(.2,0,0,1)'};
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/** An element. `on*` props are listeners, `style` may be an object, null props are skipped. Strings become text, never HTML. */
+function el(tag, props, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) n.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === 'class') n.className = v;
+    else if (k === 'style' && typeof v === 'object') for (const [p, s] of Object.entries(v)) p.startsWith('--') ? n.style.setProperty(p, s) : n.style[p] = s;
+    else if (k === 'value' || k === 'checked' || k === 'inert') n[k] = v;
+    else n.setAttribute(k, v === true ? '' : v);
+  }
+  add(n, kids);
+  return n;
+}
+function add(n, kids) { for (const k of kids.flat(3)) if (k != null && k !== false) n.append(k); return n; }
+
+function icon(name, cls = '') {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i ' + cls); s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = ICONS[name] || '';
+  return s;
+}
+
+/** element.animate, or a short fade when motion is reduced. */
+function anim(n, frames, opts) {
+  const o = typeof opts === 'number' ? {duration: opts} : {...opts};
+  if (REDUCE) {
+    if (!('opacity' in frames)) return {finished: Promise.resolve(), cancel() {}};
+    return n.animate({opacity: frames.opacity}, {duration: 120, fill: o.fill || 'none'});
+  }
+  return n.animate(frames, {easing: EASE.decel, ...o});
+}
+/** Runs fn when the animation ends, not when it is cancelled. */
+const ended = (a, fn) => a.finished.then(fn, () => {});
+
+/** Shows node in host in place of what is there. The old content leaves while the new one enters. */
+function swap(host, node, axis = 'y', dir = 1, amount = 28) {
+  const old = host._cur;
+  if (old === node) return;
+  for (const g of [...host.children]) if (g.classList.contains('leaving')) { g.getAnimations().forEach(a => a.cancel()); g.remove(); }
+  host._cur = node;
+  const move = v => axis === 'fade' ? 'none' : `translate${axis.toUpperCase()}(${v}px)`;
+  if (old) {
+    old.classList.add('leaving'); old.inert = true;
+    ended(anim(old, {opacity: [1, 0], transform: ['none', move(-dir * amount)]}, {duration: 160, easing: EASE.accel, fill: 'forwards'}),
+      () => { if (host._cur !== old) old.remove(); });
+  }
+  if (node) {
+    node.classList.remove('leaving'); node.inert = false;
+    host.append(node);
+    if (old) anim(node, {opacity: [0, 1], transform: [move(dir * amount), 'none']}, {duration: 340, delay: 60, fill: 'backwards'});
+  }
+}
+
+/** Runs change() and glides node from its old height to its new one. */
+function glideHeight(node, change) {
+  const a = node.offsetHeight; change(); const b = node.offsetHeight;
+  if (a === b || !node.isConnected || REDUCE) return;
+  node.animate({height: [a + 'px', b + 'px'], overflow: ['hidden', 'hidden']}, {duration: 420, easing: EASE.spring});
+}
+
+/** FLIP: runs change() and glides the container's children from their old places. */
+function flip(container, change) {
+  const before = new Map([...container.children].map(c => [c, c.getBoundingClientRect()]));
+  change();
+  if (REDUCE || !container.isConnected) return;
+  for (const c of container.children) {
+    if (c.classList.contains('leaving')) continue;
+    const a = before.get(c), b = c.getBoundingClientRect();
+    if (!a) anim(c, {opacity: [0, 1], transform: ['scale(.96)', 'none']}, 260);
+    else if (a.width && (Math.abs(a.left - b.left) > 1 || Math.abs(a.top - b.top) > 1)) {
+      c.animate({transform: [`translate(${a.left - b.left}px, ${a.top - b.top}px)`, 'none']}, {duration: 460, easing: EASE.spring});
+    }
+  }
+}
+
+/** Makes container show items, one child per key: rows glide to new places, new ones fade in, gone ones fade out. */
+function keyed(container, items, key, make, update) {
+  const have = container._keys || (container._keys = new Map());
+  if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
+  flip(container, () => {
+    const want = new Set(items.map(key));
+    const base = container.getBoundingClientRect();
+    for (const [k, n] of have) if (!want.has(k)) {
+      const r = n.getBoundingClientRect();
+      have.delete(k);
+      if (!r.width || REDUCE) { n.remove(); continue; }
+      Object.assign(n.style, {left: r.left - base.left + container.scrollLeft + 'px', top: r.top - base.top + container.scrollTop + 'px', width: r.width + 'px', height: r.height + 'px'});
+      n.classList.add('leaving'); n.inert = true;
+      ended(n.animate({opacity: [1, 0], transform: ['none', 'scale(.96)']}, {duration: 160, easing: EASE.accel, fill: 'forwards'}), () => n.remove());
+    }
+    let prev = null;
+    for (const item of items) {
+      const k = key(item);
+      let n = have.get(k);
+      if (!n) { n = make(item); have.set(k, n); }
+      if (update) update(n, item);
+      const at = prev ? prev.nextSibling : container.firstChild;
+      if (at !== n) container.insertBefore(n, at);
+      prev = n;
+    }
+  });
+}
+
+/** Swaps an element's text with a small fade. */
+function setText(n, text) {
+  if (n.textContent === text) return;
+  n.textContent = text;
+  anim(n, {opacity: [0, 1], transform: ['translateY(4px)', 'none']}, 220);
+}
+
+/** A repeating timer that rests while the page is hidden. */
+function every(ms, fn) {
+  const t = setInterval(() => { if (!document.hidden) fn(); }, ms);
+  return () => clearInterval(t);
+}
+/** Calls every function in the list and empties it. */
+const runAll = list => { while (list.length) list.pop()(); };
+const pad = (n, w = 2) => String(n).padStart(w, '0');
+const clock = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const clockMs = (d = new Date()) => `${clock(d)}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+const bytes = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+</script>
+
+<script>
+/* ===== Theme: a port of Palettes.kt, Oklch.kt and Styles.kt ===== */
+const NEON_CHROMA = .26, TEAL_SEED = [195, .11, 250];
+const PALETTES = [
+  {id: 'Teal', seed: null}, {id: 'Ocean', seed: [245, .13, 200]}, {id: 'Indigo', seed: [275, .15, 330]}, {id: 'Orchid', seed: [320, .14, 20]},
+  {id: 'Rose', seed: [10, .15, 60]}, {id: 'Ember', seed: [50, .15, 100]}, {id: 'Citrus', seed: [105, .13, 160]}, {id: 'Droid', seed: [145, .16, 210]},
+  {id: 'Forest', seed: [160, .07, 90]}, {id: 'Espresso', seed: [60, .05, 30]}, {id: 'Slate', seed: [250, .025, 250]},
+  {id: 'Synthwave', seed: [350, NEON_CHROMA, 215], neon: true}, {id: 'Cyber', seed: [205, NEON_CHROMA, 345], neon: true}, {id: 'Toxic', seed: [135, NEON_CHROMA, 300], neon: true},
+];
+const STYLES = [
+  {id: 'Material', about: 'Flat Material 3 surfaces.'},
+  {id: 'Glass', about: 'Frosted, see-through panes with light edges.'},
+  {id: 'Soft', about: 'One surface color; controls raised from it or pressed into it.'},
+  {id: 'Retro', label: 'Retro 95', about: 'Beveled gray chrome, sharp corners and checkboxes.'},
+];
+const theme = {mode: 'system', palette: 'Teal', pureBlack: false, neon: false, style: 'Material'};
+
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).concat(1);
+const css = c => c[3] === 1 ? '#' + c.slice(0, 3).map(v => pad(Math.round(v).toString(16), 2)).join('').toUpperCase() : `rgb(${c.slice(0, 3).map(Math.round).join(' ')} / ${+c[3].toFixed(3)})`;
+const alpha = (c, a) => [c[0], c[1], c[2], a];
+const over = (top, under) => [0, 1, 2].map(i => top[i] * top[3] + under[i] * (1 - top[3])).concat(1);
+const WHITE = [255, 255, 255, 1], BLACK = [0, 0, 0, 1];
+
+/** An sRGB color from OKLCH; out-of-gamut colors lose chroma, never hue. */
+function oklch(l, c, h) {
+  const lin = ch => {
+    const a = ch * Math.cos(h * Math.PI / 180), b = ch * Math.sin(h * Math.PI / 180);
+    const l1 = (l + .3963377774 * a + .2158037573 * b) ** 3, m1 = (l - .1055613458 * a - .0638541728 * b) ** 3, s1 = (l - .0894841775 * a - 1.291485548 * b) ** 3;
+    return [4.0767416621 * l1 - 3.3077115913 * m1 + .2309699292 * s1, -1.2684380046 * l1 + 2.6097574011 * m1 - .3413193965 * s1, -.0041960863 * l1 - .7034186147 * m1 + 1.707614701 * s1];
+  };
+  const fits = v => v.every(x => x >= -1e-4 && x <= 1 + 1e-4);
+  let rgb = lin(c);
+  if (!fits(rgb)) {
+    let lo = 0, hi = c;
+    for (let i = 0; i < 20; i++) { const mid = (lo + hi) / 2; fits(lin(mid)) ? lo = mid : hi = mid; }
+    rgb = lin(lo);
+  }
+  return rgb.map(x => { const v = clamp(x, 0, 1); return 255 * (v <= .0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - .055); }).concat(1);
+}
+
+const named = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, hex(v)]));
+const LIGHT = named({primary: '#006A6A', onPrimary: '#FFFFFF', primaryContainer: '#9CF1F0', onPrimaryContainer: '#002020', secondary: '#4A6363', onSecondary: '#FFFFFF',
+  secondaryContainer: '#CCE8E7', onSecondaryContainer: '#051F1F', tertiary: '#48617D', onTertiary: '#FFFFFF', tertiaryContainer: '#D3E4FF', onTertiaryContainer: '#041C35',
+  error: '#BA1A1A', onError: '#FFFFFF', errorContainer: '#FFDAD6', onErrorContainer: '#410002', surface: '#F4FBFA', onSurface: '#161D1D', onSurfaceVariant: '#3F4948',
+  outline: '#6F7979', outlineVariant: '#BEC9C8', inverseSurface: '#2B3231', inverseOnSurface: '#ECF2F1', inversePrimary: '#4CDADA', surfaceDim: '#D5DBDA', surfaceVariant: '#DAE5E4',
+  scLowest: '#FFFFFF', scLow: '#EFF5F4', sc: '#E9EFEE', scHigh: '#E3E9E8', scHighest: '#DDE4E3'});
+const DARK = named({primary: '#4CDADA', onPrimary: '#003737', primaryContainer: '#004F4F', onPrimaryContainer: '#9CF1F0', secondary: '#B0CCCB', onSecondary: '#1B3534',
+  secondaryContainer: '#324B4B', onSecondaryContainer: '#CCE8E7', tertiary: '#B0C9E9', onTertiary: '#173249', tertiaryContainer: '#33485F', onTertiaryContainer: '#D3E4FF',
+  error: '#FFB4AB', onError: '#690005', errorContainer: '#93000A', onErrorContainer: '#FFDAD6', surface: '#0E1514', onSurface: '#DDE4E3', onSurfaceVariant: '#BEC9C8',
+  outline: '#889392', outlineVariant: '#3F4948', inverseSurface: '#DDE4E3', inverseOnSurface: '#2B3231', inversePrimary: '#006A6A', surfaceDim: '#0E1514', surfaceVariant: '#3F4948',
+  scLowest: '#090F0F', scLow: '#161D1D', sc: '#1A2121', scHigh: '#252B2B', scHighest: '#2F3636'});
+
+function seedScheme([h, c, th], dark) {
+  const p = (l, k) => oklch(l, c * k, h), t = (l, k) => oklch(l, c * k, th);
+  return dark ? {...DARK, primary: p(.8, .85), onPrimary: p(.27, 1), primaryContainer: p(.36, .75), onPrimaryContainer: p(.92, .5), secondary: p(.8, .25), onSecondary: p(.28, .3),
+    secondaryContainer: p(.33, .25), onSecondaryContainer: p(.9, .25), tertiary: t(.8, .6), onTertiary: t(.28, 1), tertiaryContainer: t(.36, .6), onTertiaryContainer: t(.9, .5),
+    surface: p(.17, .08), onSurface: p(.92, .08), surfaceVariant: p(.32, .12), onSurfaceVariant: p(.78, .12), outline: p(.62, .1), outlineVariant: p(.36, .12),
+    inverseSurface: p(.92, .05), inverseOnSurface: p(.27, .08), inversePrimary: p(.47, 1), surfaceDim: p(.17, .08),
+    scLowest: p(.13, .06), scLow: p(.19, .08), sc: p(.21, .1), scHigh: p(.235, .11), scHighest: p(.255, .12)}
+  : {...LIGHT, primary: p(.47, 1), onPrimary: WHITE, primaryContainer: p(.9, .55), onPrimaryContainer: p(.26, 1), secondary: p(.45, .3), onSecondary: WHITE,
+    secondaryContainer: p(.91, .25), onSecondaryContainer: p(.28, .35), tertiary: t(.48, 1), onTertiary: WHITE, tertiaryContainer: t(.9, .5), onTertiaryContainer: t(.28, 1),
+    surface: p(.985, .07), onSurface: p(.22, .12), surfaceVariant: p(.92, .15), onSurfaceVariant: p(.43, .15), outline: p(.58, .12), outlineVariant: p(.84, .12),
+    inverseSurface: p(.3, .08), inverseOnSurface: p(.95, .05), inversePrimary: p(.8, .85), surfaceDim: p(.9, .1),
+    scLowest: WHITE, scLow: p(.97, .09), sc: p(.955, .1), scHigh: p(.94, .11), scHighest: p(.925, .12)};
+}
+function neonScheme([h, , th], dark) {
+  const base = seedScheme([h, NEON_CHROMA, th], dark), p = (l, c) => oklch(l, c, h), t = (l, c) => oklch(l, c, th);
+  return dark ? {...base, primary: p(.8, .21), onPrimary: p(.15, .05), primaryContainer: p(.3, .14), onPrimaryContainer: p(.9, .12), secondary: p(.8, .08), onSecondary: p(.2, .05),
+    secondaryContainer: p(.24, .06), onSecondaryContainer: p(.9, .1), tertiary: t(.8, .18), onTertiary: t(.18, .08), tertiaryContainer: t(.32, .16), onTertiaryContainer: t(.88, .16),
+    surface: p(.12, .025), surfaceDim: p(.12, .025), scLowest: p(.09, .02), scLow: p(.14, .03), sc: p(.155, .035), scHigh: p(.175, .038), scHighest: p(.19, .04),
+    surfaceVariant: p(.24, .05), outline: p(.6, .12), outlineVariant: p(.32, .09), inversePrimary: p(.55, .24)}
+  : {...base, primary: p(.55, .26), onPrimary: WHITE, tertiaryContainer: t(.88, .12), onTertiaryContainer: t(.3, .2)};
+}
+
+const isDark = () => theme.mode === 'dark' || theme.mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches;
+
+/** The palette's colors before a style reshapes them. */
+function baseScheme(t, dark) {
+  const pal = PALETTES.find(p => p.id === t.palette) || PALETTES[0];
+  let seed = pal.seed || (t.neon ? TEAL_SEED : null);
+  if (seed && pal.neon && !t.neon) seed = [seed[0], .144, seed[2]];
+  let s = seed ? (t.neon ? neonScheme : seedScheme)(seed, dark) : dark ? DARK : LIGHT;
+  if (dark && t.pureBlack && t.style !== 'Retro') {
+    const [h, c] = seed || TEAL_SEED, n = (l, k) => oklch(l, c * k, h);
+    s = {...s, surface: BLACK, surfaceDim: BLACK, scLowest: BLACK, scLow: n(.1, .06), sc: n(.13, .08), scHigh: n(.16, .09), scHighest: n(.18, .1), surfaceVariant: n(.24, .1), outlineVariant: n(.3, .1)};
+  }
+  return {s, seed: seed || TEAL_SEED};
+}
+
+/** Every CSS variable for a theme. */
+function themeVars(t, dark) {
+  const {s: base, seed} = baseScheme(t, dark), [h, c, th] = seed;
+  let s = base;
+  const v = {}, set = o => Object.assign(v, o);
+  const line = col => `inset 0 0 0 1px ${col}`;
+  // Material, then what each style changes.
+  set({'--r-xs': '4px', '--r-s': '8px', '--r-m': '12px', '--r-l': '16px', '--r-xl': '28px', '--btn-r': '20px', '--pill-r': '999px',
+    '--raise': '0 0 #0000', '--press': '0 0 #0000', '--sink': '0 0 #0000', '--pane': '0 0 #0000', '--blur': 'none', '--text-bg': 'transparent', '--text-shadow': '0 0 #0000',
+    '--win-r': '12px', '--outline-bg': 'transparent', '--chip-bg': 'transparent', '--seg-bg': 'transparent', '--field-bg': 'transparent', '--font-w': 'inherit'});
+  let wallpaper = 'none', backdrop, title, onTitle;
+  if (t.style === 'Glass') {
+    const a = (col, clear, solid) => alpha(col, clear + (solid - clear) * .3);
+    const g = Math.max(c, .08), edge = css(alpha(WHITE, dark ? .16 : .7));
+    const w = dark ? [oklch(.16, g * .3, h), oklch(.42, g * 1.2, h), oklch(.4, g * 1.2, th), oklch(.32, g * 1.1, (h + 40) % 360)]
+      : [oklch(.94, g * .2, h), oklch(.82, g * .9, h), oklch(.84, g * .9, th), oklch(.8, g * .8, (h + 40) % 360)];
+    const blob = (col, x, y, r) => `radial-gradient(circle ${r}cqmax at ${x}% ${y}%, ${css(col)}, ${css(alpha(col, 0))})`;
+    wallpaper = [blob(w[1], 12, 20, 55), blob(w[2], 90, 15, 50), blob(w[3], 60, 100, 60)].join(',');
+    backdrop = w[0];
+    s = {...base, surface: a(base.surface, 0, .6), surfaceDim: a(base.surfaceDim, .02, .62), scLowest: a(base.scLowest, .04, .62), scLow: a(base.scLow, .08, .75), sc: a(base.sc, .45, .92),
+      scHigh: a(base.scHigh, .78, .96), scHighest: a(base.scHighest, .25, .85), surfaceVariant: a(base.surfaceVariant, .25, .85), secondaryContainer: a(base.secondaryContainer, .45, .85)};
+    const lift = `0 6px 18px rgb(0 0 0 / ${dark ? .35 : .12}), ${line(edge)}`;
+    set({'--r-xs': '8px', '--r-s': '10px', '--r-m': '14px', '--r-l': '18px', '--r-xl': '26px', '--raise': lift, '--press': line(edge), '--sink': line(edge), '--pane': line(edge),
+      '--outline-bg': css(s.scHighest), '--outline-line': line(edge), '--chip-bg': css(s.scHighest), '--chip-line': line(edge), '--chip-on': line(edge), '--seg-line': line(edge),
+      '--field-bg': css(s.scHighest), '--field-line': line(edge), '--blur': 'blur(18px)', '--win-r': '14px'});
+    title = css(s.sc);
+  } else if (t.style === 'Soft') {
+    const f = dark ? oklch(.29, c * .12, h) : oklch(.925, c * .14, h);
+    const hi = css(dark ? oklch(.35, c * .12, h) : WHITE), lo = css(dark ? oklch(.2, c * .1, h) : oklch(.78, c * .16, h));
+    s = {...base, surface: f, surfaceDim: f, scLowest: f, scLow: f, sc: f, scHigh: f, scHighest: f, surfaceVariant: f,
+      secondaryContainer: over(alpha(base.primary, .14), f), onSecondaryContainer: base.primary};
+    const lift = d => `${d}px ${d}px ${d * 2}px ${lo}, -${d}px -${d}px ${d * 2}px ${hi}`, sink = `inset 3px 3px 6px ${lo}, inset -3px -3px 6px ${hi}`;
+    set({'--r-xs': '10px', '--r-s': '12px', '--r-m': '16px', '--r-l': '20px', '--raise': lift(4), '--press': sink, '--sink': sink, '--pane': lift(5),
+      '--outline-bg': css(f), '--outline-line': lift(4), '--chip-line': lift(3), '--chip-on': sink, '--seg-line': sink, '--field-line': sink, '--win-r': '14px'});
+    title = css(f);
+  } else if (t.style === 'Retro') {
+    const k = dark ? {face: BLACK, field: BLACK, text: WHITE, sub: hex('#C0C0C0'), sel: hex('#800080'), acc: hex('#00FFFF'), sh: hex('#808080')}
+      : {face: hex('#C0C0C0'), field: WHITE, text: BLACK, sub: hex('#404040'), sel: hex('#000080'), acc: hex('#000080'), sh: hex('#808080')};
+    const onAcc = dark ? BLACK : WHITE;
+    s = {...base, primary: k.acc, onPrimary: onAcc, primaryContainer: k.sel, onPrimaryContainer: WHITE, secondary: k.acc, onSecondary: onAcc, secondaryContainer: k.sel, onSecondaryContainer: WHITE,
+      tertiary: k.acc, onTertiary: onAcc, tertiaryContainer: k.sel, onTertiaryContainer: WHITE, surface: k.face, onSurface: k.text, surfaceVariant: k.face, onSurfaceVariant: k.sub,
+      surfaceDim: k.face, scLowest: k.field, scLow: k.face, sc: k.face, scHigh: k.face, scHighest: k.face, outline: k.sh, outlineVariant: k.sh, inverseSurface: k.text, inverseOnSurface: k.face, inversePrimary: dark ? k.sel : hex('#FFFF00')};
+    const [hi, li, sh, dk] = dark ? ['#FFFFFF', '#C0C0C0', '#808080', '#FFFFFF'] : ['#FFFFFF', '#DFDFDF', '#808080', '#0A0A0A'];
+    const up = `inset -1px -1px ${dk}, inset 1px 1px ${li}, inset -2px -2px ${sh}, inset 2px 2px ${hi}`, down = `inset -1px -1px ${hi}, inset 1px 1px ${sh}, inset -2px -2px ${li}, inset 2px 2px ${dk}`;
+    const etch = `inset 0 0 0 1px ${sh}, inset 1px 1px 0 1px ${hi}, 1px 1px 0 ${hi}`;
+    for (const r of ['xs', 's', 'm', 'l', 'xl']) v['--r-' + r] = '0px';
+    set({'--btn-r': '0px', '--pill-r': '0px', '--win-r': '0px', '--raise': up, '--press': down, '--sink': down, '--pane': etch, '--outline-bg': css(k.face), '--outline-line': up, '--text-bg': css(k.face),
+      '--text-shadow': up, '--chip-bg': css(k.face), '--chip-line': up, '--chip-on': down, '--seg-line': up, '--field-bg': css(k.field), '--field-line': down});
+    title = dark ? '#800080' : 'linear-gradient(90deg, #000080, #1084D0)'; onTitle = '#FFFFFF';
+  }
+  const x = Object.fromEntries(Object.entries(s).map(([k, col]) => [k, css(col)]));
+  backdrop = backdrop || s.surface;
+  const kebab = {scLowest: 'sc-lowest', scLow: 'sc-low', sc: 'sc', scHigh: 'sc-high', scHighest: 'sc-highest'};
+  for (const [k, col] of Object.entries(x)) v['--' + (kebab[k] || k.replace(/[A-Z]/g, m => '-' + m.toLowerCase()))] = col;
+  const m = t.style === 'Material', soft = t.style === 'Soft', retro = t.style === 'Retro';
+  const plain = soft || retro;
+  const glow = t.neon && !retro ? `0 0 14px ${css(alpha(s.primary, dark ? .55 : .32))}` : null;
+  if (glow) v['--raise'] = v['--raise'] === '0 0 #0000' ? glow : v['--raise'] + ', ' + glow;
+  if (m) set({'--outline-line': line(x.outline), '--chip-line': line(x.outlineVariant), '--chip-on': line('transparent'), '--seg-line': line(x.outline), '--field-line': line(x.outline)});
+  set({
+    '--backdrop': css(backdrop), '--wallpaper': wallpaper, '--title': title || x.sc, '--on-title': onTitle || x.onSurface,
+    '--btn-bg': plain ? x.surface : x.primary, '--btn-fg': retro ? x.onSurface : soft ? x.primary : x.onPrimary,
+    '--tonal-bg': plain ? x.surface : x.secondaryContainer, '--tonal-fg': retro ? x.onSurface : soft ? x.primary : x.onSecondaryContainer,
+    '--outline-fg': retro ? x.onSurface : x.primary, '--sw-line': m ? `inset 0 0 0 2px ${x.outline}` : v['--sink'],
+    '--field-focus': m ? `inset 0 0 0 2px ${x.primary}` : v['--field-line'] + `, 0 0 0 2px ${x.primary}`,
+    '--seg-div': m ? x.outline : 'transparent', '--card-bg': m ? x.scLow : x.surface,
+    '--sel-bg': x.secondaryContainer, '--sel-fg': x.onSecondaryContainer, '--sel-line': m ? '0 0 #0000' : v['--sink'],
+    '--row-line': m ? `inset 0 0 0 2px ${x.primary}` : v['--sink'],
+    '--rail': t.style === 'Glass' ? x.scLow : x.sc, '--pill': t.style === 'Glass' ? x.primary : soft ? css(over(alpha(dark ? oklch(.2, c * .1, h) : oklch(.78, c * .16, h), .45), s.surface)) : retro ? x.scHighest : x.secondaryContainer,
+    '--on-pill': t.style === 'Glass' ? x.onPrimary : soft ? x.primary : retro ? x.onSurface : x.onSecondaryContainer,
+    '--menu-bg': t.style === 'Glass' ? css(alpha(base.scHigh, .84)) : x.sc, '--menu-shadow': retro ? v['--raise'] : `0 4px 18px rgb(0 0 0 / .3)` + (t.style === 'Glass' ? ', ' + v['--pane'] : ''),
+    '--warn': dark ? '#FFB870' : retro ? '#6A3C00' : '#8A5100', '--warn-c': dark ? '#6A3C00' : '#FFDDB8', '--on-warn-c': dark ? '#FFDDB8' : '#2C1600', '--good': dark ? '#9DD893' : retro ? '#0B4A0B' : '#2F6B2B',
+    '--page': css(over(alpha(base.surface, 1), base.surface)), '--bar-bg': css(alpha(retro ? s.surface : base.sc, 1)),
+    '--desk': css(retro ? (dark ? BLACK : hex('#008080')) : dark ? oklch(.2, Math.max(c, .04) * .5, h) : oklch(.86, Math.max(c, .04) * .5, h)),
+    '--desk-a': retro ? 'transparent' : css(dark ? oklch(.36, c * .8, h) : oklch(.93, c * .5, h)), '--desk-b': retro ? 'transparent' : css(dark ? oklch(.33, c * .8, th) : oklch(.9, c * .6, th)),
+    '--desk-c': retro ? 'transparent' : css(dark ? oklch(.28, c * .8, (h + 40) % 360) : oklch(.82, c * .7, (h + 40) % 360)),
+    '--font': retro ? 'Tahoma, Geneva, Verdana, sans-serif' : 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+  });
+  return v;
+}
+
+const themeListeners = new Set();
+function applyTheme() {
+  const dark = isDark(), root = document.documentElement;
+  for (const [k, v] of Object.entries(themeVars(theme, dark))) root.style.setProperty(k, v);
+  root.dataset.style = theme.style.toLowerCase(); root.dataset.dark = dark; root.style.colorScheme = dark ? 'dark' : 'light';
+  document.getElementById('pageTheme').replaceChildren(icon(dark ? 'light_mode' : 'dark_mode'));
+  themeListeners.forEach(f => f());
+}
+/** Changes the theme; with an event, the new look opens in a circle from where it happened, as in the app. */
+function setTheme(patch, origin) {
+  Object.assign(theme, patch);
+  if (!origin || !document.startViewTransition || REDUCE || document.hidden) return applyTheme();
+  const r = origin.currentTarget?.getBoundingClientRect?.() || {left: innerWidth / 2, top: innerHeight / 2, width: 0, height: 0};
+  const x = r.left + r.width / 2, y = r.top + r.height / 2, end = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  document.startViewTransition(applyTheme).ready.then(() => document.documentElement.animate(
+    {clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${end}px at ${x}px ${y}px)`]}, {duration: 600, easing: EASE.emph, pseudoElement: '::view-transition-new(root)'}), () => {});
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (theme.mode === 'system') applyTheme(); });
+applyTheme();
+document.getElementById('pageTheme').onclick = e => setTheme({mode: isDark() ? 'light' : 'dark'}, e);
+</script>
+
+<script>
+/* ===== Controls ===== */
+function snack(text, {action, onAction, href, ms = 5000} = {}) {
+  const host = document.getElementById('snacks');
+  const leave = n => { if (n._gone) return; n._gone = true; ended(anim(n, {opacity: [1, 0], transform: ['none', 'translateY(12px)']}, {duration: 160, easing: EASE.accel, fill: 'forwards'}), () => n.remove()); };
+  [...host.children].forEach(leave);
+  const n = el('div', {class: 'snack'}, el('span', {class: 'grow brk'}, text),
+    action && (href ? el('a', {href}, action) : el('button', {onclick: () => { leave(n); onAction(); }}, action)));
+  host.append(n);
+  anim(n, {opacity: [0, 1], transform: ['translateY(24px)', 'none']}, {duration: 420, easing: EASE.spring});
+  setTimeout(() => leave(n), ms);
+}
+/** What every control that isn't part of the demo does. */
+const notice = () => snack('Not in the demo. Download the app to try it.', {action: 'Download', href: 'index.html#download'});
+
+const btn = (label, {kind = '', icon: ic, on = notice, ...rest} = {}) => el('button', {type: 'button', class: 'btn ' + kind, onclick: on, ...rest}, ic && icon(ic), el('span', {class: 'cut'}, label));
+const ib = (name, label, on = notice, {cls = '', ...rest} = {}) => el('button', {type: 'button', class: 'ib ' + cls, 'aria-label': label, title: label, onclick: on, ...rest}, icon(name));
+const chip = (label, {on = notice, sel, icon: ic, check = true, ...rest} = {}) =>
+  el('button', {type: 'button', class: 'chip', 'aria-pressed': sel == null ? null : String(!!sel), onclick: on, ...rest}, sel != null && check && el('span', {class: 'ck'}, icon('check')), ic && icon(ic), label);
+/** A switch; on(checked) runs after it flips. */
+function sw(checked, label, on = () => {}) {
+  const n = el('button', {type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(!!checked), 'aria-label': label, onclick: e => { n.set(!n.on); on(n.on, e); }});
+  n.on = !!checked; n.set = v => { n.on = !!v; n.setAttribute('aria-checked', String(n.on)); };
+  return n;
+}
+function cb(checked, label, on = () => {}) {
+  const n = el('button', {type: 'button', class: 'cb hit', role: 'checkbox', 'aria-checked': String(!!checked), 'aria-label': label, onclick: e => { e.stopPropagation(); n.set(!n.on); on(n.on, e); }});
+  n.on = !!checked; n.set = v => { n.on = !!v; n.setAttribute('aria-checked', String(n.on)); };
+  return n;
+}
+/** A text field; returns the wrapper, with .input. */
+function field({value = '', placeholder = '', label, icon: ic, on, enter, cls = '', mono, clear, rows, ...rest} = {}) {
+  const input = el(rows ? 'textarea' : 'input', {value, placeholder, 'aria-label': label || placeholder, class: mono ? 'mono' : null, spellcheck: 'false', autocomplete: 'off', rows, ...rest,
+    oninput: () => { x && (x.hidden = !input.value); on && on(input.value); }, onkeydown: e => { if (e.key === 'Enter' && enter && !e.isComposing) { e.preventDefault(); enter(input.value); } }});
+  const x = clear && ib('close', 'Clear', () => { input.value = ''; x.hidden = true; on && on(''); input.focus(); }, {cls: 'sm', hidden: !value});
+  const n = el('div', {class: 'field ' + cls}, ic && icon(ic, 's20'), input, x);
+  n.input = input;
+  return n;
+}
+const labelled = (label, node) => el('div', {class: 'lab'}, el('span', null, label), node);
+/** One choice of several, with a selection that slides. items: [{id, label, icon}] */
+function seg(items, cur, on, {label = 'Choice', cls = ''} = {}) {
+  const ind = el('span', {class: 'ind'});
+  const bs = items.map(it => el('button', {type: 'button', role: 'radio', 'aria-label': it.label, title: it.hint || null, onclick: e => { if (n.cur !== it.id) { n.set(it.id); on(it.id, e); } }}, it.icon && icon(it.icon), it.text !== false && el('span', {class: 'cut'}, it.label)));
+  const n = el('div', {class: 'seg ' + cls, role: 'radiogroup', 'aria-label': label}, ind, bs);
+  const place = () => { const b = bs[items.findIndex(i => i.id === n.cur)]; if (b) { ind.style.width = b.offsetWidth + 'px'; ind.style.transform = `translateX(${b.offsetLeft}px)`; } };
+  n.set = id => { n.cur = id; bs.forEach((b, i) => b.setAttribute('aria-checked', String(items[i].id === id))); place(); };
+  n.addEventListener('keydown', e => {
+    const d = {ArrowRight: 1, ArrowLeft: -1}[e.key]; if (!d) return;
+    e.preventDefault(); const i = (bs.indexOf(document.activeElement) + d + bs.length) % bs.length; bs[i].focus(); bs[i].click();
+  });
+  n.set(cur);
+  new ResizeObserver(() => { ind.style.transition = 'none'; place(); requestAnimationFrame(() => ind.style.transition = ''); }).observe(n);
+  return n;
+}
+let openMenu = null;
+/** A menu at anchor. items: [{label, icon, on, danger, sel, head}] */
+function menu(anchor, items) {
+  openMenu?.();
+  const r = anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : {left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y};
+  const m = el('div', {class: 'menu scroll', role: 'menu'}, items.filter(Boolean).map(it => it.head ? el('div', {class: 'head over'}, it.head) :
+    el('button', {type: 'button', role: 'menuitem', class: it.danger ? 'danger' : null, onclick: e => { close(); (it.on || notice)(e); }}, it.icon && icon(it.icon), el('span', {class: 'grow brk'}, it.label), it.sel && icon('check'))));
+  document.body.append(m);
+  const w = m.offsetWidth, h = m.offsetHeight, up = r.bottom + 4 + h > innerHeight && r.top - h - 4 > 0;
+  m.style.left = clamp(r.left + w > innerWidth - 8 ? r.right - w : r.left, 8, Math.max(8, innerWidth - w - 8)) + 'px';
+  m.style.top = clamp(up ? r.top - h - 4 : r.bottom + 4, 8, Math.max(8, innerHeight - h - 8)) + 'px';
+  m.style.transformOrigin = up ? 'bottom' : 'top';
+  anim(m, {opacity: [0, 1], transform: ['scaleY(.8)', 'none']}, 200);
+  const back = document.activeElement;
+  const outside = e => { if (!m.contains(e.target)) close(); };
+  const keys = e => {
+    const bs = [...m.querySelectorAll('button')], i = bs.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.stopPropagation(); close(); back?.focus?.(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length].focus(); }
+  };
+  function close() {
+    if (openMenu !== close) return;
+    openMenu = null; removeEventListener('pointerdown', outside, true); removeEventListener('keydown', keys, true); removeEventListener('resize', close);
+    ended(anim(m, {opacity: [1, 0]}, {duration: 110, fill: 'forwards'}), () => m.remove());
+  }
+  openMenu = close;
+  addEventListener('pointerdown', outside, true); addEventListener('keydown', keys, true); addEventListener('resize', close);
+  m.querySelector('button')?.focus({preventScroll: true});
+  return m;
+}
+/** A dialog inside the window that holds near. body: nodes; acts: [{label, kind, on}]; on returning false keeps it open. */
+function dialog(near, title, body, acts) {
+  const host = near.closest?.('.win') || document.getElementById('desk');
+  const box = el('div', {class: 'dlg scroll', role: 'dialog', 'aria-modal': 'true', 'aria-label': title}, el('h2', {class: 't-l'}, title), body,
+    el('div', {class: 'acts'}, acts.map(a => btn(a.label, {kind: a.kind || 'text', on: e => { if (a.on?.(e) !== false) close(); }}))));
+  const back = document.activeElement;
+  const s = el('div', {class: 'scrim', onpointerdown: e => { if (e.target === s) close(); }, onkeydown: e => {
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    if (e.key === 'Tab') { const f = [...box.querySelectorAll('button,input,textarea,a')].filter(x => !x.disabled), a = f[0], z = f.at(-1); if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); } }
+  }}, box);
+  function close() { if (s._gone) return; s._gone = true; s.inert = true; anim(box, {transform: ['none', 'scale(.94)'], opacity: [1, 0]}, {duration: 160, fill: 'forwards'}); ended(anim(s, {opacity: [1, 0]}, {duration: 170, fill: 'forwards'}), () => s.remove()); back?.focus?.({preventScroll: true}); }
+  host.append(s);
+  anim(s, {opacity: [0, 1]}, 160); anim(box, {opacity: [0, 1], transform: ['scale(.9)', 'none']}, 320);
+  (box.querySelector('input,textarea') || box.querySelector('.acts button:last-child')).focus({preventScroll: true});
+  return close;
+}
+const empty = (ic, title, sub, action) => el('div', {class: 'empty'}, icon(ic), el('div', {class: 't-m'}, title), sub && el('div', {class: 'b-s'}, sub), action);
+window.demo = {setTheme, notice, theme, PALETTES, STYLES};
+</script>
+<!--NEXT-->
+</body>
+</html>
