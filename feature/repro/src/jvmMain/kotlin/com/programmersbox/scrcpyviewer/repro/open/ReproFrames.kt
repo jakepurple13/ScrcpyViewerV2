@@ -7,7 +7,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.nio.file.Path
 
 /**
- * A repro video's frames for its window: the whole mp4 (at most 2 minutes) decoded once by the bundled FFmpeg into
+ * A repro video's frames for its window: the mp4's first [maxSeconds] (2 minutes: a repro keeps about one, but a file
+ * from elsewhere may hold hours, and every frame stays in memory) decoded once by the bundled FFmpeg into
  * small JPEGs held in memory (about 30 KB each), so the playhead can land anywhere at once. The video plays without
  * sound. Frame `i` is at `i * 1000 / fps` ms from the mp4's start.
  */
@@ -15,7 +16,8 @@ class ReproFrames(
     private val input: Path,
     private val fps: Int = 15,
     private val width: Int = 480,
-    private val decode: suspend (Path, Int, Int) -> List<ByteArray> = { p, f, w -> RecordingFrames().jpegFrames(p, f, w) },
+    private val maxSeconds: Int = 120,
+    private val decode: suspend (Path, Int, Int) -> List<ByteArray> = { p, f, w -> RecordingFrames().jpegFrames(p, f, w, maxSeconds) },
 ) {
     @Volatile
     private var frames: List<ByteArray> = emptyList()
@@ -27,7 +29,7 @@ class ReproFrames(
 
     /** Decodes the video; throws when FFmpeg can't read it. */
     suspend fun load() {
-        frames = decode(input, fps, width)
+        frames = decode(input, fps, width).let { if (it.size > maxSeconds * fps) it.subList(0, maxSeconds * fps).toList() else it }
         _loaded.value = true
     }
 

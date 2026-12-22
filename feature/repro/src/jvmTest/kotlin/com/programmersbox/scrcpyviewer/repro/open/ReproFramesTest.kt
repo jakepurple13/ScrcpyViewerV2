@@ -31,4 +31,14 @@ class ReproFramesTest {
         assertTrue(frames.durationMs > 0)
         assertContentEquals(frames.frameAt(frames.durationMs), frames.frameAt(frames.durationMs + 1_000))
     }
+
+    @Test
+    fun aVeryLongVideoIsCapped() = runBlocking {
+        val seen = mutableListOf<Int>()
+        // 10 s of frames asked at 10 fps with a 2 s cap: 20 frames are kept.
+        val frames = ReproFrames(java.nio.file.Path.of("x.mp4"), fps = 10, maxSeconds = 2, decode = { _, _, _ -> seen += 1; List(100) { byteArrayOf(it.toByte()) } })
+        frames.load()
+        assertEquals(1_900, frames.durationMs)
+        assertEquals(19, frames.frameAt(60_000)!![0].toInt())
+    }
 }

@@ -63,6 +63,21 @@ class ReproTimeline(
         playing = !playing
     }
 
+    private var playingBeforeScrub: Boolean? = null
+
+    /** A drag on the bar began: playback pauses (the playhead would fight the pointer) until [endScrub]. */
+    fun beginScrub() {
+        if (playingBeforeScrub == null) playingBeforeScrub = playing
+        playing = false
+    }
+
+    /** The drag ended: playback goes on if it was playing, unless the playhead is at the end. */
+    fun endScrub() {
+        val was = playingBeforeScrub ?: return
+        playingBeforeScrub = null
+        if (was && playhead < endMs) playing = true
+    }
+
     fun seek(ms: Long) {
         playheadMs = ms
     }

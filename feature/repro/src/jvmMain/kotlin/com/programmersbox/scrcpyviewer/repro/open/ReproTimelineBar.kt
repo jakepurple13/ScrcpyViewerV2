@@ -61,7 +61,11 @@ fun ReproTimelineBar(timeline: ReproTimeline, modifier: Modifier = Modifier) {
                 .semantics { contentDescription = TIMELINE_LABEL }
                 .pointerInput(timeline) { detectTapGestures { seekTo(it.x, size.width) } }
                 .pointerInput(timeline) {
-                    detectHorizontalDragGestures(onDragStart = { seekTo(it.x, size.width) }) { change, _ -> seekTo(change.position.x, size.width) }
+                    detectHorizontalDragGestures(
+                        onDragStart = { timeline.beginScrub(); seekTo(it.x, size.width) },
+                        onDragEnd = timeline::endScrub,
+                        onDragCancel = timeline::endScrub,
+                    ) { change, _ -> seekTo(change.position.x, size.width) }
                 },
         ) {
             val track = 6.dp.toPx()

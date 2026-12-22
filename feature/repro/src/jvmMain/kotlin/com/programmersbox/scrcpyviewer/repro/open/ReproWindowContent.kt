@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -33,7 +34,13 @@ import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LookaheadScope
@@ -100,7 +107,18 @@ fun ReproWindowContent(
                     Panes(repro, timeline, logcat, pane, { pane = it }, onOpenAsMacro, motion, toast)
                 }
             },
-            modifier = Modifier.fillMaxSize().focusRequester(focus).focusable().onKeyEvent { reproKey(it, timeline, inField = logcat?.filterFocused == true) },
+            // A press anywhere in the window takes the keys back first (a click on the timeline or a log row leaves the
+            // logcat filter's focus); a text field pressed after that still takes its own focus.
+            modifier = Modifier.fillMaxSize()
+                .pointerInput(focus) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val e = awaitPointerEvent(PointerEventPass.Initial)
+                            if (e.type == PointerEventType.Press) runCatching { focus.requestFocus() }
+                        }
+                    }
+                }
+                .focusRequester(focus).focusable().onKeyEvent { reproKey(it, timeline, inField = logcat?.filterFocused == true) },
             measurePolicy = remember(flips) { ReproLayoutPolicy(flips) },
         )
     }
@@ -171,7 +189,10 @@ private fun VideoArea(repro: OpenedRepro, timeline: ReproTimeline, frames: Map<P
         val loaded by source.loaded.collectAsState()
         if (!loaded) return@Box CircularProgressIndicator()
         val bytes = source.frameAt(timeline.playheadMs - segment.startMs)
-        val bitmap = remember(bytes) { bytes?.let { runCatching { SkiaImage.makeFromEncoded(it).toComposeImageBitmap() }.getOrNull() } }
+        // Decoded off the UI thread; the last frame stays up until the next is ready.
+        val bitmap by produceState<ImageBitmap?>(null, bytes) {
+            bytes?.let { b -> value = withContext(Dispatchers.Default) { runCatching { SkiaImage.makeFromEncoded(b).toComposeImageBitmap() }.getOrNull() } }
+        }
         bitmap?.let { Image(it, contentDescription = "Screen video", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
     }
 }

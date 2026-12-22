@@ -26,11 +26,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -104,7 +109,9 @@ internal fun StepsPane(repro: OpenedRepro, timeline: ReproTimeline, onOpenAsMacr
 @Composable
 internal fun LogcatPane(logcat: ReportLogcatState?, timeline: ReproTimeline, toast: (String) -> Unit, motion: Boolean) {
     if (logcat == null) return Empty("No log in this repro")
-    ReportLogcatScreen(logcat, toast, motion = motion, followTimeMs = timeline.playheadMs, onEntryTime = timeline::seek)
+    // A function, not the value: only the followed row changing recomposes the log, not every frame of playback.
+    val follow = remember(timeline) { { timeline.playheadMs } }
+    ReportLogcatScreen(logcat, toast, motion = motion, followTimeMs = follow, onEntryTime = timeline::seek)
 }
 
 /** The captured requests, read-only: the list, and the picked one's headers and body below it. */
@@ -154,15 +161,20 @@ internal fun NetworkPane(repro: OpenedRepro, timeline: ReproTimeline, motion: Bo
 @Composable
 internal fun DevicePane(repro: OpenedRepro) {
     if (repro.device.isEmpty() && repro.screenshot == null && repro.layout.isEmpty()) return Empty("No device info in this repro")
-    val shot = remember(repro.screenshot) {
-        repro.screenshot?.let { p -> runCatching { SkiaImage.makeFromEncoded(Files.readAllBytes(p)).toComposeImageBitmap() }.getOrNull() }
+    // Read and decoded off the UI thread; the picture appears when it is ready.
+    val shot by produceState<ImageBitmap?>(null, repro.screenshot) {
+        value = repro.screenshot?.let { p ->
+            withContext(Dispatchers.Default) { runCatching { SkiaImage.makeFromEncoded(Files.readAllBytes(p)).toComposeImageBitmap() }.getOrNull() }
+        }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         repro.device.forEach { (k, v) ->
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(k, Modifier.widthIn(min = 96.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(v, style = MaterialTheme.typography.bodySmall)
-            }
+            // A long key or value stacks the two rather than squeezing the other.
+            AdaptiveRow(
+                text = { Text(k, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                control = { Text(v, style = MaterialTheme.typography.bodySmall) },
+                textMin = 96.dp, gap = 12.dp, packInline = true, verticalAlignment = Alignment.Top,
+            )
         }
         shot?.let {
             Text("Screenshot", style = MaterialTheme.typography.labelMedium)

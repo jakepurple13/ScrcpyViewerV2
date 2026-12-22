@@ -67,4 +67,23 @@ class ReproTimelineTest {
         assertEquals(1, t.stepIndexAt(3_000))
         assertEquals(0, t.requestIndexAt(2_000))
     }
+
+    @Test
+    fun scrubbingPausesAndResumes() {
+        val t = ReproTimeline(repro(), emptyList(), emptyList())
+        t.playing = true
+        t.beginScrub()
+        assertEquals(false, t.playing)
+        t.seek(10_000)
+        t.endScrub()
+        assertEquals(true, t.playing)
+        // A pause before the drag stays a pause after it.
+        t.playing = false
+        t.beginScrub(); t.endScrub()
+        assertEquals(false, t.playing)
+        // Dropped on the end: nothing left to play.
+        t.playing = true
+        t.beginScrub(); t.seek(t.endMs); t.endScrub()
+        assertEquals(false, t.playing)
+    }
 }
