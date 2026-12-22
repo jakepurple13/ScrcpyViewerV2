@@ -13,6 +13,7 @@ kotlin {
             implementation(project(":core:device"))
             implementation(project(":core:ui"))
             implementation(project(":core:mirror-api"))
+            implementation(project(":core:agent-api"))
             implementation(project(":feature:actions"))
             implementation(project(":feature:macros"))
             implementation(project(":feature:network"))
