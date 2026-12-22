@@ -22,4 +22,6 @@ class ReproParts(
     val hideTypedText: Boolean,
     val skipped: Map<ReproPart, String>,
     val appVersion: String,
+    /** The phone's title, as the window shows it. */
+    val model: String? = null,
 )
