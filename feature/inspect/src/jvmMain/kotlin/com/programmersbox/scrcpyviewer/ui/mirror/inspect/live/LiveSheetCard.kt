@@ -84,7 +84,7 @@ internal fun LiveSheetCard(state: LiveLayoutState, phone: String, motion: Boolea
                 contentKey = { it::class },
             ) { variant ->
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Variant(state, variant, phone)
+                    Variant(state, variant, phone, motion)
                 }
             }
         }
@@ -92,7 +92,7 @@ internal fun LiveSheetCard(state: LiveLayoutState, phone: String, motion: Boolea
 }
 
 @Composable
-private fun ColumnScope.Variant(state: LiveLayoutState, variant: LiveSheet, phone: String) {
+private fun ColumnScope.Variant(state: LiveLayoutState, variant: LiveSheet, phone: String, motion: Boolean) {
     val busy by state.busy.collectAsState()
     val idle = busy == null
     when (variant) {
@@ -122,8 +122,15 @@ private fun ColumnScope.Variant(state: LiveLayoutState, variant: LiveSheet, phon
                             "Snapshot keeps working without it."
                     },
                 )
-                if (variant.installFailed) Note("Couldn't install Scrcpy Vwr Capture on $phone. Snapshot keeps working.")
                 Gains()
+            }
+            // Outside the scroll, so it shows above the buttons; it slides in, pushing them down.
+            AnimatedVisibility(
+                visible = variant.installFailed,
+                enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(150)) else EnterTransition.None,
+                exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(150)) else ExitTransition.None,
+            ) {
+                Note("Couldn't install Scrcpy Vwr Capture on $phone. Snapshot keeps working.")
             }
             Buttons("Not now" to state::closeSheet, (if (variant.outdated) "Update and turn on" else "Install and turn on") to state::installAndTurnOn, idle)
         }

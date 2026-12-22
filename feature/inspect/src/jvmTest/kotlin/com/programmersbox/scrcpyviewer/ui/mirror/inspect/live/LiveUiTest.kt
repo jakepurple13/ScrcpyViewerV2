@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.ui.mirror.inspect.live
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import com.programmersbox.scrcpyviewer.ui.settings.nodeContaining
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
@@ -226,8 +227,30 @@ class LiveUiTest {
         val early = assertNotNull(d.tagged(LIVE_SHEET_TAG)).boundsInRoot.height
         d.framesUntilStill(150)
         val settled = assertNotNull(d.tagged(LIVE_SHEET_TAG)).boundsInRoot.height
-        assertTrue(settled > 0f)
+        assertTrue(early > 0f, "already moving after 2 frames: $early")
         assertTrue(early < settled, "grows: $early then $settled")
+    }
+
+    @Test
+    fun theInstallFailedNoteSlidesIn() {
+        val fake = FakeLiveControl().apply {
+            companion = com.programmersbox.scrcpyviewer.inspect.live.CompanionLayoutStatus.Missing
+            installResult = false
+        }
+        val s = live(fake)
+        val d = panel(520, s, motion = true)
+        s.openSheet()
+        d.until("sheet") { d.tagged(LIVE_SHEET_TAG) != null }
+        d.framesUntilStill(150)
+        val before = assertNotNull(d.tagged(LIVE_SHEET_TAG)).boundsInRoot.height
+        s.installAndTurnOn()
+        d.until("note") { d.nodeContaining("Couldn't install") != null }
+        d.frames(6)
+        val moving = assertNotNull(d.tagged(LIVE_SHEET_TAG)).boundsInRoot.height
+        d.framesUntilStill(150)
+        val after = assertNotNull(d.tagged(LIVE_SHEET_TAG)).boundsInRoot.height
+        assertTrue(after > before, "the note adds height: $before then $after")
+        assertTrue(moving > before && moving < after, "grows through the change: $before, $moving, $after")
     }
 
     @Test

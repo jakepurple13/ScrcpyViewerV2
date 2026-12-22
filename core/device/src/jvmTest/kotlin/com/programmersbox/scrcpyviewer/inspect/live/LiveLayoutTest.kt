@@ -80,6 +80,80 @@ class LiveLayoutTest {
         assertEquals(1, phone.forwards.size)
     }
 
+    /** A socket whose input counts single-byte read() calls. */
+    private class CountingSocket(port: Int) : java.net.Socket(java.net.InetAddress.getLoopbackAddress(), port) {
+        val singleByteReads = java.util.concurrent.atomic.AtomicInteger()
+        private val counted by lazy {
+            object : java.io.FilterInputStream(super.getInputStream()) {
+                override fun read(): Int = super.read().also { singleByteReads.incrementAndGet() }
+            }
+        }
+
+        override fun getInputStream(): java.io.InputStream = counted
+    }
+
+    @Test
+    fun closeDuringAProbeKeepsItOff(): Unit = runBlocking {
+        phone.helloDelayMs = 500
+        val l = live()
+        val probing = async { l.probe("S") }
+        withTimeout(2_000) { while (phone.hellos.isEmpty()) kotlinx.coroutines.delay(10) }
+        l.close("S")
+        assertFalse(probing.await(), "a probe that started before close() must not turn it On")
+        assertEquals(LiveState.Off, l.state("S"))
+        withTimeout(2_000) { while (phone.removed.isEmpty()) kotlinx.coroutines.delay(10) }
+    }
+
+    @Test
+    fun aProbeCancelledWhileConnectingRemovesItsForward(): Unit = runBlocking {
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val opened = java.util.concurrent.atomic.AtomicReference<java.net.Socket>()
+        val l = LiveLayout(phone, scope, { "Mac" }, { true }, "1.35.0", connect = { port ->
+            entered.complete(Unit)
+            release.await()
+            java.net.Socket(java.net.InetAddress.getLoopbackAddress(), port).also(opened::set)
+        })
+        val job = launch(Dispatchers.IO) { l.probe("S") }
+        entered.await()
+        job.cancel()
+        release.countDown()
+        job.join()
+        assertEquals(1, phone.removed.size, "the forward made for the probe is removed")
+        assertTrue(opened.get().isClosed, "the socket that opened after the cancel is closed")
+        assertEquals(LiveState.Off, l.state("S"))
+    }
+
+    @Test
+    fun theShutdownHookIsAddedOnce() {
+        val l = live()
+        assertTrue(l.installShutdownHook())
+        assertFalse(l.installShutdownHook())
+    }
+
+    @Test
+    fun readsAreBuffered(): Unit = runBlocking {
+        val socket = java.util.concurrent.atomic.AtomicReference<CountingSocket>()
+        val l = LiveLayout(phone, scope, { "Mac" }, { true }, "1.35.0", connect = { CountingSocket(it).also(socket::set) })
+        assertTrue(l.probe("S"))
+        assertEquals(FakeLayoutPhone.XML, l.dump("S"))
+        assertEquals(0, socket.get().singleByteReads.get(), "the reader wraps the socket in a BufferedInputStream")
+    }
+
+    @Test
+    fun anUnknownMessageIsSkipped(): Unit = runBlocking {
+        val l = live()
+        assertTrue(l.probe("S"))
+        val change = async { withTimeout(2_000) { l.changes("S").first() } }
+        kotlinx.coroutines.delay(100)
+        phone.sendRaw("""{"type":"FromTheFuture","x":1}""")
+        phone.sendRaw("not json")
+        phone.sendChanged(42)
+        assertEquals(42L, change.await())
+        assertIs<LiveState.On>(l.state("S"))
+        assertEquals(FakeLayoutPhone.XML, l.dump("S"))
+    }
+
     @Test
     fun aCancelledTurnOnLeavesALiveConnectionOn(): Unit = runBlocking {
         // Another window connected while this one's turn on was still waiting: cancelling it must not mark the phone Off.

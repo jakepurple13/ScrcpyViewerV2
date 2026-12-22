@@ -21,6 +21,7 @@ class FakeLiveControl : LiveControl {
     /** probeNow finds the service on from this call on (1-based); null never. */
     var onAtProbe: Int? = null
     var probeSoonFinds = false
+    override val present = MutableStateFlow(true)
 
     /** Calls that throw as adb does when the phone is gone: "turnOff", "openSettings", "status", "install". */
     var failing = emptySet<String>()

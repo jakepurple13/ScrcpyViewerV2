@@ -46,6 +46,9 @@ private const val SHUTDOWN_TIMEOUT_MS = 2_000L
  * as adb sees the phone. Reads are matched to answers by id, so readers on one phone never get each other's screens.
  * Every failure here gives null and the caller reads the old way.
  */
+/** How long [LiveLayout.reconnectSoon] waits after a snapshot before probing: uiautomator unbinds our service while it reads. */
+const val LIVE_RECONNECT_DELAY_MS = 1_000L
+
 class LiveLayout(
     private val adb: LiveLayoutAdb,
     private val scope: CoroutineScope,
@@ -71,6 +74,13 @@ class LiveLayout(
     private val changeFlows = ConcurrentHashMap<String, MutableSharedFlow<Long>>()
     private val ids = AtomicLong()
     private val lastProbe = ConcurrentHashMap<String, Long>()
+
+    /** Bumped by close(): a probe that began earlier doesn't install its connection. Guarded with [conns] by [gate]. */
+    private val generations = ConcurrentHashMap<String, Long>()
+    private val gate = Any()
+
+    /** Phones whose connection was lost while current; [reconnectSoon] brings them back. Not ones closed on purpose. */
+    private val lost: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val _states = MutableStateFlow<Map<String, LiveState>>(emptyMap())
     val states: StateFlow<Map<String, LiveState>> = _states.asStateFlow()
 
@@ -86,24 +96,41 @@ class LiveLayout(
     }
 
     /** Connects to [serial]'s service if it's on: true (state On) when it answers Hello in time. */
-    suspend fun probe(serial: String): Boolean = locks.getOrPut(serial) { Mutex() }.withLock {
+    suspend fun probe(serial: String): Boolean {
+        // A close() after this point wins: the connection this probe makes is dropped, not installed.
+        val gen = generations[serial] ?: 0L
+        return locks.getOrPut(serial) { Mutex() }.withLock { probeLocked(serial, gen) }
+    }
+
+    private suspend fun probeLocked(serial: String, gen: Long): Boolean {
         conns[serial]?.let {
             if (!it.closed.get()) {
                 // Connected: a state another caller left behind (a cancelled turn on) is put right.
                 if (state(serial) !is LiveState.On) setState(serial, LiveState.On(lastReadMs = null, reads = 0))
-                return@withLock true
+                return true
             }
         }
         // Any app can hold the socket name while our service is off: only trust it when the phone lists our service.
         val listed = runCatching { adb.shell(serial, "settings get secure enabled_accessibility_services") }.getOrNull()
-        if (!hasLayoutService(listed)) return@withLock false
-        val port = adb.forward(serial, LAYOUT_SOCKET) ?: return@withLock false
-        val socket = withContext(Dispatchers.IO) { runCatching { connect(port) }.getOrNull() }
-        if (socket == null) {
-            adb.removeForward(serial, port)
-            return@withLock false
+        if (!hasLayoutService(listed)) {
+            // Read, and not listed: the service was turned off on the phone. Stop reconnecting.
+            if (listed != null) lost.remove(serial)
+            return false
         }
-        val conn = Conn(serial, port, socket)
+        val port = adb.forward(serial, LAYOUT_SOCKET) ?: return false
+        // Until a Conn owns them, a cancel must close the socket and remove the forward. A cancelled withContext throws
+        // its result away, so the socket is kept here as soon as it opens.
+        val opened = java.util.concurrent.atomic.AtomicReference<Socket?>()
+        val conn = try {
+            val socket = withContext(Dispatchers.IO) { runCatching { connect(port) }.getOrNull()?.also(opened::set) }
+            socket?.let { Conn(serial, port, it) }
+        } finally {
+            if (opened.get() == null || kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isCancelled == true) {
+                runCatching { opened.get()?.close() }
+                withContext(kotlinx.coroutines.NonCancellable) { adb.removeForward(serial, port) }
+            }
+        }
+        if (conn == null) return false
         scope.launch(Dispatchers.IO) { readLoop(conn) }
         val ok = try {
             val name = withContext(Dispatchers.IO) { computer() }
@@ -113,13 +140,16 @@ class LiveLayout(
             drop(conn)
             throw e
         }
-        if (ok) {
-            conns[serial] = conn
-            setState(serial, LiveState.On(lastReadMs = null, reads = 0))
-        } else {
-            drop(conn)
+        val installed = ok && synchronized(gate) {
+            ((generations[serial] ?: 0L) == gen).also { current ->
+                if (current) {
+                    conns[serial] = conn
+                    setState(serial, LiveState.On(lastReadMs = null, reads = 0))
+                }
+            }
         }
-        ok
+        if (!installed) drop(conn) else lost.remove(serial)
+        return installed
     }
 
     /**
@@ -133,6 +163,20 @@ class LiveLayout(
         if (last != null && now - last < LIVE_PROBE_GAP_MS) return false
         lastProbe[serial] = now
         return probe(serial)
+    }
+
+    /**
+     * A read couldn't use live and has finished its snapshot: if [serial]'s connection was lost (not closed on purpose), probe again in the
+     * background, at most once per [LIVE_PROBE_GAP_MS]. Returns at once; the read never waits on it.
+     */
+    fun reconnectSoon(serial: String) {
+        if (serial !in lost || state(serial) is LiveState.On) return
+        scope.launch {
+            // Called after a uiautomator read: it suppresses accessibility services while it runs, so give ours a
+            // moment to bind again, or the new connection is dropped as soon as it opens.
+            delay(LIVE_RECONNECT_DELAY_MS)
+            runCatching { probeSoon(serial) }
+        }
     }
 
     /** Sends [serial]'s phone a fresh Hello, so a changed "turn off when this phone disconnects" reaches it. */
@@ -224,7 +268,12 @@ class LiveLayout(
 
     /** Drops [serial]'s connection and forward; the state goes Off. */
     fun close(serial: String) {
-        conns.remove(serial)?.let(::drop)
+        val conn = synchronized(gate) {
+            generations.merge(serial, 1L, Long::plus)
+            lost.remove(serial)
+            conns.remove(serial)
+        }
+        conn?.let(::drop)
         setState(serial, LiveState.Off)
     }
 
@@ -232,6 +281,15 @@ class LiveLayout(
      * At app exit: ends every connection and removes its forward before returning, so quitting leaves no forward on
      * the phones. The app's scope is cancelled by then, so this does not launch into it.
      */
+    private val hookInstalled = AtomicBoolean(false)
+
+    /** Adds the JVM shutdown hook that runs [shutdownBlocking], once; true when this call added it. Main calls it. */
+    fun installShutdownHook(): Boolean {
+        if (!hookInstalled.compareAndSet(false, true)) return false
+        Runtime.getRuntime().addShutdownHook(Thread(::shutdownBlocking, "live-layout-shutdown"))
+        return true
+    }
+
     fun shutdownBlocking() {
         val all = conns.values.toList()
         all.forEach { close(it.serial) }
@@ -254,9 +312,16 @@ class LiveLayout(
 
     private fun readLoop(conn: Conn) {
         try {
-            val input = conn.socket.getInputStream()
+            // This loop is the stream's only reader: buffer it (readLayout reads a byte at a time).
+            val input = java.io.BufferedInputStream(conn.socket.getInputStream())
             while (true) {
-                when (val m = readLayout(input) ?: break) {
+                val m = try {
+                    readLayout(input) ?: break
+                } catch (_: kotlinx.serialization.SerializationException) {
+                    // A message this desktop doesn't know (a newer companion) or a garbled line: skip it.
+                    continue
+                }
+                when (m) {
                     is LayoutMessage.Hello -> conn.hello.complete(true)
                     is LayoutMessage.DumpResult -> conn.pending[m.id]?.complete(m)
                     is LayoutMessage.DumpFailed -> conn.pending[m.id]?.complete(m)
@@ -267,7 +332,7 @@ class LiveLayout(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // A closed socket, a malformed or oversized line: the connection is over either way.
+            // A closed socket or an oversized line: the connection is over.
         } finally {
             drop(conn)
         }
@@ -279,7 +344,10 @@ class LiveLayout(
         runCatching { conn.socket.close() }
         conn.hello.complete(false)
         conn.pending.values.forEach { it.complete(null) }
-        if (conns.remove(conn.serial, conn)) setState(conn.serial, LiveState.Off)
+        if (conns.remove(conn.serial, conn)) {
+            lost.add(conn.serial)
+            setState(conn.serial, LiveState.Off)
+        }
         scope.launch { adb.removeForward(conn.serial, conn.port) }
     }
 }

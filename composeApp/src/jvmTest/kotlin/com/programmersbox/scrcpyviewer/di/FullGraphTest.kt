@@ -162,4 +162,10 @@ class FullGraphTest {
             }
         }.toSet()
     }
+
+    @Test
+    fun startingTheGraphLeavesTheLiveLayoutHookToMain() {
+        // Every composeApp test starts the graph: a hook added there would pile up, one per start.
+        assertTrue(koin.get<com.programmersbox.scrcpyviewer.inspect.live.LiveLayout>().installShutdownHook(), "AppModule already installed it")
+    }
 }
