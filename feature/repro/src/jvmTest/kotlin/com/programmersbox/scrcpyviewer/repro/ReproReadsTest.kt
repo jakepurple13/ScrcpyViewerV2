@@ -42,10 +42,11 @@ class ReproReadsTest {
 
     @Test
     fun logcatMayTakeLongerThanASmallRead() = runBlocking {
-        val reads = ReproReads({ _, _ -> kotlinx.coroutines.delay(120); "     5.000  1000  1001 I Tag: x\n" }, { 0 }, timeoutMs = 50)
+        // 300 ms answers: past a small read's 200 ms, well inside the log's 600 ms even on a slow CI runner.
+        val reads = ReproReads({ _, _ -> kotlinx.coroutines.delay(300); "     5.000  1000  1001 I Tag: x\n" }, { 0 }, timeoutMs = 200)
         val skipped = mutableMapOf<ReproPart, String>()
         assertNull(reads.read(ReproPart.Device, skipped) { reads.device("S") }, "a small read gives up")
-        assertTrue(reads.logcatTimeoutMs > 120)
+        assertEquals(600, reads.logcatTimeoutMs)
         assertNotNull(reads.read(ReproPart.Logcat, skipped, reads.logcatTimeoutMs) { reads.logcat("S", 0, 10_000, 0) })
         assertNull(skipped[ReproPart.Logcat])
     }
