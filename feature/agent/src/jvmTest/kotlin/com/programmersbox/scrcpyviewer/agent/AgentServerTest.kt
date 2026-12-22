@@ -1,6 +1,5 @@
 package com.programmersbox.scrcpyviewer.agent
 
-import com.programmersbox.scrcpyviewer.Flaky
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.sse.SSE
@@ -464,11 +463,6 @@ class AgentServerTest {
     }
 
     @Test
-    @Flaky(
-        reason = "After a key change restarts the engine on the same port, the next raw POST can hit the old engine " +
-            "as it closes and get a SocketException (macOS CI, run 50868883902 on PR #198).",
-        retries = 1,
-    )
     fun `follows the settings - port change restarts, key change drops sessions, off stops`(): Unit = runBlocking {
         val first = freePort()
         val flow = MutableStateFlow(AgentSettings(enabled = false, port = first, key = key))
