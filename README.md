@@ -230,6 +230,15 @@ note on what happened and click Save. The repro is written to Downloads/Scrcpy V
 
 A part the phone doesn't answer within 10 s is left out and named in the manifest.
 
+To open a repro, click Open on the card after saving, choose ⋮ › Open repro… in the main window, or drop the
+`.vwrrepro` file on the main window. Each repro opens in its own window: the video on the left and the panes on the
+right (stacked in a narrow window), with the timeline above them. The timeline marks each step, log error, crash,
+failed request and reconnect; click or drag it to move, use ← and → (with Shift for 5 s) and Space to play or pause.
+The panes follow the playhead: Steps (click a step to go to it), Logcat (the bug report window's log view; click a
+line to go to its time), Network (each request with its headers and body), and Device (device info, the screenshot
+and the screen layout). Open as macro sends the steps to the Macros tab of that phone's mirror window when one is
+open, or saves them to your macros.
+
 ### AI agents
 An AI agent on your computer (Claude Code, Gemini CLI, Codex or Grok CLI) can look at what the Network tab captures
 and, if you let it, start and stop watching. Ask it things like "why did checkout fail?", "did login send the right
