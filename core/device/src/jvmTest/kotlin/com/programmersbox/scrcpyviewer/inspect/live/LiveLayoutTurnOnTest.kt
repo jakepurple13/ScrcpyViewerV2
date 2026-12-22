@@ -79,6 +79,22 @@ class LiveLayoutTurnOnTest {
     }
 
     @Test
+    fun turnOnWithAnUnreadableSettingWritesNothing() = runBlocking {
+        setting = "cmd: Can't find service: settings"
+        assertEquals(LiveState.Blocked, live.turnOn("S"))
+        assertEquals("cmd: Can't find service: settings", setting)
+        assertTrue(phone.shells.none { it.startsWith("settings put") }, phone.shells.toString())
+    }
+
+    @Test
+    fun turnOnThatFailsOverAdbEndsOff() = runBlocking {
+        val answer = phone.shellAnswer
+        phone.shellAnswer = { if (it.startsWith("settings put")) throw java.io.IOException("device gone") else answer(it) }
+        assertEquals(LiveState.Off, live.turnOn("S"))
+        assertEquals(LiveState.Off, live.state("S"))
+    }
+
+    @Test
     fun turnOffRemovesOnlyOurs() = runBlocking {
         live.turnOn("S")
         live.turnOff("S")

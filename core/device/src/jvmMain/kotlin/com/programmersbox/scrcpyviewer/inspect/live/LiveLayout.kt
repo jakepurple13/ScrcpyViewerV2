@@ -83,6 +83,9 @@ class LiveLayout(
     /** Connects to [serial]'s service if it's on: true (state On) when it answers Hello in time. */
     suspend fun probe(serial: String): Boolean = locks.getOrPut(serial) { Mutex() }.withLock {
         conns[serial]?.let { if (!it.closed.get()) return@withLock true }
+        // Any app can hold the socket name while our service is off: only trust it when the phone lists our service.
+        val listed = runCatching { adb.shell(serial, "settings get secure enabled_accessibility_services") }.getOrNull()
+        if (!hasLayoutService(listed)) return@withLock false
         val port = adb.forward(serial, LAYOUT_SOCKET) ?: return@withLock false
         val socket = withContext(Dispatchers.IO) { runCatching { connect(port) }.getOrNull() }
         if (socket == null) {
@@ -92,7 +95,8 @@ class LiveLayout(
         val conn = Conn(serial, port, socket)
         scope.launch(Dispatchers.IO) { readLoop(conn) }
         val ok = try {
-            write(conn, LayoutMessage.Hello(appVersion, computer(), offOnDisconnect())) &&
+            val name = withContext(Dispatchers.IO) { computer() }
+            write(conn, LayoutMessage.Hello(appVersion, name, offOnDisconnect())) &&
                 withTimeoutOrNull(helloTimeoutMs) { conn.hello.await() } == true
         } catch (e: CancellationException) {
             drop(conn)
@@ -118,6 +122,11 @@ class LiveLayout(
         try {
             if (!write(conn, LayoutMessage.Dump(id))) return null
             val m = withTimeoutOrNull(readTimeoutMs) { answer.await() }
+            if (m == null && !conn.closed.get()) {
+                // A reader that stops answering would add its timeout to every later read: let them fall back at once.
+                drop(conn)
+                return null
+            }
             if (m !is LayoutMessage.DumpResult) return null
             val ms = (System.nanoTime() - start) / 1_000_000
             _states.update { all ->
@@ -135,7 +144,17 @@ class LiveLayout(
      * [LIVE_HELLO_TIMEOUT_MS] for it to answer. NoCompanion or Outdated change nothing on the phone; Blocked means
      * Android didn't start it (the user can try from the phone's settings, [openSettingsOnPhone]).
      */
-    suspend fun turnOn(serial: String): LiveState {
+    suspend fun turnOn(serial: String): LiveState = try {
+        turnOnSteps(serial)
+    } catch (e: CancellationException) {
+        setState(serial, LiveState.Off)
+        throw e
+    } catch (_: Exception) {
+        // The phone left or adb failed mid-way: nothing is turning on any more.
+        LiveState.Off.also { setState(serial, it) }
+    }
+
+    private suspend fun turnOnSteps(serial: String): LiveState {
         if (probe(serial)) return state(serial)
         setState(serial, LiveState.TurningOn)
         when (companion?.status(serial)) {
@@ -144,7 +163,9 @@ class LiveLayout(
             else -> Unit
         }
         val current = adb.shell(serial, "settings get secure enabled_accessibility_services").trim()
-        adb.shell(serial, "settings put secure enabled_accessibility_services '${withLayoutService(current)}'")
+        // Not a service list (an error line): writing it back would lose the user's services.
+        val updated = withLayoutService(current) ?: return LiveState.Blocked.also { setState(serial, it) }
+        adb.shell(serial, "settings put secure enabled_accessibility_services '$updated'")
         adb.shell(serial, "settings put secure accessibility_enabled 1")
         val on = withTimeoutOrNull(helloTimeoutMs) {
             while (!probe(serial)) delay(500)

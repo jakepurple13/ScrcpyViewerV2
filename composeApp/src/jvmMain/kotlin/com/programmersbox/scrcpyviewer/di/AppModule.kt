@@ -347,7 +347,8 @@ class AdbModule {
      */
     @Singleton(createdAtStart = true)
     fun liveLayout(client: AdbClient, tracker: DeviceTracker, settings: AppSettings, companion: CompanionSetup, scope: AppScope): LiveLayout {
-        val computer = runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrDefault("")
+        // Looked up on first use, off the main thread: getLocalHost can wait seconds on DNS, and Koin starts on main.
+        val computer by lazy { runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrDefault("") }
         return LiveLayout(
             adb = AdbClientLiveAdb(client),
             scope = scope,

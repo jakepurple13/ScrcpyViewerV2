@@ -7,6 +7,13 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AccessibilityListTest {
+    @Test
+    fun aMalformedValueIsNeverRewritten() {
+        assertNull(withLayoutService("cmd: Can't find service: settings"))
+        assertFalse(hasLayoutService("Exception occurred while executing 'get': $LAYOUT_SERVICE"), "unreadable: turn off leaves it alone")
+        assertEquals(LAYOUT_SERVICE, withLayoutService("null"))
+    }
+
     private val long = "com.programmersbox.scrcpyviewer.capture/com.programmersbox.scrcpyviewer.capture.layout.LayoutService"
     private val talkBack = "com.google.android.marvin.talkback/.TalkBackService"
 

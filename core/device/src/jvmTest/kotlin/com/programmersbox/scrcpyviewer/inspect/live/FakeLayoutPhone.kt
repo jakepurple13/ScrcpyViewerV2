@@ -26,7 +26,8 @@ class FakeLayoutPhone(
     val shells = CopyOnWriteArrayList<String>()
     val removed = CopyOnWriteArrayList<Int>()
     val sockets = CopyOnWriteArrayList<Socket>()
-    var shellAnswer: (String) -> String = { "" }
+    /** By default the phone lists our service as enabled, as a phone with live layout on does. */
+    var shellAnswer: (String) -> String = { if (it.startsWith("settings get secure enabled_accessibility_services")) LAYOUT_SERVICE else "" }
     /** When set, Dumps are held until [release] and answered in reverse order. */
     var holdDumps = 0
     private val held = CopyOnWriteArrayList<Pair<OutputStream, LayoutMessage.Dump>>()

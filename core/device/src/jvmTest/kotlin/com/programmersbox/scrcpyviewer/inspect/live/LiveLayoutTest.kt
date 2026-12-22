@@ -50,6 +50,38 @@ class LiveLayoutTest {
     }
 
     @Test
+    fun aReadThatTimesOutDropsTheConnection(): Unit = runBlocking {
+        phone.answer = { null }
+        val l = live(readTimeoutMs = 300)
+        assertTrue(l.probe("S"))
+        assertNull(l.dump("S"))
+        assertEquals(LiveState.Off, l.state("S"), "a hung reader would add its timeout to every later read")
+        val start = System.nanoTime()
+        assertNull(l.dump("S"))
+        assertTrue((System.nanoTime() - start) / 1_000_000 < 100, "the next read goes straight to the fallback")
+        assertEquals(1, phone.dumps.size)
+    }
+
+    @Test
+    fun aHelloFromAnAppThatIsNotOurServiceIsIgnored(): Unit = runBlocking {
+        // Another app holds the socket name while our service is off: it says Hello, but the setting doesn't list us.
+        phone.shellAnswer = { if (it.startsWith("settings get")) "com.google.android.marvin.talkback/.TalkBackService" else "" }
+        val l = live()
+        assertFalse(l.probe("S"))
+        assertEquals(LiveState.Off, l.state("S"))
+        assertTrue(phone.hellos.isEmpty(), "never connected to it")
+    }
+
+    @Test
+    fun theComputerNameIsReadOffTheCallersThread(): Unit = runBlocking {
+        val caller = Thread.currentThread()
+        var readOn: Thread? = null
+        val l = LiveLayout(phone, scope, { readOn = Thread.currentThread(); "Mac" }, { true }, "1.35.0")
+        assertTrue(l.probe("S"))
+        assertTrue(readOn != null && readOn !== caller, "a slow host name lookup must not block the caller (the UI thread at start)")
+    }
+
+    @Test
     fun probeTurnsOnWhenThePhoneSaysHello(): Unit = runBlocking {
         val l = live()
         assertTrue(l.probe("S"))
