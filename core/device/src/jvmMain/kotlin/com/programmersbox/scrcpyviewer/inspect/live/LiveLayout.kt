@@ -46,6 +46,9 @@ private const val SHUTDOWN_TIMEOUT_MS = 2_000L
  * as adb sees the phone. Reads are matched to answers by id, so readers on one phone never get each other's screens.
  * Every failure here gives null and the caller reads the old way.
  */
+/** How long [LiveLayout.reconnectSoon] waits after a snapshot before probing: uiautomator unbinds our service while it reads. */
+const val LIVE_RECONNECT_DELAY_MS = 1_000L
+
 class LiveLayout(
     private val adb: LiveLayoutAdb,
     private val scope: CoroutineScope,
@@ -163,12 +166,17 @@ class LiveLayout(
     }
 
     /**
-     * A read couldn't use live: if [serial]'s connection was lost (not closed on purpose), probe again in the
+     * A read couldn't use live and has finished its snapshot: if [serial]'s connection was lost (not closed on purpose), probe again in the
      * background, at most once per [LIVE_PROBE_GAP_MS]. Returns at once; the read never waits on it.
      */
     fun reconnectSoon(serial: String) {
         if (serial !in lost || state(serial) is LiveState.On) return
-        scope.launch { runCatching { probeSoon(serial) } }
+        scope.launch {
+            // Called after a uiautomator read: it suppresses accessibility services while it runs, so give ours a
+            // moment to bind again, or the new connection is dropped as soon as it opens.
+            delay(LIVE_RECONNECT_DELAY_MS)
+            runCatching { probeSoon(serial) }
+        }
     }
 
     /** Sends [serial]'s phone a fresh Hello, so a changed "turn off when this phone disconnects" reaches it. */

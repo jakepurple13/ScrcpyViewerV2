@@ -7,6 +7,7 @@ import com.programmersbox.scrcpyviewer.inspect.live.CompanionSetup
 import com.programmersbox.scrcpyviewer.inspect.live.LiveLayout
 import com.programmersbox.scrcpyviewer.inspect.live.LiveState
 import com.programmersbox.scrcpyviewer.state.AppSettings
+import com.programmersbox.scrcpyviewer.ui.common.combineState
 import com.programmersbox.scrcpyviewer.ui.common.mapState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,9 +65,8 @@ fun liveControl(
         live.sendOffOnDisconnect(serial)
     }
 
-    override val hintDismissed: StateFlow<Boolean> = settings.settings.mapState {
-        hintDismissedFor(serial, devices.value, it.liveLayoutHintDismissed)
-    }
+    override val hintDismissed: StateFlow<Boolean> =
+        hintDismissedState(serial, settings.settings.mapState { it.liveLayoutHintDismissed }, devices)
 
     override fun dismissHint() {
         val key = hintKey(serial, devices.value)
@@ -81,6 +81,10 @@ internal fun hintKey(serial: String, devices: List<Device>): String =
 /** Dismissed under the hardware serial, or under the adb serial (entries saved before the hardware serial was used). */
 internal fun hintDismissedFor(serial: String, devices: List<Device>, dismissed: Set<String>): Boolean =
     serial in dismissed || hintKey(serial, devices) in dismissed
+
+/** Follows both: a hardware serial that arrives after Inspect opened still finds its dismissal. */
+internal fun hintDismissedState(serial: String, dismissed: StateFlow<Set<String>>, devices: StateFlow<List<Device>>): StateFlow<Boolean> =
+    combineState(dismissed, devices) { set, list -> hintDismissedFor(serial, list, set) }
 
 internal fun isPresent(serial: String, devices: List<Device>): Boolean =
     devices.any { it.serial == serial && it.state == DeviceState.Device }

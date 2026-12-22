@@ -77,6 +77,26 @@ class PreferLiveDumperTest {
     }
 
     @Test
+    fun noReconnectWhileTheSnapshotRuns() = runBlocking {
+        // uiautomator suppresses accessibility services while it runs: a probe then would be undone by this very read.
+        var overlapped = false
+        var before = 0
+        val slow = ScreenDumper {
+            delay(400)
+            if (phone.forwards.size != before) overlapped = true
+            "uiautomator says hi"
+        }
+        val d = PreferLiveDumper(live, slow)
+        assertTrue(live.probe("S"))
+        phone.drop()
+        until("dropped") { live.state("S") == LiveState.Off }
+        before = phone.forwards.size
+        assertEquals("uiautomator says hi", d.dump("S"))
+        assertTrue(!overlapped, "a probe ran during the snapshot")
+        until("reconnected after it") { live.state("S") is LiveState.On }
+    }
+
+    @Test
     fun theReadDoesNotWaitOnTheReconnect() = runBlocking {
         assertTrue(live.probe("S"))
         phone.sayHello = false
@@ -97,7 +117,7 @@ class PreferLiveDumperTest {
         until("one reconnect") { phone.forwards.size == 2 }
         now = 5_000
         dumper.dump("S")
-        delay(300)
+        delay(LIVE_RECONNECT_DELAY_MS + 500)
         assertEquals(2, phone.forwards.size)
         now = LIVE_PROBE_GAP_MS
         dumper.dump("S")
@@ -109,7 +129,7 @@ class PreferLiveDumperTest {
         assertTrue(live.probe("S"))
         live.close("S")
         dumper.dump("S")
-        delay(300)
+        delay(LIVE_RECONNECT_DELAY_MS + 500)
         assertEquals(1, phone.forwards.size, "closed on purpose: no reconnect")
         assertTrue(live.probe("S"))
         phone.drop()
@@ -119,7 +139,7 @@ class PreferLiveDumperTest {
         until("probe saw it off") { phone.shells.size == 3 }
         now = 60_000
         dumper.dump("S")
-        delay(300)
+        delay(LIVE_RECONNECT_DELAY_MS + 500)
         assertEquals(3, phone.shells.size, "the phone was forgotten")
     }
 }
