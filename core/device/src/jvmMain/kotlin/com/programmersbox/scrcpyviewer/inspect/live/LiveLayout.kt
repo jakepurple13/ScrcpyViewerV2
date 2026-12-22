@@ -75,6 +75,9 @@ class LiveLayout(
     /** Bumped by close(): a probe that began earlier doesn't install its connection. Guarded with [conns] by [gate]. */
     private val generations = ConcurrentHashMap<String, Long>()
     private val gate = Any()
+
+    /** Phones whose connection was lost while current; [reconnectSoon] brings them back. Not ones closed on purpose. */
+    private val lost: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val _states = MutableStateFlow<Map<String, LiveState>>(emptyMap())
     val states: StateFlow<Map<String, LiveState>> = _states.asStateFlow()
 
@@ -106,7 +109,11 @@ class LiveLayout(
         }
         // Any app can hold the socket name while our service is off: only trust it when the phone lists our service.
         val listed = runCatching { adb.shell(serial, "settings get secure enabled_accessibility_services") }.getOrNull()
-        if (!hasLayoutService(listed)) return false
+        if (!hasLayoutService(listed)) {
+            // Read, and not listed: the service was turned off on the phone. Stop reconnecting.
+            if (listed != null) lost.remove(serial)
+            return false
+        }
         val port = adb.forward(serial, LAYOUT_SOCKET) ?: return false
         // Until a Conn owns them, a cancel must close the socket and remove the forward. A cancelled withContext throws
         // its result away, so the socket is kept here as soon as it opens.
@@ -138,7 +145,7 @@ class LiveLayout(
                 }
             }
         }
-        if (!installed) drop(conn)
+        if (!installed) drop(conn) else lost.remove(serial)
         return installed
     }
 
@@ -153,6 +160,15 @@ class LiveLayout(
         if (last != null && now - last < LIVE_PROBE_GAP_MS) return false
         lastProbe[serial] = now
         return probe(serial)
+    }
+
+    /**
+     * A read couldn't use live: if [serial]'s connection was lost (not closed on purpose), probe again in the
+     * background, at most once per [LIVE_PROBE_GAP_MS]. Returns at once; the read never waits on it.
+     */
+    fun reconnectSoon(serial: String) {
+        if (serial !in lost || state(serial) is LiveState.On) return
+        scope.launch { runCatching { probeSoon(serial) } }
     }
 
     /** Sends [serial]'s phone a fresh Hello, so a changed "turn off when this phone disconnects" reaches it. */
@@ -246,6 +262,7 @@ class LiveLayout(
     fun close(serial: String) {
         val conn = synchronized(gate) {
             generations.merge(serial, 1L, Long::plus)
+            lost.remove(serial)
             conns.remove(serial)
         }
         conn?.let(::drop)
@@ -310,7 +327,10 @@ class LiveLayout(
         runCatching { conn.socket.close() }
         conn.hello.complete(false)
         conn.pending.values.forEach { it.complete(null) }
-        if (conns.remove(conn.serial, conn)) setState(conn.serial, LiveState.Off)
+        if (conns.remove(conn.serial, conn)) {
+            lost.add(conn.serial)
+            setState(conn.serial, LiveState.Off)
+        }
         scope.launch { adb.removeForward(conn.serial, conn.port) }
     }
 }
