@@ -361,6 +361,7 @@ fun MirrorWindow(
     // The Repro button and ⌘⇧R: the save sheet, on the keeper's minute as it was when the sheet opened.
     val reproSaver: com.programmersbox.scrcpyviewer.repro.ReproSaver? = org.koin.compose.getKoin().getOrNull()
     val captureRegistry: com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry? = org.koin.compose.getKoin().getOrNull()
+    val reproWindows: com.programmersbox.scrcpyviewer.repro.open.ReproWindows? = org.koin.compose.getKoin().getOrNull()
     var reproSheet by remember { mutableStateOf<com.programmersbox.scrcpyviewer.repro.ui.ReproSaveState?>(null) }
     val reproScope = rememberCoroutineScope()
     val reproSettings by remember(appSettings) { appSettings.settings.map { it.repro } }.collectAsState(appSettings.settings.value.repro)
@@ -1240,6 +1241,7 @@ fun MirrorWindow(
                         },
                         onClose = { reproSheet = null },
                         onTurnOn = { mainWindowRequests.showSettings("Repro") },
+                        onOpen = { file -> reproWindows?.open(file) },
                     )
                 }
                 // Record trace, for this phone. A recording started here reports its end here, not in the main window.

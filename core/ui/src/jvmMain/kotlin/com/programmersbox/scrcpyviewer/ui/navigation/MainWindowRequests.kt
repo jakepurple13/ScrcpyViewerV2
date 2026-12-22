@@ -65,6 +65,15 @@ class MainWindowRequests {
         _openBugReport.tryEmit(Unit)
     }
 
+    private val _openRepro = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+
+    /** The title bar's Open repro…: App shows the picker for a `.vwrrepro`. */
+    val openRepro: SharedFlow<Unit> = _openRepro.asSharedFlow()
+
+    fun openReproFile() {
+        _openRepro.tryEmit(Unit)
+    }
+
     private val _recordTraceDialogs = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
     /** Serials the title bar's "Record trace on" asked to record: App opens its record dialog for that phone. */

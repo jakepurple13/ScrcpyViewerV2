@@ -501,6 +501,7 @@ fun App(
     skinInbox: SkinInbox = koinInject(),
     bugReportJobs: BugReportJobs = koinInject(),
     bugReportWindows: BugReportWindows = koinInject(),
+    reproWindows: com.programmersbox.scrcpyviewer.repro.open.ReproWindows = koinInject(),
     traceLibrary: TraceLibrary = koinInject(),
     traceSessions: TraceSessions = koinInject(),
     traceTool: TraceTool = koinInject(),
@@ -608,6 +609,16 @@ fun App(
                 .firstOrNull()?.let { bugReportWindows.open(it) }
         }
     }
+    // The title bar's Open repro…: the picker, then the repro's own window.
+    val reproPicker = rememberPickerGuard()
+    LaunchedEffect(mainWindowRequests) {
+        mainWindowRequests.openRepro.collect {
+            reproPicker.launch(scope) {
+                onPickerThread { nativeDialogs.open("Open repro", listOf(com.programmersbox.scrcpyviewer.repro.open.REPRO_EXTENSION), multiple = false) }
+                    .firstOrNull()?.let(reproWindows::open)
+            }
+        }
+    }
     // The title bar's Open bug report… and ⌘⇧O; its Take bug report refusals.
     LaunchedEffect(mainWindowRequests) { mainWindowRequests.openBugReport.collect { openReportFile() } }
     LaunchedEffect(mainWindowRequests, snackbar) { mainWindowRequests.notices.collect { snackbar.showSnackbar(it) } }
@@ -696,8 +707,10 @@ fun App(
             onDrop = settingsViewModel::importSkin,
         )
     }
-    val reportDrop = remember(bugReportWindows, runManyDrop, skinDrop) {
-        dropTarget({ zips -> zips.forEach { bugReportWindows.open(it) } }, { latestOpenTraces(it) }, firstTaking(runManyDrop, skinDrop))
+    // A .vwrrepro dropped anywhere on the window opens in its own window.
+    val reproDrop = remember(reproWindows) { com.programmersbox.scrcpyviewer.repro.open.ReproFileDrop(reproWindows::open) }
+    val reportDrop = remember(bugReportWindows, runManyDrop, skinDrop, reproDrop) {
+        dropTarget({ zips -> zips.forEach { bugReportWindows.open(it) } }, { latestOpenTraces(it) }, firstTaking(reproDrop, runManyDrop, skinDrop))
     }
     // A file that isn't a report, or a job that ended: said in this window whichever screen is up.
     LaunchedEffect(bugReportWindows) { bugReportWindows.errors.collect { snackbar.showSnackbar(it) } }
@@ -854,6 +867,7 @@ fun App(
                     }
                 }
                 ReportDropOverlay(reportDrop)
+                com.programmersbox.scrcpyviewer.repro.open.ReproDropOverlay(reproDrop)
                 RunManyDropOverlay(runManyDrop)
                 TakeReportDialogHost(reportDialog, reportJobs, onCancel = cancelReport)
                 RecordTraceDialogHost(

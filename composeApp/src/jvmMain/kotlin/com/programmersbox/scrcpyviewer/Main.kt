@@ -334,6 +334,7 @@ fun main() {
                     modifier = Modifier.padding(horizontal = 6.dp),
                     // App opens its record dialog for that phone, over whichever screen is up.
                     onRecordTrace = { mainWindowRequests.showRecordTraceDialog(it.serial) },
+                    onOpenRepro = mainWindowRequests::openReproFile,
                 )
             },
             minSize = MainWindowMinSize,
