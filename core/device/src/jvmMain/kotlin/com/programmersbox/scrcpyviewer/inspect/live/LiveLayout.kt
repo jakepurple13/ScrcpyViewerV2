@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -33,6 +34,9 @@ const val LIVE_READ_TIMEOUT_MS = 3_000L
 
 /** How long the phone has to say Hello on a new connection. */
 const val LIVE_HELLO_TIMEOUT_MS = 3_000L
+
+/** How long quitting waits for adb to remove the forwards. */
+private const val SHUTDOWN_TIMEOUT_MS = 2_000L
 
 /**
  * The companion's live layout service, one connection per phone (adb forward to `scrcpyvwr_layout`), kept for as long
@@ -169,6 +173,20 @@ class LiveLayout(
     fun close(serial: String) {
         conns.remove(serial)?.let(::drop)
         setState(serial, LiveState.Off)
+    }
+
+    /**
+     * At app exit: ends every connection and removes its forward before returning, so quitting leaves no forward on
+     * the phones. The app's scope is cancelled by then, so this does not launch into it.
+     */
+    fun shutdownBlocking() {
+        val all = conns.values.toList()
+        all.forEach { close(it.serial) }
+        runBlocking {
+            withTimeoutOrNull(SHUTDOWN_TIMEOUT_MS) {
+                all.forEach { runCatching { adb.removeForward(it.serial, it.port) } }
+            }
+        }
     }
 
     private suspend fun write(conn: Conn, m: LayoutMessage): Boolean = withContext(Dispatchers.IO) {

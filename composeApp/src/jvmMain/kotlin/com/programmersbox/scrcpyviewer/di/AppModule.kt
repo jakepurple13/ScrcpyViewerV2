@@ -355,7 +355,11 @@ class AdbModule {
             offOnDisconnect = { settings.settings.value.liveLayoutOffOnDisconnect },
             appVersion = com.programmersbox.scrcpyviewer.APP_VERSION,
             companion = companion,
-        ).also { scope.followDevices(it, tracker.devices) }
+        ).also { live ->
+            scope.followDevices(live, tracker.devices)
+            // Quitting leaves no forward on the phones.
+            Runtime.getRuntime().addShutdownHook(Thread(live::shutdownBlocking, "live-layout-shutdown"))
+        }
     }
 
     /** Every layout read in the app: live when the companion's service is on for the phone, else `uiautomator dump`. */

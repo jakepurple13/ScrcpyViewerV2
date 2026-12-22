@@ -38,6 +38,18 @@ class LiveLayoutTest {
     }
 
     @Test
+    fun shutdownRemovesEveryForwardBeforeItReturns(): Unit = runBlocking {
+        val l = live()
+        assertTrue(l.probe("A"))
+        assertTrue(l.probe("B"))
+        // The app scope is already cancelled at exit: nothing launched there would run.
+        scope.cancel()
+        l.shutdownBlocking()
+        assertEquals(2, phone.removed.size, phone.removed.toString())
+        assertEquals(LiveState.Off, l.state("A"))
+    }
+
+    @Test
     fun probeTurnsOnWhenThePhoneSaysHello(): Unit = runBlocking {
         val l = live()
         assertTrue(l.probe("S"))
