@@ -365,6 +365,11 @@ class AdbModule {
     fun bugReportJobs(client: AdbClient, scope: AppScope, saveDir: BugReportSaveDir, telemetry: Telemetry): BugReportJobs =
         BugReportJobs(client, scope, saveDir, telemetry)
 
+    /** The Repros tab's list: the .vwrrepro files in Downloads/Scrcpy Vwr, where repros are saved. */
+    @Singleton
+    fun reproLibrary(saveDir: BugReportSaveDir, scope: AppScope): com.programmersbox.scrcpyviewer.repro.library.ReproLibrary =
+        com.programmersbox.scrcpyviewer.repro.library.ReproLibrary(saveDir.path.parent, scope)
+
     /** Steps opened as a macro from a repro: to that phone's mirror window, or to the library. */
     @Singleton
     fun macroDrafts(store: ActionStore): com.programmersbox.scrcpyviewer.macros.MacroDrafts =
