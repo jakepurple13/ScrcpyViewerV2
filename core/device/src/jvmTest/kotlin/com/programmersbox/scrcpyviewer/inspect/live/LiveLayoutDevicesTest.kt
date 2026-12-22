@@ -21,8 +21,8 @@ class LiveLayoutDevicesTest {
     private val live = LiveLayout(phone, scope, { "Mac" }, { true }, "1.35.0")
     private val devices = MutableStateFlow<List<Device>>(emptyList())
 
-    private fun device(serial: String, state: DeviceState = DeviceState.Device) =
-        Device(serial, state, state.name.lowercase(), null, null, null, isTcp = false)
+    private fun device(serial: String, state: DeviceState = DeviceState.Device, transportId: Long? = 1) =
+        Device(serial, state, state.name.lowercase(), null, null, transportId, isTcp = false)
 
     @AfterTest
     fun tearDown() {
@@ -57,5 +57,16 @@ class LiveLayoutDevicesTest {
         devices.value = listOf(device("U"))
         until("probed once authorized") { live.state("U") is LiveState.On }
         assertIs<LiveState.On>(live.state("U"))
+    }
+
+    @Test
+    fun aReplugTheTrackerMissedIsCaughtByItsNewTransport(): Unit = runBlocking {
+        scope.followDevices(live, devices)
+        devices.value = listOf(device("S", transportId = 1))
+        until("probed") { live.state("S") is LiveState.On }
+        // Unplug and replug inside one poll: the StateFlow only shows the new transport id.
+        devices.value = listOf(device("S", transportId = 2))
+        until("old connection closed") { phone.removed.isNotEmpty() }
+        until("probed again") { phone.hellos.size == 2 && live.state("S") is LiveState.On }
     }
 }
