@@ -49,6 +49,7 @@ internal fun AgentToolsImpl.reproTools(reg: AgentToolsImpl.Registrar) {
                 else -> SOURCES[key] ?: throw BadArgs("Unknown source: $name")
             }
         }?.toSet()
+        if (include != null && include.isEmpty()) throw BadArgs("include is empty: name at least one of ${SOURCES.keys.joinToString()}, or leave it out for every part that is on.")
         val asked = phoneSerial()
         // A background session keeps no repro: the window it needs is the user's to open.
         if (!repros.isOpen(asked)) return@tool AgentToolsImpl.Reply.Refused(PermissionGate.noWindow(asked))

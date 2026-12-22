@@ -109,4 +109,24 @@ class ReproAutoSaveTest {
         again.watch("S", scope)
         withTimeout(5_000) { while (subscriptions.get() < 3) delay(5) }
     }
+
+    @Test
+    fun aSaveThatFinishesAfterTheWindowClosedStillNotifies() = runBlocking {
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val slow = ReproSaves(keepers, settings, captures = null) { r ->
+            release.await()
+            SavedRepro(Path.of("/r/late.vwrrepro"), r.ticked, emptyMap(), 10)
+        }
+        val window = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val late = ReproAutoSave(slow, settings, { f, app -> notices += f to app }, { lines }, clock = { now }, saveScope = scope)
+        keepers.open("S", { "Pixel 8" }) { null }
+        late.watch("S", window)
+        crashOnce()
+        delay(100)
+        window.cancel()
+        delay(50)
+        release.complete(Unit)
+        withTimeout(5_000) { while (notices.isEmpty()) delay(10) }
+        assertEquals(listOf(Path.of("/r/late.vwrrepro") to "com.example.shop"), notices.toList())
+    }
 }

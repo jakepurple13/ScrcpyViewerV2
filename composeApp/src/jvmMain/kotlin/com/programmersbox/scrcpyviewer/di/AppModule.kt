@@ -441,6 +441,7 @@ class AdbModule {
             )
         },
         { serial -> client.crashLines(serial) },
+        saveScope = scope,
     )
 
     /** Open report windows and Recent. Created at start: it must hear every finished job, and those are not replayed. */

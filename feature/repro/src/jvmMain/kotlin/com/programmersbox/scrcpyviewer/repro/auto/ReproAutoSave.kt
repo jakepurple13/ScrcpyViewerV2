@@ -3,7 +3,9 @@ package com.programmersbox.scrcpyviewer.repro.auto
 import com.programmersbox.scrcpyviewer.state.ReproSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,7 +26,7 @@ fun interface ReproNotices {
 private const val RETRY_MS = 5_000L
 
 /** One auto-save per phone per this long; a crash loop makes one repro, not dozens. */
-const val AUTO_SAVE_GAP_MS = 30_000L
+internal const val AUTO_SAVE_GAP_MS = 30_000L
 
 /**
  * Saves a repro on its own when an app on a mirrored phone crashes or stops responding, while Settings › Repro
@@ -37,6 +39,8 @@ class ReproAutoSave(
     private val lines: (String) -> Flow<String>,
     private val clock: () -> Long = System::currentTimeMillis,
     private val retryMs: Long = RETRY_MS,
+    /** Runs a save and its notice, so a save that finishes as the window closes still says so (the app's scope). */
+    private val saveScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     // Per phone: when its last auto-save started (a save in flight counts).
     private val last = ConcurrentHashMap<String, Long>()
@@ -48,19 +52,21 @@ class ReproAutoSave(
             // The stream ends or fails when the connection drops (a Reconnect, a replug, an adb restart) while the
             // window stays: watch again, a few seconds apart so an offline phone isn't asked in a tight loop.
             while (true) {
-                crashes(lines(serial)).catch { }.collect { crash -> onCrash(serial, crash, scope) }
+                crashes(lines(serial)).catch { }.collect { crash -> onCrash(serial, crash) }
                 delay(retryMs)
             }
         }
     }
 
-    private fun onCrash(serial: String, crash: CrashSeen, scope: CoroutineScope) {
+    private fun onCrash(serial: String, crash: CrashSeen) {
         if (!saves.isOpen(serial)) return
         val now = clock()
         val prior = last[serial]
         if (prior != null && now - prior < AUTO_SAVE_GAP_MS) return
         last[serial] = now
-        scope.launch {
+        // Not in the window's scope: the window closing mid-write (the crash often takes the app down with it) must
+        // not drop the notice for a repro that was written.
+        saveScope.launch {
             val what = if (crash.kind == CrashKind.Anr) "stopped responding" else "crashed"
             val saved = try {
                 saves.save(serial, "Saved on its own: ${crash.pkg} $what", include = null)
