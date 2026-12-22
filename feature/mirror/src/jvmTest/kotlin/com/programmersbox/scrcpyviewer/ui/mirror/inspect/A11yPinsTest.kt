@@ -167,4 +167,40 @@ class A11yPinsTest {
             assertEquals(1f, d.scale(1), 0.02f, "pin 1 doesn't pop again")
         }
     }
+
+    // Zoomed in, nodes off the view have no pin to show: it would stick to the edge and point at nothing.
+    @Test
+    fun pinsOfNodesOutsideTheViewAreHidden() {
+        checked()
+        val d = helpScene(600, 600) {
+            Box(Modifier.fillMaxSize()) {
+                A11yPins(
+                    state,
+                    rectOf = { Rect(it.left + 450f, it.top.toFloat(), it.right + 450f, it.bottom.toFloat()) },
+                    motion = false,
+                )
+            }
+        }
+        d.frames(3)
+        assertNotNull(d.tagged("$A11Y_PIN_TAG-1"), "node a is at 450..550")
+        assertNull(d.tagged("$A11Y_PIN_TAG-2"), "node b is at 650..680, off the view")
+        assertNull(d.tagged("$A11Y_PIN_TAG-3"))
+    }
+
+    @Test
+    fun aPartlyVisibleNodeKeepsItsPinInsideTheView() {
+        checked()
+        val d = helpScene(600, 600) {
+            Box(Modifier.fillMaxSize()) {
+                A11yPins(
+                    state,
+                    rectOf = { Rect(it.left + 560f, it.top.toFloat(), it.right + 560f, it.bottom.toFloat()) },
+                    motion = false,
+                )
+            }
+        }
+        d.frames(3)
+        val one = d.tagged("$A11Y_PIN_TAG-1")!!.boundsInRoot
+        assertTrue(one.right <= 600f, "clamped inside: $one")
+    }
 }

@@ -149,7 +149,7 @@ internal fun AccessibilitySegment(
         when {
             done == null && run !is A11yRun.Failed -> Note("Not checked yet.")
             done != null && done.issues.isEmpty() -> Note("No issues found")
-            done != null -> IssueList(done, done.issues.filter { filter == null || it.kind == filter }, expanded, motion) { a11y.expanded.value = if (expanded == it) null else it }
+            done != null -> IssueList(numbered(done, filter), expanded, motion) { a11y.expanded.value = if (expanded == it) null else it }
         }
         done?.let { d ->
             if (d.stale) Note("Screen rotated. Check again.")
@@ -184,6 +184,13 @@ internal fun AccessibilitySegment(
     }
 }
 
+/**
+ * The issues [filter] lets through, each with its number in the whole check, so a pin keeps its number whatever the
+ * filter. By position, not by lookup: two identical issues still get two numbers.
+ */
+internal fun numbered(done: A11yRun.Done, filter: IssueKind?): List<Pair<Int, A11yIssue>> =
+    done.issues.mapIndexed { i, issue -> (i + 1) to issue }.filter { filter == null || it.second.kind == filter }
+
 @Composable
 private fun Note(text: String) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -192,14 +199,12 @@ private fun Note(text: String) {
 }
 
 @Composable
-private fun IssueList(done: A11yRun.Done, shown: List<A11yIssue>, expanded: A11yIssue?, motion: Boolean, onClick: (A11yIssue) -> Unit) {
+private fun IssueList(shown: List<Pair<Int, A11yIssue>>, expanded: A11yIssue?, motion: Boolean, onClick: (A11yIssue) -> Unit) {
     Column(
         Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()).testTag(A11Y_LIST_TAG),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        shown.forEachIndexed { k, issue ->
-            // Numbered as in the whole check, so a pin keeps its number whatever the filter.
-            val number = done.issues.indexOf(issue) + 1
+        shown.forEachIndexed { k, (number, issue) ->
             IssueRow(number, issue, issue == expanded, motion, enterDelay = k * ROW_STAGGER_MS) { onClick(issue) }
         }
     }

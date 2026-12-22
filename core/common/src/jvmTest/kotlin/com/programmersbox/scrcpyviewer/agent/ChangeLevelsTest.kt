@@ -98,25 +98,25 @@ class ChangeLevelsTest {
 
     @Test
     fun broadcastDefaults() {
-        kotlin.test.assertEquals(ChangeLevel.Ask, AgentSettings().level(AgentSwitch.SendBroadcasts))
-        kotlin.test.assertEquals(ChangeLevel.Ask, AgentSettings(newToolLevel = ChangeLevel.Allow).level(AgentSwitch.SendBroadcasts))
-        kotlin.test.assertEquals(ChangeLevel.Off, AgentSettings(newToolLevel = ChangeLevel.Off).level(AgentSwitch.SendBroadcasts))
+        assertEquals(ChangeLevel.Ask, AgentSettings().level(AgentSwitch.SendBroadcasts))
+        assertEquals(ChangeLevel.Ask, AgentSettings(newToolLevel = ChangeLevel.Allow).level(AgentSwitch.SendBroadcasts))
+        assertEquals(ChangeLevel.Off, AgentSettings(newToolLevel = ChangeLevel.Off).level(AgentSwitch.SendBroadcasts))
     }
 
     @Test
     fun notificationAndActivityFollowNewToolLevel() {
         for (s in listOf(AgentSwitch.PostNotifications, AgentSwitch.StartActivities)) {
-            for (l in ChangeLevel.entries) kotlin.test.assertEquals(l, AgentSettings(newToolLevel = l).level(s), "$s at $l")
+            for (l in ChangeLevel.entries) assertEquals(l, AgentSettings(newToolLevel = l).level(s), "$s at $l")
         }
     }
 
     @Test
     fun sendGroupOnPhoneTab() {
-        kotlin.test.assertEquals(AgentTab.Phone, AgentGroup.Send.tab)
-        kotlin.test.assertEquals(
+        assertEquals(AgentTab.Phone, AgentGroup.Send.tab)
+        assertEquals(
             listOf(AgentSwitch.PostNotifications, AgentSwitch.SendBroadcasts, AgentSwitch.StartActivities),
             AgentSwitch.entries.filter { it.group == AgentGroup.Send },
         )
-        kotlin.test.assertEquals("send a broadcast to", AgentSwitch.SendBroadcasts.promptPhrase)
+        assertEquals("send a broadcast to", AgentSwitch.SendBroadcasts.promptPhrase)
     }
 }

@@ -76,7 +76,7 @@ class A11yStateTest {
         Bitmap().apply {
             allocN32Pixels(540, 1170)
             erase(0xFFFBFAF6.toInt())
-            erase(0xFFB5B3AA.toInt(), IRect.makeXYWH(0, 100, 162, 30))
+            erase(0xFFB5B3AA.toInt(), IRect.makeXYWH(0, 100, 100, 30))
         },
     )
 
@@ -164,10 +164,11 @@ class A11yStateTest {
         s.onScreenChanged(false)
         settle()
         assertEquals(2, src.calls)
+        // Freeze screen belongs to Layout: it doesn't pause this tool's own check.
         s.setFrozen(true)
         s.onScreenChanged(false)
         settle()
-        assertEquals(2, src.calls, "frozen")
+        assertEquals(3, src.calls, "frozen Layout doesn't pause the accessibility check")
     }
 
     @Test
@@ -262,5 +263,66 @@ class A11yStateTest {
         s.a11y.autoCheck.value = true
         s.setOn(InspectTool.Accessibility, false)
         assertEquals(false, s.a11y.autoCheck.value)
+    }
+
+    @Test
+    fun anErrorThatArrivesAfterOffIsIgnored() = runTest {
+        val late = object : TreeSource {
+            override suspend fun read(serial: String): ScreenTree {
+                // The phone's answer comes whatever the caller does.
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { delay(500) }
+                throw com.programmersbox.scrcpyviewer.inspect.TreeReadException("late failure")
+            }
+        }
+        val s = state(late)
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.check()
+        advanceTimeBy(100)
+        runCurrent()
+        s.setOn(InspectTool.Accessibility, false)
+        settle()
+        assertEquals(A11yRun.NotChecked, s.a11y.run.value, "no failure while the tool is off")
+    }
+
+    @Test
+    fun autoCheckKeepsItsGapAfterAManualCheck() = runTest {
+        val starts = mutableListOf<Long>()
+        val src = object : TreeSource {
+            override suspend fun read(serial: String): ScreenTree {
+                starts += testScheduler.currentTime
+                delay(500)
+                return tree
+            }
+        }
+        val s = state(src)
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.autoCheck.value = true
+        s.a11y.check()
+        advanceTimeBy(100)
+        runCurrent()
+        // The screen changes while the manual check runs; its automatic check must wait a second after it ends.
+        s.onScreenChanged(false)
+        settle()
+        assertEquals(2, starts.size, starts.toString())
+        assertTrue(starts[1] - (starts[0] + 500) >= 1_000, "gap after the manual check: $starts")
+    }
+
+    @Test
+    fun theFrameIsGrabbedBeforeTheTreeIsRead() = runTest {
+        val events = mutableListOf<String>()
+        val src = object : TreeSource {
+            override suspend fun read(serial: String): ScreenTree {
+                events += "read"
+                delay(500)
+                return tree
+            }
+        }
+        val s = state(src)
+        s.frameSource = { events += "frame"; halfFrame() }
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.check()
+        settle()
+        assertEquals(listOf("frame", "read"), events)
+        assertTrue(assertIs<A11yRun.Done>(s.a11y.run.value).issues.any { it.kind == IssueKind.Contrast })
     }
 }

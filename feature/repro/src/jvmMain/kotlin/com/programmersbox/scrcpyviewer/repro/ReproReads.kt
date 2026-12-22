@@ -16,6 +16,9 @@ import org.jetbrains.skia.Image
 /** Why a read at save was left out: the phone stopped answering. */
 const val REPRO_READ_TIMEOUT_TEXT = "The phone didn't answer in 10 s"
 
+/** [REPRO_READ_TIMEOUT_TEXT] for a read allowed [ms]. */
+fun reproReadTimeoutText(ms: Long): String = "The phone didn't answer in ${ms / 1_000} s"
+
 private const val READ_TIMEOUT_MS = 10_000L
 
 /** `-v epoch` lines start with seconds since the epoch: `  1734800000.123  1000  1001 I Tag: …`. */
@@ -35,10 +38,21 @@ class ReproReads(
     /** The screen's layout: the app's dumper, live when the companion's service is on. */
     private val dump: suspend (serial: String) -> String = { shell(it, uiDumpCommand()) },
 ) {
-    /** The phone's clock minus the computer's, in ms, measured at half the round trip of one `date` call. */
+    /**
+     * How long the log may take: three times a small read, because over Remote ADB a big `logcat -d` (a few MB) takes
+     * longer to arrive than `date` or a layout dump (30 s with the default).
+     */
+    val logcatTimeoutMs: Long get() = timeoutMs * 3
+
+    /**
+     * The phone's clock minus the computer's, in ms, measured at half the round trip of one `date` call. Old toybox
+     * `date` has no `%3N` (it prints the letters back), so then the whole seconds are used, centred in their second.
+     */
     suspend fun phoneOffsetMs(serial: String): Long? {
         val before = nowMs()
-        val phone = shell(serial, "date +%s%3N").trim().toLongOrNull() ?: return null
+        var phone = shell(serial, "date +%s%3N").trim().toLongOrNull()
+        if (phone == null) phone = shell(serial, "date +%s").trim().toLongOrNull()?.let { it * 1_000 + 500 }
+        if (phone == null) return null
         val after = nowMs()
         return phone - (before + after) / 2
     }
@@ -97,10 +111,10 @@ class ReproReads(
      * Runs [block] within the timeout. A read that times out or fails returns null and is named in [skipped], with
      * why, for the manifest.
      */
-    suspend fun <T> read(part: ReproPart, skipped: MutableMap<ReproPart, String>, block: suspend () -> T?): T? = try {
-        withTimeout(timeoutMs) { block() }
+    suspend fun <T> read(part: ReproPart, skipped: MutableMap<ReproPart, String>, limitMs: Long = timeoutMs, block: suspend () -> T?): T? = try {
+        withTimeout(limitMs) { block() }
     } catch (_: TimeoutCancellationException) {
-        skipped[part] = REPRO_READ_TIMEOUT_TEXT
+        skipped[part] = if (limitMs == timeoutMs) REPRO_READ_TIMEOUT_TEXT else reproReadTimeoutText(limitMs)
         null
     } catch (e: CancellationException) {
         throw e

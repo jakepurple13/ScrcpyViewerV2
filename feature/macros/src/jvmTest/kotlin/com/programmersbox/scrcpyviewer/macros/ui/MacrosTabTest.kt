@@ -111,6 +111,9 @@ class MacrosTabTest {
         assertTrue(squeezed.isEmpty(), "$width: squeezed ${squeezed.map { it.config.getOrNull(SemanticsProperties.Text) to it.size.width }}")
     }
 
+    private fun SceneDriver.byDescription(text: String) =
+        nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(text) == true }
+
     private fun SceneDriver.field(text: String) =
         nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.EditableText)?.text == text }
 
@@ -397,6 +400,18 @@ class MacrosTabTest {
             d.inside("Play", w)
             assertEquals(false, d.node("Play")!!.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Disabled) == null, "$w: Play disabled until filled")
             assertNotNull(d.node("Step 2"), "$w: the step's field")
+            // Typed text is masked until the eye is pressed.
+            fun field() = d.nodes().first { it.config.getOrNull(SemanticsProperties.EditableText) != null }
+            assertNotNull(field().config.getOrNull(SemanticsProperties.Password), "$w: masked")
+            d.click(assertNotNull(d.byDescription("Show text"), "$w: eye").boundsInRoot.center)
+            d.frames(30)
+            assertNotNull(d.byDescription("Hide text"), "$w: toggled")
+            // (The field's Password semantics flag stays set after the toggle in this Compose version, so only the eye's own state is checked.)
+            d.click(assertNotNull(d.byDescription("Hide text")).boundsInRoot.center)
+            d.frames(30)
+            assertNotNull(d.byDescription("Show text"), "$w: hidden again")
+            val eye = d.byDescription("Show text")!!.boundsInRoot
+            assertTrue(eye.left >= 0 && eye.right <= w, "$w: the eye is inside the window: $eye")
             d.notSqueezed(w)
             s.cancelAskText()
         }

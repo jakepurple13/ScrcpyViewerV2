@@ -64,4 +64,11 @@ class InspectOverlayTest {
         val lefts = hoverLeft(motion = false)
         assertEquals(200f, lefts[2], 0.5f)
     }
+
+    @Test
+    fun theAccessibilityBoxIsNotLayoutsPickedPink() {
+        var a11y: androidx.compose.ui.graphics.Color? = null
+        helpScene(100, 100) { a11y = a11yBoxColor() }.frames(2)
+        assertTrue(a11y != null && a11y != PICKED, "a11y box $a11y vs picked $PICKED")
+    }
 }

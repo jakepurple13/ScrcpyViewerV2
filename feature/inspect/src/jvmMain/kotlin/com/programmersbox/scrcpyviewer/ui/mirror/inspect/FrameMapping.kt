@@ -28,14 +28,26 @@ fun frameToTree(x: Int, y: Int, screenW: Int, screenH: Int, frameW: Int, frameH:
     return (x.toDouble() * w / frameW).roundToInt() to (y.toDouble() * h / frameH).roundToInt()
 }
 
-/** The whole frame's pixels as ARGB, or null when it was already released. */
-fun VideoFrame.grab(): Pixels? = use { it.toPixels() }
+/**
+ * The whole frame's pixels as ARGB, or null when it was already released. Only the raw byte copy runs inside the
+ * frame's lock, which the video decoder waits on; the per-pixel conversion runs after it.
+ */
+fun VideoFrame.grab(): Pixels? = use { it.readBgra() }?.toPixels()
 
-/** [this] bitmap's pixels as ARGB, or null when they can't be read. */
-fun Bitmap.toPixels(): Pixels? {
+/** A bitmap's pixels as BGRA bytes: one fast copy, converted later. */
+private class BgraBytes(val w: Int, val h: Int, val bytes: ByteArray)
+
+private fun Bitmap.readBgra(): BgraBytes? {
     val w = width
     val h = height
     val bytes = readPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL), w * 4, 0, 0) ?: return null
+    return BgraBytes(w, h, bytes)
+}
+
+/** [this] bitmap's pixels as ARGB, or null when they can't be read. */
+fun Bitmap.toPixels(): Pixels? = readBgra()?.toPixels()
+
+private fun BgraBytes.toPixels(): Pixels {
     return Pixels(w, h, IntArray(w * h) { i ->
         val o = i * 4
         (bytes[o + 3].toInt() and 0xFF shl 24) or (bytes[o + 2].toInt() and 0xFF shl 16) or

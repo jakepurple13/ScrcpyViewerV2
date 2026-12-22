@@ -1,8 +1,10 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.inspect
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 private const val SPLIT = "@@SVWR@@"
+private const val DISPLAY_CMD = "dumpsys display"
 private const val HOME_CMD = "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
 private const val APP_CMD = "dumpsys activity activities | grep ResumedActivity; echo $SPLIT; ps -A -o PID,NAME"
 private val PACKAGE = Regex("""[A-Za-z0-9_.]+""")
@@ -19,10 +21,14 @@ data class Sample(val batch: FrameBatch, val totalJiffies: Long?, val pidJiffies
  */
 class PerfProbe(private val shell: suspend (String) -> String) {
     private var home: String? = null
+    private var displayMs: Double? = null
+    private var displayRead = false
 
     /** The resumed app and its processes; null on the home screen, with nothing resumed, or for an odd package name. */
     suspend fun front(): Front? {
-        if (home.isNullOrEmpty()) home = runCatching { shell(HOME_CMD).trim().lines().last().substringBefore('/') }.getOrDefault("")
+        // Asked again while it is unknown: a failed or odd answer ("No activity found") is no launcher, and a launcher
+        // not known yet would be measured as an app.
+        if (home.isNullOrEmpty()) home = homePackage()
         val parts = shell(APP_CMD).split(SPLIT)
         val pkg = parseResumedPackage(parts[0])?.takeIf { it != home && PACKAGE.matches(it) } ?: return null
         return Front(pkg, parsePids(parts.getOrElse(1) { "" }, pkg))
@@ -39,7 +45,39 @@ class PerfProbe(private val shell: suspend (String) -> String) {
             val pid = line.substringBefore(' ').toIntOrNull() ?: return@mapNotNull null
             parsePidJiffies(line)?.let { pid to it }
         }.toMap()
-        return Sample(parseFramestats(parts[0], afterVsyncNs), total, pids)
+        var batch = parseFramestats(parts[0], afterVsyncNs)
+        // Android 10 and 11 print no interval: a 90 or 120 Hz phone must not be judged against 60 Hz.
+        if (!batch.measured) displayIntervalMs()?.let { batch = parseFramestats(parts[0], afterVsyncNs, it) }
+        return Sample(batch, total, pids)
+    }
+
+    /** The launcher's package, or "" when the lookup failed or its answer isn't a component. */
+    private suspend fun homePackage(): String {
+        val answer = try {
+            shell(HOME_CMD)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return ""
+        }
+        val component = answer.trim().lines().lastOrNull().orEmpty()
+        val pkg = component.substringBefore('/')
+        return if ('/' in component && PACKAGE.matches(pkg)) pkg else ""
+    }
+
+    /** The display's frame interval from `dumpsys display`, read once; null when it can't be read. */
+    private suspend fun displayIntervalMs(): Double? {
+        if (!displayRead) {
+            displayRead = true
+            displayMs = try {
+                parseRefreshIntervalMs(shell(DISPLAY_CMD))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return displayMs
     }
 
     /** [pkg]'s total PSS in MB, or null when meminfo lists no process. */

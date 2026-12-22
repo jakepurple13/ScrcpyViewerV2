@@ -7,9 +7,16 @@ import com.programmersbox.scrcpyviewer.inspect.TreeReadException
 import com.programmersbox.scrcpyviewer.inspect.TreeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** How long a step looks for its element before the macro stops. */
 const val FIND_TIMEOUT_MS = 5_000L
+
+/** Pause after a read that failed, before the next: a read that fails at once must not be retried in a tight loop. */
+private const val RETRY_PAUSE_MS = 250L
+
+/** A read gets at least this long even when little of the find window is left, so a short window can still succeed. */
+private const val MIN_READ_MS = 3_000L
 
 /** How a play ended. [Failed.step] is 1-based; [Failed.reason] is the whole message, step number included. */
 sealed interface PlayResult {
@@ -85,7 +92,8 @@ class MacroPlayer(
             }
             is WaitForText -> {
                 val timeout = step.timeout
-                readUntil(serial, timeout) { it.findText(step.text) }
+                val screen = display(serial)
+                readUntil(serial, timeout) { it.findText(step.text, screen) }
                     ?: throw StepFailed("“${step.text}” didn't show in ${(timeout + 999) / 1000} s")
             }
             is WaitFor -> delay(step.ms)
@@ -104,15 +112,19 @@ class MacroPlayer(
     }
 
     /**
-     * Reads the screen until [match] finds something, or until [timeoutMs] has passed since the first read began (a
-     * read already started finishes). When the last read failed, the failure names why.
+     * Reads the screen until [match] finds something, or until [timeoutMs] has passed since the first read began.
+     * A slow read is cut off at the deadline, but gets at least [MIN_READ_MS] so a layout dump that normally takes a
+     * second or two can still land in a short window: the find ends within [timeoutMs] plus that. After a failed
+     * read it pauses [RETRY_PAUSE_MS]. When the last read failed, the failure names why.
      */
     private suspend fun readUntil(serial: String, timeoutMs: Long, match: (ScreenTree) -> ScreenNode?): ScreenNode? {
         val start = clock()
         while (true) {
             var lastError: TreeReadException? = null
             try {
-                match(tree.read(serial))?.let { return it }
+                val limit = (timeoutMs - (clock() - start)).coerceAtLeast(MIN_READ_MS)
+                val read = withTimeoutOrNull(limit) { tree.read(serial) }
+                if (read == null) lastError = TreeReadException("the phone took too long to answer") else match(read)?.let { return it }
             } catch (e: TreeReadException) {
                 lastError = e
             }
@@ -120,6 +132,7 @@ class MacroPlayer(
                 if (lastError != null) throw StepFailed("couldn't read the screen (${lastError.reason})")
                 return null
             }
+            if (lastError != null) delay(RETRY_PAUSE_MS)
         }
     }
 }

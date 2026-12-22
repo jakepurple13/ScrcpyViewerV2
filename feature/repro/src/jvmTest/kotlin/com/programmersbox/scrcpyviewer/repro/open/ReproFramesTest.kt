@@ -41,4 +41,16 @@ class ReproFramesTest {
         assertEquals(1_900, frames.durationMs)
         assertEquals(19, frames.frameAt(60_000)!![0].toInt())
     }
+
+    @Test
+    fun cappedSaysWhetherTheCapCutTheVideo() = runBlocking {
+        val long = ReproFrames(java.nio.file.Path.of("x.mp4"), fps = 10, maxSeconds = 2, decode = { _, _, _ -> List(20) { byteArrayOf(0) } })
+        long.load()
+        assertTrue(long.capped)
+        val short = ReproFrames(java.nio.file.Path.of("x.mp4"), fps = 10, maxSeconds = 2, decode = { _, _, _ -> List(5) { byteArrayOf(0) } })
+        short.load()
+        assertEquals(false, short.capped)
+        assertEquals("2 min", shortenedLabel(120))
+        assertEquals("90 s", shortenedLabel(90))
+    }
 }

@@ -751,7 +751,7 @@ class SettingsViewModel(
     /** Read at each Start of network capture. */
     fun setBlockQuic(value: Boolean) = appSettings.update { it.copy(blockQuic = value) }
 
-    fun setRepro(value: com.programmersbox.scrcpyviewer.state.ReproSettings) = appSettings.update { it.copy(repro = value) }
+    fun setRepro(change: (com.programmersbox.scrcpyviewer.state.ReproSettings) -> com.programmersbox.scrcpyviewer.state.ReproSettings) = appSettings.update { it.copy(repro = change(it.repro)) }
 
     /** Read at each Start of network capture; applies only to emulators. */
     fun setEmulatorHostAccess(value: Boolean) = appSettings.update { it.copy(emulatorHostAccess = value) }

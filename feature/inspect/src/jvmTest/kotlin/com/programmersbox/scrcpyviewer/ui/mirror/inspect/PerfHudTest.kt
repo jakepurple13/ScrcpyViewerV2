@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.inspect
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -41,21 +42,24 @@ class PerfHudTest {
         Box(Modifier.fillMaxSize()) { Box(Modifier.size(viewWidth.dp, 400.dp)) { PerfHud(perf, motion) } }
     }.also { it.frames(2) }
 
-    // Unmerged: the clickable card merges its rows into its own node.
-    private fun SceneDriver.hud(): SemanticsNode? {
+    // Unmerged: a clickable merges its children into its own node.
+    private fun SceneDriver.tagged(tag: String): SemanticsNode? {
         val all = mutableListOf<SemanticsNode>()
         fun walk(n: SemanticsNode) {
             all += n
             n.children.forEach(::walk)
         }
         scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
-        return all.firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == PERF_HUD_TAG }
+        return all.firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
     }
+
+    private fun SceneDriver.hud() = tagged(PERF_HUD_TAG)
 
     private fun SceneDriver.width() = hud()!!.boundsInRoot.width
 
+    /** Clicks the HUD's handle, the one part of it that takes clicks. */
     private fun SceneDriver.clickHud() {
-        val c = hud()!!.boundsInRoot.center
+        val c = tagged(PERF_HUD_TOGGLE_TAG)!!.boundsInRoot.center
         scene.sendPointerEvent(PointerEventType.Press, c)
         scene.sendPointerEvent(PointerEventType.Release, c)
     }
@@ -104,5 +108,25 @@ class PerfHudTest {
     fun hudFitsANarrowView() {
         perf.hud.value = HudMode.Graph
         assertEquals(164f, scene(motion = false, viewWidth = 180).width(), 0.5f)
+    }
+
+    // The HUD's top sits over the phone's status bar: a click or pull-down there must reach the phone.
+    @Test
+    fun clicksOutsideTheHandlePassThroughToThePhone() {
+        var phoneClicks = 0
+        val d = helpScene(600, 400) {
+            Box(Modifier.fillMaxSize().clickable { phoneClicks++ }) { Box(Modifier.size(600.dp, 400.dp)) { PerfHud(perf, motion = false) } }
+        }.also { it.frames(2) }
+        val b = d.hud()!!.boundsInRoot
+        val top = androidx.compose.ui.geometry.Offset(b.center.x, b.top + 4f)
+        d.scene.sendPointerEvent(PointerEventType.Press, top)
+        d.scene.sendPointerEvent(PointerEventType.Release, top)
+        d.frames(1)
+        assertEquals(1, phoneClicks, "the phone gets the click")
+        assertEquals(HudMode.Compact, perf.hud.value, "the HUD didn't toggle")
+        d.clickHud()
+        d.frames(1)
+        assertEquals(HudMode.Graph, perf.hud.value, "the handle toggles")
+        assertEquals(1, phoneClicks, "and doesn't reach the phone")
     }
 }

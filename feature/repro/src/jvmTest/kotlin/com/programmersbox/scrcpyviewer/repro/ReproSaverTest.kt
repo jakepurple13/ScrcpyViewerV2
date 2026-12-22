@@ -92,4 +92,22 @@ class ReproSaverTest {
         assertTrue(saved.skipped.values.all { it.isNotBlank() }, saved.skipped.toString())
         assertEquals(setOf("manifest.json", "steps.json"), names(saved.file))
     }
+
+    @Test
+    fun aSlowLogcatStillMakesItIn() = runBlocking {
+        val slow = ReproReads({ _, cmd -> if (cmd.startsWith("logcat")) { kotlinx.coroutines.delay(150); "  1000.700  1  1 I T: hi\n" } else "1001000" }, { 1_001_000 }, timeoutMs = 80)
+        val s = ReproSaver(slow, dir, video = { _, _, _, _, out: Path -> out.writeText("mp4"); true }, appVersion = "1.0", now = { LocalDateTime.of(2026, 12, 21, 12, 33) })
+        val saved = s.saveDetailed("S", "Pixel 8", snap, setOf(ReproPart.Logcat), null, ReproSettings(), exchanges = null, screenshot = null)
+        assertEquals(setOf(ReproPart.Logcat), saved.parts, saved.skipped.toString())
+    }
+
+    @Test
+    fun aReadThatComesBackEmptyIsNamedNotSilentlyDropped() = runBlocking {
+        // The shell answers nothing: the layout and the device info read as null, and the file says so.
+        val s = ReproSaver(ReproReads({ _, _ -> "" }, { 0 }), dir, video = { _, _, _, _, out: Path -> out.writeText("mp4"); true }, appVersion = "1.0", now = { LocalDateTime.of(2026, 12, 21, 12, 34) })
+        val saved = s.saveDetailed("S", "Pixel 8", snap, setOf(ReproPart.Steps, ReproPart.Layout, ReproPart.Device), null, ReproSettings(), exchanges = null, screenshot = null)
+        assertEquals(setOf(ReproPart.Layout, ReproPart.Device), saved.skipped.keys)
+        val manifest = ZipFile(saved.file.toFile()).use { z -> z.getInputStream(z.getEntry("manifest.json")).readBytes().decodeToString() }
+        assertTrue("Layout" in manifest && "Device" in manifest, manifest)
+    }
 }

@@ -166,6 +166,9 @@ fun contrastIssue(node: ScreenNode, region: Pixels, heightPx: Int, densityDpi: I
     }
     val top = counts.values.sortedByDescending { it[0] }.take(2)
     if (top.size < 2 || (top[0][0] + top[1][0]).toDouble() / region.argb.size < TWO_COLOR_SHARE) return null
+    // Text across two backgrounds (a card's edge, a toggle's track) would report the backgrounds' contrast: when the
+    // left and right halves are mostly different colours there is no one background to judge the text against.
+    if (region.width >= 8 && dominantColor(region, 0, region.width / 2) != dominantColor(region, region.width / 2, region.width)) return null
     fun mean(s: IntArray) = ((s[1] / s[0]) shl 16) or ((s[2] / s[0]) shl 8) or (s[3] / s[0])
     val bg = mean(top[0])
     val fg = mean(top[1])
@@ -202,6 +205,19 @@ fun contrastIssue(node: ScreenNode, region: Pixels, heightPx: Int, densityDpi: I
         "“$text”: ${hex(fg)} on ${hex(bg)} is ${ratio(have)}:1. Text this size needs ${ratio(need)}:1.",
         "${if (lighten) "Lighten" else "Darken"} to ${hex(suggested)} or ${if (lighten) "lighter" else "darker"} (${ratio(reached)}:1).",
     )
+}
+
+/** The colour bucket (4 bits a channel) most of [region]'s columns [from] until [to] are in. */
+private fun dominantColor(region: Pixels, from: Int, to: Int): Int {
+    val counts = HashMap<Int, Int>()
+    for (row in 0 until region.height) {
+        for (col in from until to) {
+            val p = region.argb[row * region.width + col]
+            val key = (p shr 4 and 0xF) or (p shr 8 and 0xF0) or (p shr 12 and 0xF00)
+            counts[key] = (counts[key] ?: 0) + 1
+        }
+    }
+    return counts.maxByOrNull { it.value }?.key ?: -1
 }
 
 /** [fg] moved toward black (or white when [lighten]) in 2 % steps until it reaches [need] against [bg]. */

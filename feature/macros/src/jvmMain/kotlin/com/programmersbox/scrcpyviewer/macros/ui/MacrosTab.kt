@@ -5,6 +5,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -123,19 +127,14 @@ fun MacrosTab(
     val screen by state.screen.collectAsState()
     val scope = rememberCoroutineScope()
     var exporting by remember { mutableStateOf<Set<String>?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(message) {
-        if (message != null) {
-            delay(4_000)
-            message = null
-        }
-    }
+    val flash = remember(scope) { FlashMessage(scope) }
+    val message = flash.text
     val library = LibraryFiles(
         onImport = {
             scope.launch {
                 val path = files.chooseImportFile() ?: return@launch
                 val text = withContext(Dispatchers.IO) { runCatching { Files.readString(path) } }
-                text.onSuccess(state::beginImport).onFailure { message = "Couldn't read ${path.fileName}" }
+                text.onSuccess(state::beginImport).onFailure { flash.show("Couldn't read ${path.fileName}") }
             }
         },
         onExport = { ids -> exporting = ids },
@@ -152,8 +151,8 @@ fun MacrosTab(
                 scope.launch {
                     val path = files.chooseExportFile("macros.json") ?: return@launch
                     withContext(Dispatchers.IO) { runCatching { Files.writeString(path, json) } }
-                        .onSuccess { message = if (ids.size == 1) "Exported 1 macro" else "Exported ${ids.size} macros" }
-                        .onFailure { message = "Couldn't write ${path.fileName}" }
+                        .onSuccess { flash.show(if (ids.size == 1) "Exported 1 macro" else "Exported ${ids.size} macros") }
+                        .onFailure { flash.show("Couldn't write ${path.fileName}") }
                 }
             },
             onCancel = { exporting = null },
@@ -163,7 +162,7 @@ fun MacrosTab(
     import?.let { i ->
         ActionImportDialog(
             i, state::setImportChoice, state::setImportInclude,
-            onConfirm = { message = state.confirmImport() },
+            onConfirm = { state.confirmImport()?.let(flash::show) },
             onCancel = state::cancelImport,
         )
     }
@@ -495,9 +494,19 @@ private fun ColumnScope.AskText(state: MacrosState, s: MacrosScreen.AskText) {
     Title("Text for ${s.macro.name}")
     Sub("This macro left out what it types. What you enter here plays once and isn't saved.")
     val texts = remember(s) { mutableStateMapOf<Int, String>() }
+    // The text can be a password: hidden until the user asks to see it.
+    var shown by remember(s) { mutableStateOf(false) }
     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         s.steps.forEach { step ->
-            OutlinedTextField(texts[step].orEmpty(), { texts[step] = it }, Modifier.fillMaxWidth(), label = { Text("Step $step") }, singleLine = true)
+            OutlinedTextField(
+                texts[step].orEmpty(), { texts[step] = it }, Modifier.fillMaxWidth(), label = { Text("Step $step") }, singleLine = true,
+                visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { shown = !shown }) {
+                        Icon(if (shown) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, contentDescription = if (shown) "Hide text" else "Show text")
+                    }
+                },
+            )
         }
     }
     FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
