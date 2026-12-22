@@ -364,13 +364,20 @@ class AdbModule {
     fun screenDumper(live: LiveLayout, client: AdbClient): ScreenDumper = PreferLiveDumper(live, UiAutomatorDumper(client::shell))
 
     @Singleton
-    fun companionSetup(client: AdbClient, tools: BundledTools): CompanionSetup = InstallerCompanionSetup { serial ->
-        com.programmersbox.scrcpyviewer.capture.CompanionInstaller(
-            client, ShellRunner(client, serial), serial,
-            tools.companionApkOrNull ?: java.nio.file.Path.of("scrcpy-vwr-capture.apk"),
-            BuildInfo.COMPANION_VERSION_CODE.toInt(),
-        )
-    }
+    fun companionSetup(client: AdbClient, tools: BundledTools): CompanionSetup = InstallerCompanionSetup(
+        installer = { serial ->
+            com.programmersbox.scrcpyviewer.capture.CompanionInstaller(
+                client, ShellRunner(client, serial), serial,
+                tools.companionApkOrNull ?: java.nio.file.Path.of("scrcpy-vwr-capture.apk"),
+                BuildInfo.COMPANION_VERSION_CODE.toInt(),
+            )
+        },
+        hasLayoutService = { serial ->
+            com.programmersbox.scrcpyviewer.capture.listsLayoutService(
+                client.shell(serial, "dumpsys package ${com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE}"),
+            )
+        },
+    )
 
     /** The device selected on the Devices screen; Presets applies to it. Never an emulator still booting. */
     @Singleton(binds = [SelectedDevice::class])

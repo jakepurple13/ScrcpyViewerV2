@@ -49,6 +49,9 @@ private const val SHUTDOWN_TIMEOUT_MS = 2_000L
 /** How long [LiveLayout.reconnectSoon] waits after a snapshot before probing: uiautomator unbinds our service while it reads. */
 const val LIVE_RECONNECT_DELAY_MS = 1_000L
 
+/** Turn on checks this often whether the service it just turned on answers. */
+internal const val LIVE_TURN_ON_POLL_MS = 100L
+
 class LiveLayout(
     private val adb: LiveLayoutAdb,
     private val scope: CoroutineScope,
@@ -61,7 +64,8 @@ class LiveLayout(
     private val helloTimeoutMs: Long = LIVE_HELLO_TIMEOUT_MS,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
-    private class Conn(val serial: String, val port: Int, val socket: Socket) {
+    /** [gen] is the phone's close() count when it opened: a close since then means it was closed on purpose. */
+    private class Conn(val serial: String, val port: Int, val socket: Socket, val gen: Long) {
         /** True on the phone's Hello, false when the connection ends first (no service: adb closes at once). */
         val hello = CompletableDeferred<Boolean>()
         val pending = ConcurrentHashMap<Long, CompletableDeferred<LayoutMessage?>>()
@@ -81,6 +85,11 @@ class LiveLayout(
 
     /** Phones whose connection was lost while current; [reconnectSoon] brings them back. Not ones closed on purpose. */
     private val lost: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Tests only: runs inside drop() between taking the connection out and marking it lost. */
+    @Volatile internal var closeRaceHook: (() -> Unit)? = null
+
+    internal fun isLost(serial: String): Boolean = serial in lost
     private val _states = MutableStateFlow<Map<String, LiveState>>(emptyMap())
     val states: StateFlow<Map<String, LiveState>> = _states.asStateFlow()
 
@@ -123,7 +132,7 @@ class LiveLayout(
         val opened = java.util.concurrent.atomic.AtomicReference<Socket?>()
         val conn = try {
             val socket = withContext(Dispatchers.IO) { runCatching { connect(port) }.getOrNull()?.also(opened::set) }
-            socket?.let { Conn(serial, port, it) }
+            socket?.let { Conn(serial, port, it, gen) }
         } finally {
             if (opened.get() == null || kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isCancelled == true) {
                 runCatching { opened.get()?.close() }
@@ -233,6 +242,9 @@ class LiveLayout(
     private suspend fun turnOnSteps(serial: String): LiveState {
         if (probe(serial)) return state(serial)
         setState(serial, LiveState.TurningOn)
+        // A close() from here on (unplugged, turned off) ends this turn on Off, instead of a wait that ends Blocked.
+        val gen = generations[serial] ?: 0L
+        val closed = { (generations[serial] ?: 0L) != gen }
         when (companion?.status(serial)) {
             CompanionLayoutStatus.Missing -> return LiveState.NoCompanion.also { setState(serial, it) }
             CompanionLayoutStatus.Outdated -> return LiveState.Outdated.also { setState(serial, it) }
@@ -241,12 +253,14 @@ class LiveLayout(
         val current = adb.shell(serial, "settings get secure enabled_accessibility_services").trim()
         // Not a service list (an error line): writing it back would lose the user's services.
         val updated = withLayoutService(current) ?: return LiveState.Blocked.also { setState(serial, it) }
+        if (closed()) return LiveState.Off.also { setState(serial, it) }
         adb.shell(serial, "settings put secure enabled_accessibility_services '$updated'")
         adb.shell(serial, "settings put secure accessibility_enabled 1")
         val on = withTimeoutOrNull(helloTimeoutMs) {
-            while (!probe(serial)) delay(500)
-            true
+            while (!closed() && !probe(serial)) delay(LIVE_TURN_ON_POLL_MS)
+            !closed()
         } == true
+        if (closed()) return LiveState.Off.also { setState(serial, it) }
         return if (on) state(serial) else LiveState.Blocked.also { setState(serial, it) }
     }
 
@@ -345,7 +359,10 @@ class LiveLayout(
         conn.hello.complete(false)
         conn.pending.values.forEach { it.complete(null) }
         if (conns.remove(conn.serial, conn)) {
-            lost.add(conn.serial)
+            closeRaceHook?.invoke()
+            // A close() since the connection opened means it was closed on purpose: never reconnect it.
+            // Checked and marked under close()'s lock, so a close() can't slip between the two.
+            synchronized(gate) { if ((generations[conn.serial] ?: 0L) == conn.gen) lost.add(conn.serial) }
             setState(conn.serial, LiveState.Off)
         }
         scope.launch { adb.removeForward(conn.serial, conn.port) }

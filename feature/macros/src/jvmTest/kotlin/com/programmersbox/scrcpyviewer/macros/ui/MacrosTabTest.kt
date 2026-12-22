@@ -134,6 +134,12 @@ class MacrosTabTest {
     }
 
     @Test
+    @com.programmersbox.scrcpyviewer.Flaky(
+        reason = "The same race as playingListFollowsTheCurrentStep: the recorder adds steps on Dispatchers.Default while " +
+            "the test thread renders the scene, and Compose threw IllegalArgumentException inside until's frames on " +
+            "Linux CI (run 51169679893, PR #232). The waits are already on the scene, not the state",
+        retries = 1,
+    )
     fun recordingAtEveryWidth() {
         for (w in widths) {
             val s = state()

@@ -32,6 +32,12 @@ class LiveLayoutTest {
         phone.close()
     }
 
+    private suspend fun measureMs(block: suspend () -> Unit): Long {
+        val start = System.nanoTime()
+        block()
+        return (System.nanoTime() - start) / 1_000_000
+    }
+
     private fun timed(block: suspend () -> Unit): Long {
         val start = System.nanoTime()
         runBlocking { block() }
@@ -201,6 +207,31 @@ class LiveLayoutTest {
         assertNull(l.dump("S"))
         assertTrue((System.nanoTime() - start) / 1_000_000 < 100, "the next read goes straight to the fallback")
         assertEquals(1, phone.dumps.size)
+    }
+
+    @Test
+    fun aCloseDuringTurnOnEndsOffNotBlocked(): Unit = runBlocking {
+        // The phone leaves (or live is turned off) while turn on waits for the service: Off, not "didn't allow it".
+        phone.shellAnswer = { "" }
+        val l = live()
+        val result = async { l.turnOn("S") }
+        withTimeout(2_000) { while (phone.shells.none { it.startsWith("settings put") }) kotlinx.coroutines.delay(10) }
+        l.close("S")
+        val ms = measureMs { assertEquals(LiveState.Off, result.await()) }
+        assertTrue(ms < 1_000, "stops at once: $ms ms")
+        assertEquals(LiveState.Off, l.state("S"))
+    }
+
+    @Test
+    fun aCloseBetweenTheReadAndTheDropForgetsThePhone() {
+        // drop() from the read loop and close() race: a phone closed on purpose must never stay marked lost.
+        val l = live()
+        runBlocking { assertTrue(l.probe("S")) }
+        l.closeRaceHook = { l.close("S") }
+        phone.drop()
+        runBlocking { withTimeout(2_000) { while (l.state("S") != LiveState.Off) kotlinx.coroutines.delay(10) } }
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.delay(100) }
+        assertFalse(l.isLost("S"), "closed on purpose: no reconnect")
     }
 
     @Test
