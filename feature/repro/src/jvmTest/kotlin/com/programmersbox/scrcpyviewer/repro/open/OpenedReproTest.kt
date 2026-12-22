@@ -113,7 +113,7 @@ class OpenedReproTest {
     private fun crafted(segments: List<String>, entries: Map<String, ByteArray>): Path {
         val f = dir.resolve("crafted.vwrrepro")
         ZipOutputStream(f.outputStream()).use { z ->
-            val manifest = """{"version":1,"appVersion":"1.0","savedAtMs":1,"startMs":0,"endMs":1000,"segments":[${segments.joinToString(",") { "\"$it\"" }}]}"""
+            val manifest = """{"version":1,"appVersion":"1.0","savedAtMs":1,"startMs":0,"endMs":1000,"segments":[${segments.joinToString(",") { kotlinx.serialization.json.JsonPrimitive(it).toString() }}]}"""
             z.putNextEntry(ZipEntry("manifest.json")); z.write(manifest.encodeToByteArray()); z.closeEntry()
             entries.forEach { (n, b) -> z.putNextEntry(ZipEntry(n)); z.write(b); z.closeEntry() }
         }
