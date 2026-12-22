@@ -2475,6 +2475,45 @@ class NarrowWidthsTest {
     }
 
     @Test
+    fun `Inspect - live layout chip and sheet at every sheet width`() {
+        val tree = com.programmersbox.scrcpyviewer.inspect.ScreenTree(emptyList())
+        val source = object : com.programmersbox.scrcpyviewer.inspect.TreeSource {
+            override suspend fun read(serial: String) = tree
+        }
+        for (width in listOf(280, 340, 420, 600)) onEdt {
+            val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+            try {
+                val fake = com.programmersbox.scrcpyviewer.ui.mirror.inspect.live.FakeLiveControl()
+                val live = com.programmersbox.scrcpyviewer.ui.mirror.inspect.live.LiveLayoutState(fake, scope)
+                val state = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState(
+                    "s", source, scope, shell = { "Physical density: 480" }, deviceName = { "Pixel 8" }, live = live,
+                )
+                state.setOn(com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Layout, true)
+                live.openSheet()
+                kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(5_000) { while (live.sheet.value == null) kotlinx.coroutines.delay(10) } }
+                val offer = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    offer.frames(5)
+                    check(offer, "Turn on", width, "Make it live sheet at $width")
+                } finally {
+                    offer.scene.close()
+                }
+                fake.state.value = com.programmersbox.scrcpyviewer.inspect.live.LiveState.On(28, 3)
+                kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(5_000) { while (live.sheet.value != null) kotlinx.coroutines.delay(10) } }
+                val on = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    on.frames(5)
+                    check(on, "Live", width, "Live chip at $width")
+                } finally {
+                    on.scene.close()
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
     fun `Inspect - Layout off and on at every sheet width`() {
         val add = com.programmersbox.scrcpyviewer.inspect.ScreenNode(
             "android.widget.Button", "com.trailhead:id/add_to_cart_0", "Add", null,

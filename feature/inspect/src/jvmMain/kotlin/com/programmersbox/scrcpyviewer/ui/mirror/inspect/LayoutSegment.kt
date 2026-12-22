@@ -74,14 +74,29 @@ internal fun LayoutSegment(state: InspectState, sheetWidth: Dp, motion: Boolean,
     val picked by state.picked.collectAsState()
     val hovered by state.hovered.collectAsState()
     val dpi by state.densityDpi.collectAsState()
+    val lastReadAt by state.lastReadAt.collectAsState()
+    val liveOn = state.live?.control?.state?.collectAsState()?.value is com.programmersbox.scrcpyviewer.inspect.live.LiveState.On
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        state.live?.let { live ->
+            // Where the tree comes from, then "Make it live" and the hint, above everything else.
+            Column {
+                com.programmersbox.scrcpyviewer.ui.mirror.inspect.live.LiveSourceRow(live, read, lastReadAt, motion)
+                com.programmersbox.scrcpyviewer.ui.mirror.inspect.live.LiveSheetCard(live, state.deviceName(), motion)
+                com.programmersbox.scrcpyviewer.ui.mirror.inspect.live.LiveHintCard(live, motion)
+            }
+        }
         Row(Modifier.clickable { state.setFrozen(!frozen) }, verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = frozen, onCheckedChange = { state.setFrozen(it) })
             Text("Freeze screen", style = MaterialTheme.typography.bodyMedium)
         }
         Text(
-            "Hover the phone to see what's under the pointer. Click to pick. Reads the view and Compose tree with " +
-                "uiautomator; Compose test tags show as IDs.",
+            if (liveOn) {
+                "Hover the phone to see what's under the pointer. Click to pick. Reads the view and Compose tree live " +
+                    "through Scrcpy Vwr Capture; Compose test tags show as IDs."
+            } else {
+                "Hover the phone to see what's under the pointer. Click to pick. Reads the view and Compose tree with " +
+                    "uiautomator; Compose test tags show as IDs."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

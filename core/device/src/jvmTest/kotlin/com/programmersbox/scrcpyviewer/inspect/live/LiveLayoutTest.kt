@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -35,6 +36,72 @@ class LiveLayoutTest {
         val start = System.nanoTime()
         runBlocking { block() }
         return (System.nanoTime() - start) / 1_000_000
+    }
+
+    @Test
+    fun resendingHelloCarriesTheNewDisconnectChoice(): Unit = runBlocking {
+        var off = true
+        val l = LiveLayout(phone, scope, { "Mac" }, { off }, "1.35.0")
+        assertTrue(l.probe("S"))
+        off = false
+        assertTrue(l.sendOffOnDisconnect("S"))
+        withTimeout(2_000) { while (phone.hellos.size < 2) kotlinx.coroutines.delay(10) }
+        assertEquals(false, phone.hellos.last().offOnDisconnect)
+        assertEquals(2, phone.hellos.size)
+        assertIs<LiveState.On>(l.state("S"))
+    }
+
+    @Test
+    fun resendingHelloWhenNotConnectedIsFalse(): Unit = runBlocking {
+        assertFalse(live().sendOffOnDisconnect("S"))
+        assertTrue(phone.hellos.isEmpty())
+    }
+
+    @Test
+    fun probeSoonWaitsTenSecondsBetweenProbes(): Unit = runBlocking {
+        phone.sayHello = false
+        var now = 0L
+        val l = LiveLayout(phone, scope, { "Mac" }, { true }, "1.35.0", clock = { now })
+        assertFalse(l.probeSoon("S"))
+        assertEquals(1, phone.forwards.size)
+        now = 9_999
+        assertFalse(l.probeSoon("S"))
+        assertEquals(1, phone.forwards.size, "no probe inside the gap")
+        now = LIVE_PROBE_GAP_MS
+        assertFalse(l.probeSoon("S"))
+        assertEquals(2, phone.forwards.size)
+    }
+
+    @Test
+    fun probeSoonIsTrueAtOnceWhenOn(): Unit = runBlocking {
+        val l = live()
+        assertTrue(l.probe("S"))
+        assertTrue(l.probeSoon("S"))
+        assertEquals(1, phone.forwards.size)
+    }
+
+    @Test
+    fun aCancelledTurnOnLeavesALiveConnectionOn(): Unit = runBlocking {
+        // Another window connected while this one's turn on was still waiting: cancelling it must not mark the phone Off.
+        phone.sayHello = false
+        val l = live()
+        val turning = launch(Dispatchers.IO) { l.turnOn("S") }
+        withTimeout(2_000) { while (l.state("S") != LiveState.TurningOn) kotlinx.coroutines.delay(10) }
+        phone.sayHello = true
+        assertTrue(l.probe("S"))
+        turning.cancel()
+        turning.join()
+        assertIs<LiveState.On>(l.state("S"))
+        assertEquals(FakeLayoutPhone.XML, l.dump("S"))
+    }
+
+    @Test
+    fun probeOfAConnectedPhoneRestoresAStaleOffState(): Unit = runBlocking {
+        val l = live()
+        assertTrue(l.probe("S"))
+        l.setState("S", LiveState.Off)
+        assertTrue(l.probe("S"))
+        assertIs<LiveState.On>(l.state("S"))
     }
 
     @Test

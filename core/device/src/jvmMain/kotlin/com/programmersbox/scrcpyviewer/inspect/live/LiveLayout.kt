@@ -35,6 +35,9 @@ const val LIVE_READ_TIMEOUT_MS = 3_000L
 /** How long the phone has to say Hello on a new connection. */
 const val LIVE_HELLO_TIMEOUT_MS = 3_000L
 
+/** [LiveLayout.probeSoon] probes a phone at most this often. */
+const val LIVE_PROBE_GAP_MS = 10_000L
+
 /** How long quitting waits for adb to remove the forwards. */
 private const val SHUTDOWN_TIMEOUT_MS = 2_000L
 
@@ -53,6 +56,7 @@ class LiveLayout(
     private val connect: (port: Int) -> Socket = { Socket(InetAddress.getLoopbackAddress(), it) },
     private val readTimeoutMs: Long = LIVE_READ_TIMEOUT_MS,
     private val helloTimeoutMs: Long = LIVE_HELLO_TIMEOUT_MS,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private class Conn(val serial: String, val port: Int, val socket: Socket) {
         /** True on the phone's Hello, false when the connection ends first (no service: adb closes at once). */
@@ -66,6 +70,7 @@ class LiveLayout(
     private val locks = ConcurrentHashMap<String, Mutex>()
     private val changeFlows = ConcurrentHashMap<String, MutableSharedFlow<Long>>()
     private val ids = AtomicLong()
+    private val lastProbe = ConcurrentHashMap<String, Long>()
     private val _states = MutableStateFlow<Map<String, LiveState>>(emptyMap())
     val states: StateFlow<Map<String, LiveState>> = _states.asStateFlow()
 
@@ -82,7 +87,13 @@ class LiveLayout(
 
     /** Connects to [serial]'s service if it's on: true (state On) when it answers Hello in time. */
     suspend fun probe(serial: String): Boolean = locks.getOrPut(serial) { Mutex() }.withLock {
-        conns[serial]?.let { if (!it.closed.get()) return@withLock true }
+        conns[serial]?.let {
+            if (!it.closed.get()) {
+                // Connected: a state another caller left behind (a cancelled turn on) is put right.
+                if (state(serial) !is LiveState.On) setState(serial, LiveState.On(lastReadMs = null, reads = 0))
+                return@withLock true
+            }
+        }
         // Any app can hold the socket name while our service is off: only trust it when the phone lists our service.
         val listed = runCatching { adb.shell(serial, "settings get secure enabled_accessibility_services") }.getOrNull()
         if (!hasLayoutService(listed)) return@withLock false
@@ -109,6 +120,26 @@ class LiveLayout(
             drop(conn)
         }
         ok
+    }
+
+    /**
+     * True at once when [serial] is On; otherwise probes, at most once per [LIVE_PROBE_GAP_MS] per phone (Inspect
+     * opening, a mirror window opening), and false inside the gap.
+     */
+    suspend fun probeSoon(serial: String): Boolean {
+        if (state(serial) is LiveState.On && conns[serial]?.closed?.get() == false) return true
+        val now = clock()
+        val last = lastProbe[serial]
+        if (last != null && now - last < LIVE_PROBE_GAP_MS) return false
+        lastProbe[serial] = now
+        return probe(serial)
+    }
+
+    /** Sends [serial]'s phone a fresh Hello, so a changed "turn off when this phone disconnects" reaches it. */
+    suspend fun sendOffOnDisconnect(serial: String): Boolean {
+        val conn = conns[serial]?.takeUnless { it.closed.get() } ?: return false
+        val name = withContext(Dispatchers.IO) { computer() }
+        return write(conn, LayoutMessage.Hello(appVersion, name, offOnDisconnect()))
     }
 
     /** [serial]'s screen from live layout, or null: not on, a failed read, no answer in time, a lost connection. */
@@ -147,7 +178,8 @@ class LiveLayout(
     suspend fun turnOn(serial: String): LiveState = try {
         turnOnSteps(serial)
     } catch (e: CancellationException) {
-        setState(serial, LiveState.Off)
+        // Another caller may have connected meanwhile: only a phone with no live connection goes Off.
+        if (conns[serial]?.closed?.get() != false) setState(serial, LiveState.Off)
         throw e
     } catch (_: Exception) {
         // The phone left or adb failed mid-way: nothing is turning on any more.

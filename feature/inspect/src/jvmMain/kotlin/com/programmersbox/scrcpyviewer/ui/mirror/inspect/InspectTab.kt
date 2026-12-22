@@ -121,7 +121,12 @@ fun InspectTab(
         val words = COPY.getValue(segment)
         val toolOn = segment in on
         val autoCheck by state.a11y.autoCheck.collectAsState()
-        val statusOn = if (segment == InspectTool.Accessibility && autoCheck) "On. Checks again when the screen changes." else words.statusOn
+        val liveOn = state.live?.control?.state?.collectAsState()?.value is com.programmersbox.scrcpyviewer.inspect.live.LiveState.On
+        val statusOn = when {
+            segment == InspectTool.Accessibility && autoCheck -> "On. Checks again when the screen changes."
+            segment == InspectTool.Layout && liveOn -> "On. Updates as the screen changes."
+            else -> words.statusOn
+        }
         ToolHeader(words.title, if (toolOn) statusOn else STATUS_OFF, toolOn) { state.setOn(segment, it) }
         when {
             !toolOn -> OffCard(segment, words) { state.setOn(segment, true) }

@@ -112,6 +112,7 @@ kotlin {
             implementation(project(":feature:bugreport", "testOutput"))
             implementation(project(":feature:shots", "testOutput"))
             implementation(project(":feature:network", "testOutput"))
+            implementation(project(":feature:inspect", "testOutput"))
             implementation(project(":feature:actions", "testOutput"))
             implementation(project(":feature:devices", "testOutput"))
             implementation(project(":feature:mirror", "testOutput"))

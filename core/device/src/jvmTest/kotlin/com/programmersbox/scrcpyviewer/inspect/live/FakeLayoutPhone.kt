@@ -24,6 +24,7 @@ class FakeLayoutPhone(
     val hellos = CopyOnWriteArrayList<LayoutMessage.Hello>()
     val dumps = CopyOnWriteArrayList<LayoutMessage.Dump>()
     val shells = CopyOnWriteArrayList<String>()
+    val forwards = CopyOnWriteArrayList<String>()
     val removed = CopyOnWriteArrayList<Int>()
     val sockets = CopyOnWriteArrayList<Socket>()
     /** By default the phone lists our service as enabled, as a phone with live layout on does. */
@@ -76,7 +77,7 @@ class FakeLayoutPhone(
     fun drop() = sockets.forEach { runCatching { it.close() } }
 
     override suspend fun shell(serial: String, cmd: String): String = shellAnswer(cmd).also { shells += cmd }
-    override suspend fun forward(serial: String, socket: String): Int? = server.localPort
+    override suspend fun forward(serial: String, socket: String): Int? = server.localPort.also { forwards += serial }
     override suspend fun removeForward(serial: String, port: Int) {
         removed += port
     }

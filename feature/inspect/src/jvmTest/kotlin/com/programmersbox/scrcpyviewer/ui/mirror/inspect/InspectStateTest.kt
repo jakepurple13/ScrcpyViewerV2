@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 
@@ -51,6 +52,146 @@ class InspectStateTest {
 
     private fun TestScope.state(src: TreeSource, shell: suspend (String) -> String = { "" }) =
         InspectState("s", src, backgroundScope, shell, clock = { testScheduler.currentTime })
+
+    private val live = com.programmersbox.scrcpyviewer.ui.mirror.inspect.live.FakeLiveControl()
+
+    private fun TestScope.liveState(src: TreeSource): Pair<InspectState, com.programmersbox.scrcpyviewer.ui.mirror.inspect.live.LiveLayoutState> {
+        val l = com.programmersbox.scrcpyviewer.ui.mirror.inspect.live.LiveLayoutState(live, backgroundScope)
+        val s = InspectState(
+            "s", src, backgroundScope, { "" }, clock = { testScheduler.currentTime }, wallClock = { testScheduler.currentTime },
+            live = l,
+        )
+        return s to l
+    }
+
+    private val on = com.programmersbox.scrcpyviewer.inspect.live.LiveState.On(10, 1)
+
+    @Test
+    fun liveChangesTriggerReadsWithoutTheOneSecondGap() = runTest {
+        live.state.value = on
+        val src = FakeSource(readMs = 50, tree = tree)
+        val (s, _) = liveState(src)
+        s.setOn(InspectTool.Layout, true)
+        advanceTimeBy(100); runCurrent()
+        assertEquals(1, src.calls)
+        live.changeFlow.emit(1)
+        advanceTimeBy(300); runCurrent() // t = 400: debounced 100 ms, read 200..250
+        assertEquals(2, src.calls)
+        live.changeFlow.emit(2)
+        advanceTimeBy(300); runCurrent() // t = 700: a 1 s gap would hold this read until 1250
+        assertEquals(3, src.calls)
+    }
+
+    @Test
+    fun changesAreDebouncedAndFrozenStopsThem() = runTest {
+        live.state.value = on
+        val src = FakeSource(readMs = 50, tree = tree)
+        val (s, _) = liveState(src)
+        s.setOn(InspectTool.Layout, true)
+        advanceTimeBy(100); runCurrent()
+        repeat(5) { live.changeFlow.emit(it.toLong()); advanceTimeBy(10) }
+        advanceTimeBy(500); runCurrent()
+        // Sampled every 100 ms: five notices in 50 ms read once or twice, never five times.
+        assertTrue(src.calls in 2..3, "five changes: ${src.calls - 1} reads")
+        val beforeFreeze = src.calls
+        s.setFrozen(true)
+        live.changeFlow.emit(9)
+        advanceTimeBy(500); runCurrent()
+        assertEquals(beforeFreeze, src.calls)
+    }
+
+    @Test
+    fun mirrorFrameChangesDontReadWhileLive() = runTest {
+        live.state.value = on
+        val src = FakeSource(readMs = 50, tree = tree)
+        val (s, _) = liveState(src)
+        s.setOn(InspectTool.Layout, true)
+        settle()
+        repeat(3) { s.onScreenChanged(false) }
+        settle()
+        assertEquals(1, src.calls)
+    }
+
+    @Test
+    fun droppingToOffReturnsToTheOneSecondGap() = runTest {
+        live.state.value = on
+        val src = FakeSource(readMs = 50, tree = tree)
+        val (s, _) = liveState(src)
+        s.setOn(InspectTool.Layout, true)
+        advanceTimeBy(100); runCurrent()
+        live.state.value = com.programmersbox.scrcpyviewer.inspect.live.LiveState.Off; runCurrent()
+        s.onScreenChanged(false)
+        advanceTimeBy(500); runCurrent() // t = 600: inside the second after the read ended at 50
+        assertEquals(1, src.calls)
+        advanceTimeBy(600); runCurrent()
+        assertEquals(2, src.calls)
+        live.changeFlow.emit(1)
+        settle()
+        assertEquals(2, src.calls, "no notices once off")
+    }
+
+    @Test
+    fun aScreenThatNeverStopsStillGetsReads() = runTest {
+        // The phone sends a notice at most every 100 ms: a steady stream must still read, not wait for quiet.
+        live.state.value = on
+        val src = FakeSource(readMs = 30, tree = tree)
+        val (s, _) = liveState(src)
+        s.setOn(InspectTool.Layout, true)
+        advanceTimeBy(100); runCurrent()
+        // 90 ms apart: the phone's 100 ms gap plus adb jitter either way.
+        repeat(22) { live.changeFlow.emit(it.toLong()); advanceTimeBy(90); runCurrent() }
+        assertTrue(src.calls >= 10, "reads during 2 s of notices: ${src.calls}")
+    }
+
+    @Test
+    fun goingLiveReadsAtOnce() = runTest {
+        val src = FakeSource(readMs = 50, tree = tree)
+        val (s, _) = liveState(src)
+        s.setOn(InspectTool.Layout, true)
+        advanceTimeBy(100); runCurrent()
+        assertEquals(1, src.calls)
+        live.state.value = on; runCurrent()
+        advanceTimeBy(200); runCurrent()
+        assertEquals(2, src.calls, "the snapshot tree is replaced without waiting for a change")
+    }
+
+    @Test
+    fun turningLayoutOffClosesTheCardAndMenu() = runTest {
+        val (s, l) = liveState(FakeSource(tree = tree))
+        s.setOn(InspectTool.Layout, true)
+        l.openSheet(); runCurrent()
+        l.menuOpen.value = true
+        s.setOn(InspectTool.Layout, false); runCurrent()
+        assertNull(l.sheet.value)
+        assertEquals(false, l.menuOpen.value)
+    }
+
+    @Test
+    fun turningLayoutOnProbes() = runTest {
+        val (s, _) = liveState(FakeSource(tree = tree))
+        s.setOn(InspectTool.Layout, true)
+        settle()
+        assertEquals(1, live.probeSoons)
+    }
+
+    @Test
+    fun anAnimatingSnapshotFailureReachesTheHint() = runTest {
+        val src = FakeSource(results = ArrayDeque(listOf(TreeReadException("ERROR: could not get idle state."))), tree = tree)
+        val (s, l) = liveState(src)
+        s.setOn(InspectTool.Layout, true)
+        settle()
+        assertTrue(l.hintShown.value)
+    }
+
+    @Test
+    fun lastReadAtIsSetAfterEachRead() = runTest {
+        val src = FakeSource(readMs = 50, tree = tree)
+        val (s, _) = liveState(src)
+        assertEquals(null, s.lastReadAt.value)
+        s.setOn(InspectTool.Layout, true)
+        advanceTimeBy(100); runCurrent()
+        assertEquals(50L, s.lastReadAt.value)
+    }
 
     @Test
     fun turningOnReadsOnce() = runTest {
