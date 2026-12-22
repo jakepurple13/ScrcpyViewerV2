@@ -1,0 +1,166 @@
+package com.programmersbox.scrcpyviewer.inspect.live
+
+import com.programmersbox.scrcpyviewer.capture.protocol.LAYOUT_SOCKET
+import com.programmersbox.scrcpyviewer.capture.protocol.LayoutMessage
+import com.programmersbox.scrcpyviewer.capture.protocol.readLayout
+import com.programmersbox.scrcpyviewer.capture.protocol.writeLayout
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.net.InetAddress
+import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+/** The longest a read waits on live layout before the caller falls back to `uiautomator dump`. */
+const val LIVE_READ_TIMEOUT_MS = 3_000L
+
+/** How long the phone has to say Hello on a new connection. */
+const val LIVE_HELLO_TIMEOUT_MS = 3_000L
+
+/**
+ * The companion's live layout service, one connection per phone (adb forward to `scrcpyvwr_layout`), kept for as long
+ * as adb sees the phone. Reads are matched to answers by id, so readers on one phone never get each other's screens.
+ * Every failure here gives null and the caller reads the old way.
+ */
+class LiveLayout(
+    private val adb: LiveLayoutAdb,
+    private val scope: CoroutineScope,
+    private val computer: () -> String,
+    private val offOnDisconnect: () -> Boolean,
+    private val appVersion: String,
+    private val connect: (port: Int) -> Socket = { Socket(InetAddress.getLoopbackAddress(), it) },
+    private val readTimeoutMs: Long = LIVE_READ_TIMEOUT_MS,
+    private val helloTimeoutMs: Long = LIVE_HELLO_TIMEOUT_MS,
+) {
+    private class Conn(val serial: String, val port: Int, val socket: Socket) {
+        val hello = CompletableDeferred<Unit>()
+        val pending = ConcurrentHashMap<Long, CompletableDeferred<LayoutMessage?>>()
+        val closed = AtomicBoolean(false)
+        val out = socket.getOutputStream()
+    }
+
+    private val conns = ConcurrentHashMap<String, Conn>()
+    private val locks = ConcurrentHashMap<String, Mutex>()
+    private val changeFlows = ConcurrentHashMap<String, MutableSharedFlow<Long>>()
+    private val ids = AtomicLong()
+    private val _states = MutableStateFlow<Map<String, LiveState>>(emptyMap())
+    val states: StateFlow<Map<String, LiveState>> = _states.asStateFlow()
+
+    fun state(serial: String): LiveState = _states.value[serial] ?: LiveState.Off
+
+    internal fun setState(serial: String, s: LiveState) = _states.update { it + (serial to s) }
+
+    /** Screen-change notices from [serial]'s phone (its clock, ms), while connected. */
+    fun changes(serial: String): Flow<Long> = changeFlow(serial)
+
+    private fun changeFlow(serial: String) = changeFlows.getOrPut(serial) {
+        MutableSharedFlow(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    }
+
+    /** Connects to [serial]'s service if it's on: true (state On) when it answers Hello in time. */
+    suspend fun probe(serial: String): Boolean = locks.getOrPut(serial) { Mutex() }.withLock {
+        conns[serial]?.let { if (!it.closed.get()) return@withLock true }
+        val port = adb.forward(serial, LAYOUT_SOCKET) ?: return@withLock false
+        val socket = withContext(Dispatchers.IO) { runCatching { connect(port) }.getOrNull() }
+        if (socket == null) {
+            adb.removeForward(serial, port)
+            return@withLock false
+        }
+        val conn = Conn(serial, port, socket)
+        scope.launch(Dispatchers.IO) { readLoop(conn) }
+        val sent = write(conn, LayoutMessage.Hello(appVersion, computer(), offOnDisconnect()))
+        val ok = sent && withTimeoutOrNull(helloTimeoutMs) { conn.hello.await() } != null
+        if (ok) {
+            conns[serial] = conn
+            setState(serial, LiveState.On(lastReadMs = null, reads = 0))
+        } else {
+            drop(conn)
+        }
+        ok
+    }
+
+    /** [serial]'s screen from live layout, or null: not on, a failed read, no answer in time, a lost connection. */
+    suspend fun dump(serial: String): String? {
+        if (state(serial) !is LiveState.On) return null
+        val conn = conns[serial]?.takeUnless { it.closed.get() } ?: return null
+        val id = ids.incrementAndGet()
+        val answer = CompletableDeferred<LayoutMessage?>()
+        conn.pending[id] = answer
+        val start = System.nanoTime()
+        try {
+            if (!write(conn, LayoutMessage.Dump(id))) return null
+            val m = withTimeoutOrNull(readTimeoutMs) { answer.await() }
+            if (m !is LayoutMessage.DumpResult) return null
+            val ms = (System.nanoTime() - start) / 1_000_000
+            _states.update { all ->
+                val on = all[serial] as? LiveState.On ?: return@update all
+                all + (serial to LiveState.On(ms, on.reads + 1))
+            }
+            return m.xml
+        } finally {
+            conn.pending.remove(id)
+        }
+    }
+
+    /** Drops [serial]'s connection and forward; the state goes Off. */
+    fun close(serial: String) {
+        conns.remove(serial)?.let(::drop)
+        setState(serial, LiveState.Off)
+    }
+
+    private suspend fun write(conn: Conn, m: LayoutMessage): Boolean = withContext(Dispatchers.IO) {
+        try {
+            synchronized(conn.out) { writeLayout(conn.out, m) }
+            true
+        } catch (_: IOException) {
+            drop(conn)
+            false
+        }
+    }
+
+    private fun readLoop(conn: Conn) {
+        try {
+            val input = conn.socket.getInputStream()
+            while (true) {
+                when (val m = readLayout(input) ?: break) {
+                    is LayoutMessage.Hello -> conn.hello.complete(Unit)
+                    is LayoutMessage.DumpResult -> conn.pending[m.id]?.complete(m)
+                    is LayoutMessage.DumpFailed -> conn.pending[m.id]?.complete(m)
+                    is LayoutMessage.Changed -> changeFlow(conn.serial).tryEmit(m.at)
+                    is LayoutMessage.Dump -> Unit
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A closed socket, a malformed or oversized line: the connection is over either way.
+        } finally {
+            drop(conn)
+        }
+    }
+
+    /** Ends [conn] once: socket closed, waiting reads answered null, forward removed, state Off if it was current. */
+    private fun drop(conn: Conn) {
+        if (!conn.closed.compareAndSet(false, true)) return
+        runCatching { conn.socket.close() }
+        conn.pending.values.forEach { it.complete(null) }
+        if (conns.remove(conn.serial, conn)) setState(conn.serial, LiveState.Off)
+        scope.launch { adb.removeForward(conn.serial, conn.port) }
+    }
+}

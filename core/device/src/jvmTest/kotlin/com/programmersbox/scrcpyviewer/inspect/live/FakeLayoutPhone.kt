@@ -1,0 +1,87 @@
+package com.programmersbox.scrcpyviewer.inspect.live
+
+import com.programmersbox.scrcpyviewer.capture.protocol.LayoutMessage
+import com.programmersbox.scrcpyviewer.capture.protocol.readLayout
+import com.programmersbox.scrcpyviewer.capture.protocol.writeLayout
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+
+/**
+ * The companion's layout service on a loopback port. [answer] decides each Dump's reply (null: none); a silent phone
+ * never says Hello. [forwards] and [removed] record what the desktop asked adb for.
+ */
+class FakeLayoutPhone(
+    var sayHello: Boolean = true,
+    var answer: (LayoutMessage.Dump) -> LayoutMessage? = { LayoutMessage.DumpResult(it.id, XML) },
+) : LiveLayoutAdb, AutoCloseable {
+    private val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+    val hellos = CopyOnWriteArrayList<LayoutMessage.Hello>()
+    val dumps = CopyOnWriteArrayList<LayoutMessage.Dump>()
+    val shells = CopyOnWriteArrayList<String>()
+    val removed = CopyOnWriteArrayList<Int>()
+    val sockets = CopyOnWriteArrayList<Socket>()
+    var shellAnswer: (String) -> String = { "" }
+    /** When set, Dumps are held until [release] and answered in reverse order. */
+    var holdDumps = 0
+    private val held = CopyOnWriteArrayList<Pair<OutputStream, LayoutMessage.Dump>>()
+
+    init {
+        thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val s = runCatching { server.accept() }.getOrNull() ?: break
+                sockets += s
+                thread(isDaemon = true) { serve(s) }
+            }
+        }
+    }
+
+    private fun serve(s: Socket) {
+        val out = s.getOutputStream()
+        runCatching {
+            while (true) {
+                when (val m = readLayout(s.getInputStream()) ?: break) {
+                    is LayoutMessage.Hello -> {
+                        hellos += m
+                        if (sayHello) synchronized(out) { writeLayout(out, LayoutMessage.Hello("1.35.0")) }
+                    }
+                    is LayoutMessage.Dump -> {
+                        dumps += m
+                        if (held.size < holdDumps) {
+                            held += out to m
+                            if (held.size == holdDumps) held.reversed().forEach { (o, d) -> reply(o, d) }
+                        } else reply(out, m)
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    private fun reply(out: OutputStream, d: LayoutMessage.Dump) {
+        answer(d)?.let { synchronized(out) { writeLayout(out, it) } }
+    }
+
+    fun sendChanged(at: Long) = sockets.last().getOutputStream().let { synchronized(it) { writeLayout(it, LayoutMessage.Changed(at)) } }
+
+    /** Unplugs: every connection drops. */
+    fun drop() = sockets.forEach { runCatching { it.close() } }
+
+    override suspend fun shell(serial: String, cmd: String): String = shellAnswer(cmd).also { shells += cmd }
+    override suspend fun forward(serial: String, socket: String): Int? = server.localPort
+    override suspend fun removeForward(serial: String, port: Int) {
+        removed += port
+    }
+
+    override fun close() {
+        drop()
+        server.close()
+    }
+
+    companion object {
+        const val XML = "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\"></hierarchy>"
+    }
+}
