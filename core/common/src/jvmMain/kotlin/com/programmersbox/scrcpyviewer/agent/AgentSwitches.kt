@@ -83,7 +83,10 @@ enum class AgentSwitch(
     ),
 }
 
-/** The old global "Ask me / Allow" for every change; read only to migrate old settings files ([AgentSettings.changeMode]). */
+/**
+ * The old global "Ask me / Allow" for every change; read only to migrate old settings files
+ * ([AgentSettings.changeMode]).
+ */
 enum class ChangeMode { Ask, Allow }
 
 /** What an agent may do with one change tool: nothing, ask the user first, or go ahead. */
@@ -113,7 +116,7 @@ fun AgentSettings.level(s: AgentSwitch): ChangeLevel {
     val d = requireNotNull(s.defaultLevel)
     return when {
         d == ChangeLevel.Allow -> newToolLevel
-        // An install whose new tools start Off gets broadcasts Off too: Ask would be more than it gives any new tool.
+        // An install whose new tools start Off gets broadcasts Off too: Ask would give more than any new tool gets.
         s == AgentSwitch.SendBroadcasts && newToolLevel == ChangeLevel.Off -> ChangeLevel.Off
         else -> d
     }
@@ -124,7 +127,10 @@ fun AgentSettings.withLevel(s: AgentSwitch, l: ChangeLevel): AgentSettings {
     return copy(changeLevels = changeLevels + (s.id to l))
 }
 
-/** Every change tool that isn't Off goes to [l] (Overview's All ask and All allow); [AgentSettings.newToolLevel] stays. */
+/**
+ * Every change tool that isn't Off goes to [l] (Overview's All ask and All allow); [AgentSettings.newToolLevel]
+ * stays.
+ */
 fun AgentSettings.withAllChanges(l: ChangeLevel): AgentSettings =
     copy(changeLevels = changeLevels + AgentSwitch.entries.filter { it.isChange && level(it) != ChangeLevel.Off }.associate { it.id to l })
 
