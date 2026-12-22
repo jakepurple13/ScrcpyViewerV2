@@ -9,6 +9,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,12 +45,14 @@ class LiveLayout(
     private val computer: () -> String,
     private val offOnDisconnect: () -> Boolean,
     private val appVersion: String,
+    private val companion: CompanionSetup? = null,
     private val connect: (port: Int) -> Socket = { Socket(InetAddress.getLoopbackAddress(), it) },
     private val readTimeoutMs: Long = LIVE_READ_TIMEOUT_MS,
     private val helloTimeoutMs: Long = LIVE_HELLO_TIMEOUT_MS,
 ) {
     private class Conn(val serial: String, val port: Int, val socket: Socket) {
-        val hello = CompletableDeferred<Unit>()
+        /** True on the phone's Hello, false when the connection ends first (no service: adb closes at once). */
+        val hello = CompletableDeferred<Boolean>()
         val pending = ConcurrentHashMap<Long, CompletableDeferred<LayoutMessage?>>()
         val closed = AtomicBoolean(false)
         val out = socket.getOutputStream()
@@ -84,8 +87,13 @@ class LiveLayout(
         }
         val conn = Conn(serial, port, socket)
         scope.launch(Dispatchers.IO) { readLoop(conn) }
-        val sent = write(conn, LayoutMessage.Hello(appVersion, computer(), offOnDisconnect()))
-        val ok = sent && withTimeoutOrNull(helloTimeoutMs) { conn.hello.await() } != null
+        val ok = try {
+            write(conn, LayoutMessage.Hello(appVersion, computer(), offOnDisconnect())) &&
+                withTimeoutOrNull(helloTimeoutMs) { conn.hello.await() } == true
+        } catch (e: CancellationException) {
+            drop(conn)
+            throw e
+        }
         if (ok) {
             conns[serial] = conn
             setState(serial, LiveState.On(lastReadMs = null, reads = 0))
@@ -118,6 +126,45 @@ class LiveLayout(
         }
     }
 
+    /**
+     * Turns the service on over adb, keeping every other accessibility service, and waits up to
+     * [LIVE_HELLO_TIMEOUT_MS] for it to answer. NoCompanion or Outdated change nothing on the phone; Blocked means
+     * Android didn't start it (the user can try from the phone's settings, [openSettingsOnPhone]).
+     */
+    suspend fun turnOn(serial: String): LiveState {
+        if (probe(serial)) return state(serial)
+        setState(serial, LiveState.TurningOn)
+        when (companion?.status(serial)) {
+            CompanionLayoutStatus.Missing -> return LiveState.NoCompanion.also { setState(serial, it) }
+            CompanionLayoutStatus.Outdated -> return LiveState.Outdated.also { setState(serial, it) }
+            else -> Unit
+        }
+        val current = adb.shell(serial, "settings get secure enabled_accessibility_services").trim()
+        adb.shell(serial, "settings put secure enabled_accessibility_services '${withLayoutService(current)}'")
+        adb.shell(serial, "settings put secure accessibility_enabled 1")
+        val on = withTimeoutOrNull(helloTimeoutMs) {
+            while (!probe(serial)) delay(500)
+            true
+        } == true
+        return if (on) state(serial) else LiveState.Blocked.also { setState(serial, it) }
+    }
+
+    /** Turns the service off: removes only our entry and leaves `accessibility_enabled` as it was. */
+    suspend fun turnOff(serial: String) {
+        close(serial)
+        val current = adb.shell(serial, "settings get secure enabled_accessibility_services").trim()
+        if (!hasLayoutService(current)) return
+        when (val rest = withoutLayoutService(current)) {
+            null -> adb.shell(serial, "settings delete secure enabled_accessibility_services")
+            else -> adb.shell(serial, "settings put secure enabled_accessibility_services '$rest'")
+        }
+    }
+
+    /** Opens Accessibility settings on the phone. Its service page needs a permission neither adb nor the app holds. */
+    suspend fun openSettingsOnPhone(serial: String) {
+        adb.shell(serial, "am start -a android.settings.ACCESSIBILITY_SETTINGS")
+    }
+
     /** Drops [serial]'s connection and forward; the state goes Off. */
     fun close(serial: String) {
         conns.remove(serial)?.let(::drop)
@@ -139,7 +186,7 @@ class LiveLayout(
             val input = conn.socket.getInputStream()
             while (true) {
                 when (val m = readLayout(input) ?: break) {
-                    is LayoutMessage.Hello -> conn.hello.complete(Unit)
+                    is LayoutMessage.Hello -> conn.hello.complete(true)
                     is LayoutMessage.DumpResult -> conn.pending[m.id]?.complete(m)
                     is LayoutMessage.DumpFailed -> conn.pending[m.id]?.complete(m)
                     is LayoutMessage.Changed -> changeFlow(conn.serial).tryEmit(m.at)
@@ -159,6 +206,7 @@ class LiveLayout(
     private fun drop(conn: Conn) {
         if (!conn.closed.compareAndSet(false, true)) return
         runCatching { conn.socket.close() }
+        conn.hello.complete(false)
         conn.pending.values.forEach { it.complete(null) }
         if (conns.remove(conn.serial, conn)) setState(conn.serial, LiveState.Off)
         scope.launch { adb.removeForward(conn.serial, conn.port) }

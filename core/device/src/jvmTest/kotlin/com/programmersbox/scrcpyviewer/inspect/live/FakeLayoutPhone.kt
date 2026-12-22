@@ -11,11 +11,13 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 
 /**
- * The companion's layout service on a loopback port. [answer] decides each Dump's reply (null: none); a silent phone
- * never says Hello. [forwards] and [removed] record what the desktop asked adb for.
+ * The companion's layout service on a loopback port. [answer] decides each Dump's reply (null: none). Without
+ * [sayHello] the connection closes at once, as adb's forward does when the service isn't running; with [silent] too
+ * it stays open and says nothing. [forwards] and [removed] record what the desktop asked adb for.
  */
 class FakeLayoutPhone(
     var sayHello: Boolean = true,
+    var silent: Boolean = false,
     var answer: (LayoutMessage.Dump) -> LayoutMessage? = { LayoutMessage.DumpResult(it.id, XML) },
 ) : LiveLayoutAdb, AutoCloseable {
     private val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
@@ -47,6 +49,7 @@ class FakeLayoutPhone(
                     is LayoutMessage.Hello -> {
                         hellos += m
                         if (sayHello) synchronized(out) { writeLayout(out, LayoutMessage.Hello("1.35.0")) }
+                        else if (!silent) break
                     }
                     is LayoutMessage.Dump -> {
                         dumps += m
@@ -59,6 +62,7 @@ class FakeLayoutPhone(
                 }
             }
         }
+        runCatching { s.close() }
     }
 
     private fun reply(out: OutputStream, d: LayoutMessage.Dump) {

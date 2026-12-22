@@ -47,11 +47,21 @@ class LiveLayoutTest {
     @Test
     fun probeOfASilentSocketStaysOffWithin3s() {
         phone.sayHello = false
+        phone.silent = true
         val l = live()
         val ms = timed { assertFalse(l.probe("S")) }
         assertTrue(ms < 4_000, "took $ms ms")
         assertEquals(LiveState.Off, l.state("S"))
-        assertEquals(1, phone.removed.size, "the forward is removed")
+        runBlocking { withTimeout(2_000) { while (phone.removed.isEmpty()) kotlinx.coroutines.delay(20) } }
+    }
+
+    @Test
+    fun probeWithTheServiceOffAnswersAtOnce() {
+        // adb accepts the forward, then closes it: no 3 s wait.
+        phone.sayHello = false
+        val l = live()
+        val ms = timed { assertFalse(l.probe("S")) }
+        assertTrue(ms < 1_000, "took $ms ms")
     }
 
     @Test
