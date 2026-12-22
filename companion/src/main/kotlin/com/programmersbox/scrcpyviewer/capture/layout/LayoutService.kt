@@ -20,18 +20,25 @@ private const val TAG = "LiveLayout"
 class LayoutService : AccessibilityService() {
     private var link: LayoutLink? = null
     private val reader = Executors.newSingleThreadExecutor { Thread(it, "layout-dump").apply { isDaemon = true } }
+    private val requests = LayoutRequests(dump = ::dump, send = { link?.send(it) })
+    private val throttle = ChangeThrottle(now = System::currentTimeMillis)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        link = runCatching {
-            LayoutLink(onMessage = ::onMessage, onConnect = {}, onDisconnect = {}).also { it.start() }
-        }.onFailure { Log.e(TAG, "couldn't open the layout socket", it) }.getOrNull()
+        link = synchronized(SOCKET_LOCK) {
+            // An instance Android has given up on (its process killed by an update, then the service turned on again)
+            // may never get onUnbind and would keep the socket: the newest instance takes it over.
+            openLink?.close()
+            runCatching {
+                LayoutLink(onMessage = ::onMessage, onConnect = {}, onDisconnect = {}).also { it.start() }
+            }.onFailure { Log.e(TAG, "couldn't open the layout socket", it) }.getOrNull().also { openLink = it }
+        }
     }
 
     private fun onMessage(m: LayoutMessage) {
         when (m) {
             is LayoutMessage.Hello -> link?.send(LayoutMessage.Hello(appVersion()))
-            is LayoutMessage.Dump -> reader.execute { link?.send(LayoutMessage.DumpResult(m.id, dump())) }
+            is LayoutMessage.Dump -> reader.execute { requests.handle(m) }
             else -> Unit
         }
     }
@@ -52,7 +59,10 @@ class LayoutService : AccessibilityService() {
         return uiAutomatorXml(listOf(node), display.rotation)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val l = link ?: return
+        if (l.connected && throttle.shouldSend()) l.send(LayoutMessage.Changed(System.currentTimeMillis()))
+    }
 
     override fun onInterrupt() = Unit
 
@@ -67,8 +77,18 @@ class LayoutService : AccessibilityService() {
     }
 
     private fun shutdown() {
-        link?.close()
-        link = null
+        synchronized(SOCKET_LOCK) {
+            link?.close()
+            if (openLink === link) openLink = null
+            link = null
+        }
+    }
+
+    private companion object {
+        val SOCKET_LOCK = Any()
+
+        /** The link holding [com.programmersbox.scrcpyviewer.capture.protocol.LAYOUT_SOCKET] in this process. */
+        var openLink: LayoutLink? = null
     }
 
     private fun appVersion(): String =
