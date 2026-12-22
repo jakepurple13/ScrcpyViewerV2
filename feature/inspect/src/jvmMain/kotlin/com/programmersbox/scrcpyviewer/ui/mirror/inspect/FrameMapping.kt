@@ -2,7 +2,10 @@ package com.programmersbox.scrcpyviewer.ui.mirror.inspect
 
 import com.programmersbox.scrcpyviewer.inspect.Bounds
 import com.programmersbox.scrcpyviewer.media.VideoFrame
+import androidx.compose.ui.graphics.ImageBitmap
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.Image
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import kotlin.math.roundToInt
@@ -26,16 +29,36 @@ fun frameToTree(x: Int, y: Int, screenW: Int, screenH: Int, frameW: Int, frameH:
 }
 
 /** The whole frame's pixels as ARGB, or null when it was already released. */
-fun VideoFrame.grab(): Pixels? = use { bitmap ->
-    val w = bitmap.width
-    val h = bitmap.height
-    val bytes = bitmap.readPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL), w * 4, 0, 0)
-        ?: return@use null
-    Pixels(w, h, IntArray(w * h) { i ->
+fun VideoFrame.grab(): Pixels? = use { it.toPixels() }
+
+/** [this] bitmap's pixels as ARGB, or null when they can't be read. */
+fun Bitmap.toPixels(): Pixels? {
+    val w = width
+    val h = height
+    val bytes = readPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL), w * 4, 0, 0) ?: return null
+    return Pixels(w, h, IntArray(w * h) { i ->
         val o = i * 4
         (bytes[o + 3].toInt() and 0xFF shl 24) or (bytes[o + 2].toInt() and 0xFF shl 16) or
             (bytes[o + 1].toInt() and 0xFF shl 8) or (bytes[o].toInt() and 0xFF)
     })
+}
+
+/** An [ImageBitmap]'s pixels as ARGB (the mirror window's frame copy, for agents). */
+fun ImageBitmap.toPixels(): Pixels {
+    val argb = IntArray(width * height)
+    readPixels(argb)
+    return Pixels(width, height, argb)
+}
+
+/** A PNG's pixels (`screencap -p`); null when [bytes] is empty or isn't an image. */
+fun pixelsFromPng(bytes: ByteArray): Pixels? {
+    if (bytes.isEmpty()) return null
+    val image = runCatching { Image.makeFromEncoded(bytes) }.getOrNull() ?: return null
+    return image.use { img ->
+        Bitmap().use { bitmap ->
+            if (!bitmap.allocN32Pixels(img.width, img.height) || !img.readPixels(bitmap, 0, 0)) null else bitmap.toPixels()
+        }
+    }
 }
 
 /** The pixels inside [b] (frame pixels), clamped to the frame: empty when it lies outside. */

@@ -27,6 +27,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Bolt
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.Smartphone
@@ -164,10 +166,12 @@ internal val AgentGroup.icon: ImageVector
         AgentGroup.Capture -> Icons.Outlined.Language
         AgentGroup.Conditions -> Icons.Outlined.NetworkCheck
         AgentGroup.Screen -> Icons.Outlined.Smartphone
+        AgentGroup.Inspect -> Icons.Outlined.Insights
         AgentGroup.Apps -> Icons.Outlined.Apps
         AgentGroup.Files -> Icons.Outlined.Folder
         AgentGroup.Device -> Icons.Outlined.Info
         AgentGroup.QuickActions -> Icons.Outlined.Bolt
+        AgentGroup.Send -> Icons.AutoMirrored.Outlined.Send
         AgentGroup.Macros -> Icons.Outlined.TouchApp
         AgentGroup.Repro -> Icons.Outlined.History
     }

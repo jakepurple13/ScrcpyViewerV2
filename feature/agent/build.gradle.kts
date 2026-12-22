@@ -25,6 +25,8 @@ kotlin {
             implementation(project(":feature:actions"))
             implementation(project(":feature:devices"))
             implementation(project(":feature:mirror"))
+            implementation(project(":feature:send"))
+            implementation(project(":feature:inspect"))
             implementation(project(":feature:repro"))
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.ktor.client.core)

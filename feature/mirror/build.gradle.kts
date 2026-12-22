@@ -20,6 +20,7 @@ kotlin {
             implementation(project(":feature:shots"))
             implementation(project(":feature:network"))
             implementation(project(":feature:inspect"))
+            implementation(project(":feature:send"))
             implementation(project(":feature:macros"))
             implementation(project(":feature:repro"))
             implementation(project(":feature:actions"))
