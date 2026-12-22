@@ -51,7 +51,11 @@ class LiveLayoutState(
     private val _sheet = MutableStateFlow<LiveSheet?>(null)
     val sheet: StateFlow<LiveSheet?> = _sheet.asStateFlow()
     private val _busy = MutableStateFlow<LiveBusy?>(null)
-    val busy: StateFlow<LiveBusy?> = _busy.asStateFlow()
+
+    /** What this window runs, or a turn on another window started for the same phone. */
+    val busy: StateFlow<LiveBusy?> = combine(_busy, control.state) { mine, state ->
+        mine ?: LiveBusy.TurningOn.takeIf { state is LiveState.TurningOn }
+    }.stateIn(scope, SharingStarted.Eagerly, null)
     val menuOpen = MutableStateFlow(false)
     private val animatingFailure = MutableStateFlow(false)
 
@@ -75,6 +79,15 @@ class LiveLayoutState(
                     _busy.value = null
                 } else {
                     menuOpen.value = false
+                }
+            }
+        }
+        scope.launch {
+            control.present.collect { present ->
+                // The phone left adb: stop asking it; the card says it didn't answer, with Try again.
+                if (!present && waiting) {
+                    job?.cancel()
+                    _sheet.value = LiveSheet.NoAnswer
                 }
             }
         }

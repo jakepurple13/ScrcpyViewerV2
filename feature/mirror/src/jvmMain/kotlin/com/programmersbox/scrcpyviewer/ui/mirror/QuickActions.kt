@@ -990,6 +990,7 @@ fun rememberQuickActions(
                             koin.get<com.programmersbox.scrcpyviewer.inspect.live.LiveLayout>(),
                             koin.get<com.programmersbox.scrcpyviewer.inspect.live.CompanionSetup>(),
                             koin.get<com.programmersbox.scrcpyviewer.state.AppSettings>(),
+                            koin.get<com.programmersbox.scrcpyviewer.adb.DeviceTracker>().devices,
                         ),
                         scope,
                     // Opening the mirror finds a service turned on from the phone (rate-limited).

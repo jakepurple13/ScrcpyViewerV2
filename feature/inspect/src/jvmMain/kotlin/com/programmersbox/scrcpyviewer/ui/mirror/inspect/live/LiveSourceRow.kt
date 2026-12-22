@@ -1,6 +1,8 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.inspect.live
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -43,7 +45,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.inspect.live.LiveState
 import com.programmersbox.scrcpyviewer.ui.mirror.inspect.LayoutRead
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.theme.Checkbox
+import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
@@ -135,7 +139,10 @@ private fun Chip(kind: ChipKind, label: String, motion: Boolean, onClick: (() ->
         Dot(kind, fg, motion)
         AnimatedContent(
             targetState = label,
-            transitionSpec = { if (motion) fadeIn(tween(150)) togetherWith fadeOut(tween(150)) else fadeIn(tween(0)) togetherWith fadeOut(tween(0)) },
+            transitionSpec = {
+                if (motion) (fadeIn(tween(150)) togetherWith fadeOut(tween(150))).using(SizeTransform { _, _ -> layoutSpring() })
+                else (fadeIn(tween(0)) togetherWith fadeOut(tween(0))).using(SizeTransform { _, _ -> snap() })
+            },
         ) { Text(it, style = MaterialTheme.typography.labelLarge, color = fg) }
     }
 }
@@ -143,13 +150,17 @@ private fun Chip(kind: ChipKind, label: String, motion: Boolean, onClick: (() ->
 /** Live pulses, busy spins; both still under reduce motion. */
 @Composable
 private fun Dot(kind: ChipKind, color: Color, motion: Boolean) {
+    if (kind == ChipKind.Busy && motion) {
+        CircularProgressIndicator(Modifier.size(10.dp), color = color, strokeWidth = 1.5.dp, trackColor = Color.Transparent)
+        return
+    }
     var mod = Modifier.size(8.dp)
-    if (motion && kind != ChipKind.Snapshot) {
+    if (motion && kind == ChipKind.Live) {
         val t = rememberInfiniteTransition()
-        val v by t.animateFloat(1f, 0.3f, infiniteRepeatable(tween(if (kind == ChipKind.Live) 700 else 450, easing = LinearEasing), RepeatMode.Reverse))
+        val v by t.animateFloat(1f, 0.3f, infiniteRepeatable(tween(700, easing = LinearEasing), RepeatMode.Reverse))
         mod = mod.alpha(v).scale(0.7f + 0.3f * v)
     }
-    Box(mod.clip(if (kind == ChipKind.Busy) RoundedCornerShape(2.dp) else CircleShape).background(color))
+    Box(mod.clip(CircleShape).background(color))
 }
 
 @Composable

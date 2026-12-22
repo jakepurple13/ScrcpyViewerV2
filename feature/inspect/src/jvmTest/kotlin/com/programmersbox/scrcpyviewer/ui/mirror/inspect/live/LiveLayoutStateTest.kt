@@ -116,6 +116,31 @@ class LiveLayoutStateTest {
     }
 
     @Test
+    fun waitingStopsWhenThePhoneLeaves() = runTest {
+        val s = state()
+        s.openSettingsAndWait(); runCurrent()
+        advanceTimeBy(1_500)
+        fake.present.value = false
+        runCurrent()
+        val before = fake.probes
+        advanceTimeBy(5_000)
+        assertEquals(before, fake.probes, "no polling a phone that left")
+        assertEquals(LiveSheet.NoAnswer, s.sheet.value)
+        assertNull(s.busy.value)
+    }
+
+    @Test
+    fun anotherWindowsTurnOnShowsBusyHere() = runTest {
+        val s = state()
+        fake.state.value = com.programmersbox.scrcpyviewer.inspect.live.LiveState.TurningOn
+        runCurrent()
+        assertEquals(LiveBusy.TurningOn, s.busy.value)
+        fake.state.value = com.programmersbox.scrcpyviewer.inspect.live.LiveState.On(null, 0)
+        runCurrent()
+        assertNull(s.busy.value)
+    }
+
+    @Test
     fun cancelStopsTheWaitingPoll() = runTest {
         val s = state()
         s.openSettingsAndWait(); runCurrent()

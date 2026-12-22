@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.inspect.live
 
+import com.programmersbox.scrcpyviewer.adb.Device
+import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.inspect.live.CompanionLayoutStatus
 import com.programmersbox.scrcpyviewer.inspect.live.CompanionSetup
 import com.programmersbox.scrcpyviewer.inspect.live.LiveLayout
@@ -12,6 +14,9 @@ import kotlinx.coroutines.flow.StateFlow
 /** One phone's live layout as Inspect sees it. */
 interface LiveControl {
     val state: StateFlow<LiveState>
+
+    /** True while adb lists the phone online. */
+    val present: StateFlow<Boolean>
     fun changes(): Flow<Long>
 
     /** Probes unless one ran in the last 10 s; true when On. */
@@ -34,9 +39,16 @@ interface LiveControl {
     fun dismissHint()
 }
 
-/** [serial]'s [LiveControl] over the app's [LiveLayout], companion installer and settings. */
-fun liveControl(serial: String, live: LiveLayout, companion: CompanionSetup, settings: AppSettings): LiveControl = object : LiveControl {
+/** [serial]'s [LiveControl] over the app's [LiveLayout], companion installer, settings and adb's [devices]. */
+fun liveControl(
+    serial: String,
+    live: LiveLayout,
+    companion: CompanionSetup,
+    settings: AppSettings,
+    devices: StateFlow<List<Device>>,
+): LiveControl = object : LiveControl {
     override val state: StateFlow<LiveState> = live.states.mapState { it[serial] ?: LiveState.Off }
+    override val present: StateFlow<Boolean> = devices.mapState { isPresent(serial, it) }
     override fun changes(): Flow<Long> = live.changes(serial)
     override suspend fun probeSoon() = live.probeSoon(serial)
     override suspend fun probeNow() = live.probe(serial)
@@ -52,7 +64,23 @@ fun liveControl(serial: String, live: LiveLayout, companion: CompanionSetup, set
         live.sendOffOnDisconnect(serial)
     }
 
-    override val hintDismissed: StateFlow<Boolean> = settings.settings.mapState { serial in it.liveLayoutHintDismissed }
+    override val hintDismissed: StateFlow<Boolean> = settings.settings.mapState {
+        hintDismissedFor(serial, devices.value, it.liveLayoutHintDismissed)
+    }
 
-    override fun dismissHint() = settings.update { it.copy(liveLayoutHintDismissed = it.liveLayoutHintDismissed + serial) }
+    override fun dismissHint() {
+        val key = hintKey(serial, devices.value)
+        settings.update { it.copy(liveLayoutHintDismissed = it.liveLayoutHintDismissed + key) }
+    }
 }
+
+/** The key a dismissed hint is stored under: the hardware serial when known, so a phone on Wi-Fi keeps it, else the adb serial. */
+internal fun hintKey(serial: String, devices: List<Device>): String =
+    devices.firstOrNull { it.serial == serial }?.info?.serialNo?.takeIf { it.isNotBlank() } ?: serial
+
+/** Dismissed under the hardware serial, or under the adb serial (entries saved before the hardware serial was used). */
+internal fun hintDismissedFor(serial: String, devices: List<Device>, dismissed: Set<String>): Boolean =
+    serial in dismissed || hintKey(serial, devices) in dismissed
+
+internal fun isPresent(serial: String, devices: List<Device>): Boolean =
+    devices.any { it.serial == serial && it.state == DeviceState.Device }
