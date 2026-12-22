@@ -32,6 +32,7 @@ object ReproWriter {
         val skipped = parts.skipped.mapKeys { it.key.name }.toMutableMap()
         val sources = mutableListOf<String>()
         val segments = mutableListOf<String>()
+        val segmentStarts = mutableListOf<Long>()
         try {
             ZipOutputStream(tmp.outputStream()).use { zip ->
                 fun entry(name: String, bytes: ByteArray) {
@@ -45,6 +46,7 @@ object ReproWriter {
                         if (!video(v, meta, audio, codec, out)) return false
                         entry(name, Files.readAllBytes(out))
                         segments += name
+                        segmentStarts += v.startMs
                         return true
                     } finally {
                         out.deleteIfExists()
@@ -71,6 +73,7 @@ object ReproWriter {
                     startMs = starts.minOrNull() ?: snap.takenAtMs, endMs = ends.maxOrNull() ?: snap.takenAtMs,
                     phoneOffsetMs = parts.phoneOffsetMs, note = parts.note?.takeIf { it.isNotBlank() },
                     sources = sources, skipped = skipped, logcatFromMs = parts.logcat?.fromMs, segments = segments,
+                    serial = snap.serial, model = parts.model, segmentStartsMs = segmentStarts,
                 )
                 entry("manifest.json", json.encodeToString(ReproManifest.serializer(), manifest).encodeToByteArray())
             }

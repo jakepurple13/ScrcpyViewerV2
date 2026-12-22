@@ -354,6 +354,24 @@ class EntryPointsSceneTest {
     }
 
     @Test
+    fun `Open repro… shows only when the app can open repros`() {
+        var repros = 0
+        for (withRepro in listOf(true, false)) scene(content = {
+            MainMenuButton(emptyList(), {}, {}, {}, isMac = true, onOpenRepro = if (withRepro) ({ repros++ }) else null)
+        }) {
+            val more = assertNotNull(
+                nodes().lastOrNull { n -> SemanticsActions.OnClick in n.config && n.children.any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Menu") == true } },
+                "no ⋮ button",
+            )
+            more.config[SemanticsActions.OnClick].action?.invoke()
+            frames(20)
+            assertEquals(withRepro, "Open repro…" in texts(), texts().toString())
+            if (withRepro) click("Open repro…")
+        }
+        assertEquals(1, repros)
+    }
+
+    @Test
     fun `the main title wraps its name, so a centring bar keeps it centred on Linux`() {
         // Nucleus places the title slot centred on Linux only when it is narrower than the bar (TitleBarLayoutPolicy:
         // a centre child wider than the room left by the window controls is not placed at all). The ⋮ is in the bar's

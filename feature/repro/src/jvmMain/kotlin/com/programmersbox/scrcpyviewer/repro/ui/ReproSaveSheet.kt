@@ -43,18 +43,18 @@ import kotlin.math.roundToLong
 
 /** The save sheet over the mirror window: [ReproSaveCard] in a dialog. */
 @Composable
-fun ReproSaveSheet(state: ReproSaveState, model: String, onSave: () -> Unit, onClose: () -> Unit, onTurnOn: () -> Unit) {
+fun ReproSaveSheet(state: ReproSaveState, model: String, onSave: () -> Unit, onClose: () -> Unit, onTurnOn: () -> Unit, onOpen: (java.nio.file.Path) -> Unit = {}) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false)) {
-        ReproSaveCard(state, model, onSave, onClose, onTurnOn)
+        ReproSaveCard(state, model, onSave, onClose, onTurnOn, onOpen)
     }
 }
 
 /**
  * The sheet's card: every source with a tick box and its size in this file, a What happened note, the total, and
- * Save; then the saved file with Copy path, Show in folder and Share.
+ * Save; then the saved file with Open, Copy path, Show in folder and Share.
  */
 @Composable
-fun ReproSaveCard(state: ReproSaveState, model: String, onSave: () -> Unit, onClose: () -> Unit, onTurnOn: () -> Unit) {
+fun ReproSaveCard(state: ReproSaveState, model: String, onSave: () -> Unit, onClose: () -> Unit, onTurnOn: () -> Unit, onOpen: (java.nio.file.Path) -> Unit = {}) {
     val motion = !LocalReduceMotion.current
     Card(Modifier.padding(16.dp).widthIn(max = 520.dp).fillMaxWidth()) {
         AnimatedContent(
@@ -65,7 +65,7 @@ fun ReproSaveCard(state: ReproSaveState, model: String, onSave: () -> Unit, onCl
             },
             label = "reproSheet",
         ) { saved ->
-            if (saved) SavedView(state, onClose) else EditView(state, model, onSave, onClose, onTurnOn)
+            if (saved) SavedView(state, onClose, onOpen) else EditView(state, model, onSave, onClose, onTurnOn)
         }
     }
 }
@@ -137,7 +137,7 @@ private fun SourceLine(row: SourceRow, enabled: Boolean, onToggle: () -> Unit, o
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun SavedView(state: ReproSaveState, onClose: () -> Unit) {
+private fun SavedView(state: ReproSaveState, onClose: () -> Unit, onOpen: (java.nio.file.Path) -> Unit) {
     val file = (state.phase as? SavePhase.Saved)?.file ?: return
     val share = rememberShareLauncher()
     val clipboard = androidx.compose.ui.platform.LocalClipboard.current
@@ -148,6 +148,7 @@ private fun SavedView(state: ReproSaveState, onClose: () -> Unit) {
         Text("Saved to Downloads › Scrcpy Vwr", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         state.bugReportLine?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { onOpen(file) }) { Text("Open") }
             // The app's clipboard carries text: the path pastes into a chat, a terminal or a ticket.
             OutlinedButton(onClick = {
                 scope.launch { runCatching { clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(java.awt.datatransfer.StringSelection(file.toString()))) } }

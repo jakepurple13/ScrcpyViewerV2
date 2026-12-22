@@ -18,6 +18,8 @@ kotlin {
             implementation(project(":feature:network"))
             implementation(project(":feature:bugreport"))
             implementation(project(":feature:traces"))
+            implementation(project(":feature:logcat"))
+            implementation(libs.nucleus.application)
             implementation(libs.kotlinx.serialization.json)
         }
         jvmTest.dependencies {

@@ -41,7 +41,7 @@ class ReproSaveSheetTest {
 
     private class Scene(val driver: SceneDriver, val width: Int)
 
-    private fun scene(width: Int, state: ReproSaveState, onTurnOn: () -> Unit = {}, height: Int = 900, block: Scene.() -> Unit) {
+    private fun scene(width: Int, state: ReproSaveState, onTurnOn: () -> Unit = {}, height: Int = 900, onOpen: (Path) -> Unit = {}, block: Scene.() -> Unit) {
         lateinit var s: Scene
         onEdt {
             s = Scene(SceneDriver(ImageComposeScene(width, height, Density(1f)) {
@@ -49,7 +49,7 @@ class ReproSaveSheetTest {
                     CompositionLocalProvider(LocalReduceMotion provides true) {
                         Surface {
                             Box(Modifier.size(width.dp, height.dp)) {
-                                ReproSaveCard(state, "Pixel 8", onSave = {}, onClose = {}, onTurnOn = onTurnOn)
+                                ReproSaveCard(state, "Pixel 8", onSave = {}, onClose = {}, onTurnOn = onTurnOn, onOpen = onOpen)
                             }
                         }
                     }
@@ -126,8 +126,18 @@ class ReproSaveSheetTest {
         val state = ReproSaveState(snap, ReproSettings(), networkCapturing = true)
         state.phase = SavePhase.Saved(Path.of("/tmp/repro-Pixel_8-1221-1230.vwrrepro"))
         scene(520, state) {
-            for (label in listOf("Copy path", "Show in folder", "Share")) assertNotNull(text(label), label)
+            for (label in listOf("Open", "Copy path", "Show in folder", "Share")) assertNotNull(text(label), label)
             assertNotNull(text("repro-Pixel_8-1221-1230.vwrrepro"))
         }
+    }
+
+    @Test
+    fun savedOpens() {
+        val state = ReproSaveState(snap, ReproSettings(), networkCapturing = true)
+        val file = Path.of("/tmp/repro-Pixel_8-1221-1230.vwrrepro")
+        state.phase = SavePhase.Saved(file)
+        val opened = mutableListOf<Path>()
+        scene(520, state, onOpen = { opened.add(it) }) { click("Open") }
+        assertEquals(listOf(file), opened)
     }
 }

@@ -20,6 +20,11 @@ data class ReproManifest(
     val skipped: Map<String, String> = emptyMap(),
     val logcatFromMs: Long? = null,
     val segments: List<String> = emptyList(),
+    /** The phone's serial and title, for Open as macro and the window's title. */
+    val serial: String? = null,
+    val model: String? = null,
+    /** One per [segments] entry: the computer time of that mp4's first frame. */
+    val segmentStartsMs: List<Long> = emptyList(),
 )
 
 const val REPRO_FORMAT_VERSION = 1

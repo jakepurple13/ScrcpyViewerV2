@@ -319,4 +319,16 @@ class MacrosStateTest {
         s.setWaitTime(0, 900_000); runCurrent()
         assertEquals(WaitFor(com.programmersbox.scrcpyviewer.actions.macros.MAX_WAIT_MS), assertIs<MacrosScreen.Review>(s.screen.value).draft.steps[0])
     }
+
+    @Test
+    fun reviewOpensADraftFromIdleAndFromPlaying() = runTest {
+        val s = state(); runCurrent()
+        s.review("Repro", listOf(Key(4)))
+        runCurrent()
+        val r = s.screen.value as MacrosScreen.Review
+        assertEquals("Repro" to listOf<com.programmersbox.scrcpyviewer.actions.macros.MacroStep>(Key(4)), r.draft.name to r.draft.steps)
+        s.review("Again", listOf(Key(3)))
+        runCurrent()
+        assertEquals("Again", (s.screen.value as MacrosScreen.Review).draft.name)
+    }
 }

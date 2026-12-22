@@ -62,7 +62,7 @@ class ReproSaver(
         val layout = if (ReproPart.Layout in ticked) reads.read(ReproPart.Layout, skipped) { reads.layout(serial) } else null
         Files.createDirectories(dir)
         val parts = ReproParts(
-            kept, note, logcat, har, png, device, layout, offset, settings.hideTypedText, skipped, appVersion,
+            kept, note, logcat, har, png, device, layout, offset, settings.hideTypedText, skipped, appVersion, model = model,
         )
         val file = claimReproFile(dir, model, now())
         try {
