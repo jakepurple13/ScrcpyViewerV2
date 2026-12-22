@@ -132,6 +132,10 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
     window's title bar. Every mirror window starts at **Normal**.
   - **What the companion can reach:** only the apps you watch go through it, and it never connects to services on
     your computer (requests to `localhost` or the computer's own addresses are blocked and say so).
+  - **Live layout (optional):** the companion also has an accessibility service, off unless you turn it on. When it is
+    on, screen layouts are read in milliseconds instead of a second or two, even while the screen animates. It reads
+    only when Scrcpy Vwr asks and sends only to the computer the phone is plugged into. Its card in the companion app
+    shows whether it is on; tapping it opens Accessibility settings.
   - **Settings › Network capture:**
     - **Block QUIC** (on by default): many apps use QUIC (HTTP/3), which can't be read. Blocking it makes them fall
       back to regular HTTPS, which Scrcpy Vwr can read. Turn it off to see the app exactly as it behaves normally;
