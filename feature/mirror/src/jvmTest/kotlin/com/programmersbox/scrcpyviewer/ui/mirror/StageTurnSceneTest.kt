@@ -64,12 +64,13 @@ class StageTurnSceneTest {
     }
 
     @OptIn(ExperimentalComposeUiApi::class)
-    private fun stage(reduceMotion: Boolean = false, block: Rig.() -> Unit) = onEdt {
+    private fun stage(reduceMotion: Boolean = false, size: IntSize = IntSize(400, 400), zoom: Float? = null, block: Rig.() -> Unit) = onEdt {
         val rotation = RotationTurn()
         lateinit var rig: Rig
-        val scene = ImageComposeScene(400, 400, Density(1f))
+        val scene = ImageComposeScene(size.width, size.height, Density(1f))
         try {
             rig = Rig(SceneDriver(scene), rotation)
+            rig.state.value = rig.state.value.copy(zoom = zoom)
             scene.setContent {
                 CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
                     ScrcpyViewerTheme(ThemeMode.Dark) {
@@ -212,6 +213,25 @@ class StageTurnSceneTest {
         val late = after(240).box()
         assertTrue(early.near(late, 1), "$early then $late: the stage hasn't moved, so neither has the picture")
         assertNotEquals(landscapeBox, late)
+    }
+
+    @Test
+    fun `at a fixed scale the turn starts over the old picture, in the stage's middle`() = stage(size = IntSize(200, 400), zoom = 2f) {
+        rotation.reshapeWindow = { _, _, _ ->
+            rotation.reshape = StageReshape(IntSize(200, 400), IntSize(400, 200))
+            kotlinx.coroutines.awaitCancellation() // the window hasn't moved yet
+        }
+        rotate(landscape)
+        val start = after(16)
+        assertTrue(start.box().near(IntRect(0, 0, 200, 400), 1), "the landscape canvas is wider than the stage and starts at its left edge: ${start.box()} ${start[100, 200]} ${start[20, 200]} ${start[100, 20]}")
+    }
+
+    @Test
+    fun `at a fixed scale past the window the picture ends where it scrolls`() = stage(size = IntSize(200, 400), zoom = 2f) {
+        rotate(landscape)
+        val end = after(560)
+        assertEquals(listOf(Color.Black, Color.Blue, Color.Blue, Color.Black), listOf(90, 110, 290, 310).map { end[100, it] })
+        assertTrue(end[50, 395] != Color.Black, "a scroll bar for the rest of it")
     }
 
     @Test

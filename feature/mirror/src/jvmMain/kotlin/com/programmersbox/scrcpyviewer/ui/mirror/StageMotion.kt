@@ -174,7 +174,7 @@ fun rememberStageMotion(
                 return@LaunchedEffect
             }
             val start = rotation.drawn
-            rotation.begin(ActiveTurn(start.degrees + quarter, quarter, start.size, copy, fade = reduceMotion))
+            rotation.begin(ActiveTurn(start.degrees + quarter, quarter, start.size, start.offset, copy, fade = reduceMotion))
             copy = null // the turn's now
         } finally {
             copy?.asSkiaBitmap()?.close()

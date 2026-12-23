@@ -895,7 +895,9 @@ fun MirrorWindow(
                     if (busy) snapshotFlow { pinnedStage == null && !currentHeld }.first { it }
                     val arranged = arranger.state.value
                     val target = reshapeTarget(
-                        handle.bounds, stage, oldFrame, newFrame,
+                        handle.bounds, stage,
+                        picture = (zoom ?: 0f).let { IntSize((oldFrame.width * it).roundToInt(), (oldFrame.height * it).roundToInt()) },
+                        oldFrame, newFrame,
                         workArea = handle.screen()?.workArea ?: java.awt.Rectangle(0, 0, 1280, 800),
                         density = density.density,
                         floating = currentPlacement == WindowPlacement.Floating,
@@ -906,6 +908,7 @@ fun MirrorWindow(
                     if (target != null) {
                         appResizes()
                         handle.lockAspect(null) // AppKit would hold the old shape
+                        zoom = zoom?.let { turnedZoom(it, target.stage.to, newFrame) }
                         if (animateIt) {
                             if (!busy) rotation.reshape = target.stage
                             animateWindowBounds(handle, target.bounds, ROTATION_MILLIS, grow = true, screenGeometry, ROTATION_CURVE)
@@ -994,7 +997,10 @@ fun MirrorWindow(
                 val dw = (target.width - stage.width) / density.density
                 val dh = (target.height - stage.height) / density.density
                 appResizes()
-                windowState.size = DpSize(windowState.size.width + dw.dp, windowState.size.height + dh.dp)
+                // Not through windowState.size: that write does not stick (it reads back the old size a moment later).
+                handle.bounds = handle.bounds.let {
+                    java.awt.Rectangle(it.x, it.y, (it.width + dw).roundToInt(), (it.height + dh).roundToInt())
+                }
             }
         }
 

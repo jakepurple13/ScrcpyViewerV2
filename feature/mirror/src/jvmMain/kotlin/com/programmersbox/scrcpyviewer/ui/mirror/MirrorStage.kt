@@ -235,20 +235,26 @@ internal fun Stage(
                             .stageMotionLayer(motion),
                     ) {
                         frame.value // subscribe: a new frame redraws
+                        // Where something of a size has its middle from the stage's: centred while smaller, scrolled while larger.
+                        val viewport = Size(stageW.toPx(), stageH.toPx())
+                        fun rest(length: Float, stage: Float, scroll: Int) = if (length > stage) length / 2f - scroll - stage / 2f else 0f
+                        fun rest(shown: Size) = Offset(rest(shown.width, viewport.width, h.value), rest(shown.height, viewport.height, v.value))
                         val quality = if (zoom >= 1f) FilterQuality.None else FilterQuality.Low
-                        drawLatestFrame(latestFrame, quality, orientation, greyColorFilter(motion.grey.value), rotation) { f ->
+                        drawLatestFrame(latestFrame, quality, orientation, greyColorFilter(motion.grey.value), rotation, canvasOffset = rest(size)) { f ->
                             // By the frame's own size: the last old one is still up when the canvas takes the new shape.
                             val image = orientation.orientedSize(IntSize(f.width, f.height)).let { Size(it.width * zoom, it.height * zoom) }
-                            // The zoomed stage scrolls and clips, so a turning picture needs no room made for it.
-                            rotation.picture(size, bounds = Size(Float.MAX_VALUE, Float.MAX_VALUE)) { image }
+                            rotation.picture(viewport, rest(image)) { image }
                         }
                         drawClickDot()
                         drawClickDot(followIndicator)
                     }
                 }
             }
-            VerticalScrollbar(rememberScrollbarAdapter(v), Modifier.align(Alignment.CenterEnd).fillMaxHeight(), style = barStyle)
-            HorizontalScrollbar(rememberScrollbarAdapter(h), Modifier.align(Alignment.BottomCenter).fillMaxWidth(), style = barStyle)
+            // Not during a turn: the canvas has its new shape before the window does, which is nothing to scroll.
+            if (!rotation.turning) {
+                VerticalScrollbar(rememberScrollbarAdapter(v), Modifier.align(Alignment.CenterEnd).fillMaxHeight(), style = barStyle)
+                HorizontalScrollbar(rememberScrollbarAdapter(h), Modifier.align(Alignment.BottomCenter).fillMaxWidth(), style = barStyle)
+            }
         }
     }
 }
@@ -262,7 +268,8 @@ private fun TurnedPicture.uprightIn(stage: Size) =
  * the read and the draw (a newer one was just published) is retried with the newer one. While [rotation] runs, the old
  * frame's copy lies over it, turned along, until it has faded.
  *
- * [placement] gives the image as displayed, centred on the canvas; with an [orientation] the frame is drawn flipped
+ * [placement] gives the image as displayed, about the stage's middle; this canvas's own middle is [canvasOffset] from
+ * that; with an [orientation] the frame is drawn flipped
  * (first) and rotated about that centre, like `SDL_RenderTextureRotated` in v5.0 `screen.c`.
  * [colorFilter] greys a disconnected frame ([greyColorFilter]); null on a live stage.
  */
@@ -272,12 +279,13 @@ private fun DrawScope.drawLatestFrame(
     orientation: DisplayOrientation,
     colorFilter: ColorFilter?,
     rotation: RotationTurn,
+    canvasOffset: Offset = Offset.Zero,
     placement: (VideoFrame) -> TurnedPicture,
 ) {
     repeat(3) {
         val f = latest() ?: return
         val picture = f.use { bitmap ->
-            placement(f).also { drawPicture(bitmap.asComposeImageBitmap(), it, orientation, quality, colorFilter, rotation.liveAlpha()) }
+            placement(f).also { drawPicture(bitmap.asComposeImageBitmap(), it, canvasOffset, orientation, quality, colorFilter, rotation.liveAlpha()) }
         }
         if (picture != null) {
             rotation.drawn = picture
@@ -286,8 +294,8 @@ private fun DrawScope.drawLatestFrame(
             val alpha = oldFrameAlpha(rotation.clock.value)
             if (turn.oldFrame != null && alpha > 0f) {
                 // Its own shape lies a quarter turn from the new one's.
-                val old = TurnedPicture(Size(picture.size.height, picture.size.width), picture.degrees - turn.quarter)
-                drawPicture(turn.oldFrame, old, orientation, quality, colorFilter, alpha)
+                val old = TurnedPicture(Size(picture.size.height, picture.size.width), picture.degrees - turn.quarter, picture.offset)
+                drawPicture(turn.oldFrame, old, canvasOffset, orientation, quality, colorFilter, alpha)
             }
             return
         }
@@ -297,11 +305,13 @@ private fun DrawScope.drawLatestFrame(
 private fun DrawScope.drawPicture(
     bitmap: ImageBitmap,
     picture: TurnedPicture,
+    canvasOffset: Offset,
     orientation: DisplayOrientation,
     quality: FilterQuality,
     colorFilter: ColorFilter?,
     alpha: Float,
 ) {
+    val center = center + picture.offset - canvasOffset
     // The un-rotated frame rectangle, centred.
     val w = if (orientation.swaps) picture.size.height else picture.size.width
     val h = if (orientation.swaps) picture.size.width else picture.size.height

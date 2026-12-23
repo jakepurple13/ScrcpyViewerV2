@@ -10,7 +10,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.unit.IntSize
@@ -40,6 +42,8 @@ private const val LEAN_MILLIS = 180
 private const val LEAN_HOLD_MILLIS = 1000
 private const val LEAN_BACK_MILLIS = 350
 
+private val UNBOUNDED = Size(Float.MAX_VALUE, Float.MAX_VALUE)
+
 private val RotationEasing = CubicBezierEasing(ROTATION_CURVE[0], ROTATION_CURVE[1], ROTATION_CURVE[2], ROTATION_CURVE[3])
 
 /** The stage's size (px) before and after the window reshapes for a rotation. */
@@ -47,9 +51,9 @@ data class StageReshape(val from: IntSize, val to: IntSize)
 
 /**
  * How a turning picture is drawn: [size] is its size before it is turned by [degrees] (clockwise) about the stage's
- * middle.
+ * middle, or about a point [offset] (px) from it for a zoomed picture that is scrolled.
  */
-data class TurnedPicture(val size: Size, val degrees: Float)
+data class TurnedPicture(val size: Size, val degrees: Float, val offset: Offset = Offset.Zero)
 
 /**
  * [window] resized to [width] x [height] around its middle, then moved only as far as [workArea] needs. One too large
@@ -102,13 +106,14 @@ fun oldFrameAlpha(elapsedMillis: Float): Float =
 
 /**
  * A running turn: the new frame's picture starts [from] degrees round over the [oldImage] (the picture as it was drawn,
- * before its own turn), and [oldFrame], a copy of the old frame, lies a [quarter] turn back from it. With [fade] (reduce
+ * before its own turn), whose middle was [oldOffset] from the stage's, and [oldFrame], a copy of the old frame, lies a [quarter] turn back from it. With [fade] (reduce
  * motion) nothing turns: the new frame fades in.
  */
 internal class ActiveTurn(
     val from: Float,
     val quarter: Float,
     val oldImage: Size,
+    val oldOffset: Offset,
     val oldFrame: ImageBitmap?,
     val fade: Boolean,
 )
@@ -168,6 +173,7 @@ class RotationTurn {
         lean.animateTo(0f, tween(LEAN_BACK_MILLIS, easing = RotationEasing))
     }
 
+    internal val turning: Boolean get() = active != null
     internal val holdsOldFrame: Boolean get() = active?.oldFrame != null
 
     /** Starts [turn] in place of any running one. */
@@ -187,25 +193,30 @@ class RotationTurn {
     }
 
     /**
-     * The live picture on a [stage] of this size now: [imageIn] gives its resting size in a stage. Kept inside
-     * [bounds] while it turns.
+     * The live picture on a [stage] of this size now: [imageIn] gives its resting size in a stage, [restOffset] is where
+     * its middle rests from the stage's. A picture that fits the stage stays inside it while it turns; one zoomed in past
+     * it is cut off by the stage anyway.
      */
-    internal fun picture(stage: Size, bounds: Size = stage, imageIn: (Size) -> Size): TurnedPicture {
+    internal fun picture(stage: Size, restOffset: Offset = Offset.Zero, imageIn: (Size) -> Size): TurnedPicture {
+        fun bounds(image: Size, within: Size) =
+            if (image.width <= within.width + 2f && image.height <= within.height + 2f) stage else UNBOUNDED
         val turn = active
         if (turn == null || turn.fade) {
             val image = imageIn(stage)
             val leaning = lean.value
-            if (turn != null || leaning <= 0f) return TurnedPicture(image, 0f)
+            if (turn != null || leaning <= 0f) return TurnedPicture(image, 0f, restOffset)
             val degrees = leanDegrees * leaning
-            val scale = minOf(1f + (LEAN_SCALE - 1f) * leaning, turnFitScale(image, bounds, degrees))
-            return TurnedPicture(image * scale, degrees)
+            val scale = minOf(1f + (LEAN_SCALE - 1f) * leaning, turnFitScale(image, bounds(image, stage), degrees))
+            return TurnedPicture(image * scale, degrees, restOffset)
         }
         val eased = RotationEasing.transform((clock.value / ROTATION_MILLIS).coerceIn(0f, 1f))
         val shape = reshape
         // The window can lag the clock: until it is done, its size alone decides.
         val progress = turnProgress(stage, shape, if (shape != null) eased.coerceAtMost(0.999f) else eased)
         val rest = shape?.to?.let { Size(it.width.toFloat(), it.height.toFloat()) } ?: stage
-        return turnedPicture(turn.oldImage, imageIn(rest), bounds, turn.from, progress)
+        val image = imageIn(rest)
+        return turnedPicture(turn.oldImage, image, bounds(image, rest), turn.from, progress)
+            .copy(offset = lerp(turn.oldOffset, restOffset, progress))
     }
 
     /** The live picture's opacity: below 1 only while it fades in under reduce motion. */

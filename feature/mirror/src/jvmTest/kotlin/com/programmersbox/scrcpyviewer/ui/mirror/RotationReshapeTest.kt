@@ -25,7 +25,8 @@ class RotationReshapeTest {
         held: Boolean = false,
         fit: Boolean = true,
         aspectLock: Boolean = true,
-    ) = reshapeTarget(window, stage, old, new, workArea, density, floating, held, fit, aspectLock)
+        picture: IntSize = stage,
+    ) = reshapeTarget(window, stage, picture, old, new, workArea, density, floating, held, fit, aspectLock)
 
     @Test
     fun `portrait to landscape keeps the long side and the middle`() {
@@ -68,10 +69,24 @@ class RotationReshapeTest {
     fun `the window keeps its size when it isn't the rotation's to change`() {
         assertNull(target(floating = false), "maximized or fullscreen")
         assertNull(target(held = true), "arranged, or its open / close animation runs")
-        assertNull(target(fit = false), "zoomed")
+        assertNull(target(fit = false, picture = IntSize(720, 1560)), "zoomed in past the window")
         assertNull(target(aspectLock = false))
         assertNull(target(stage = IntSize.Zero))
         assertNull(target(stage = IntSize(780, 361), old = portrait, new = landscape), "already that shape")
+    }
+
+    @Test
+    fun `at a fixed scale the window turns when it shows the whole picture`() {
+        assertEquals(Rectangle(190, 310, 836, 400), target(fit = false)?.bounds)
+        val roomy = assertNotNull(target(Rectangle(400, 100, 456, 820), IntSize(400, 780), fit = false, picture = IntSize(300, 650)))
+        assertEquals(IntSize(780, 400), roomy.stage.to, "the room around the picture turns along")
+    }
+
+    @Test
+    fun `a fixed scale only shrinks, and only when the turned picture would not fit`() {
+        assertEquals(1f / 3, turnedZoom(1f / 3, IntSize(780, 360), landscape), 0.001f)
+        assertEquals(1f / 3, turnedZoom(1f / 3, IntSize(1000, 500), landscape), 0.001f)
+        assertEquals(0.25f, turnedZoom(1f / 3, IntSize(585, 360), landscape), 0.001f)
     }
 
     private fun assertOnAspect(stage: IntSize, frame: IntSize) =
