@@ -596,9 +596,21 @@ The GitHub Pages site lives in `site/`. `site/index.html` is one self-contained 
 (`__VERSION__`, `__MAC_URL__`, `__WIN_URL__`, `__LINUX_URL__`, `__DEB_NAME__`). `site/build.sh` fills them from the
 latest GitHub release and writes the site to `_site/`. A missing installer falls back to the releases page.
 
+`site/demo.html` is a clickable demo of the app with made-up data. `site/try/` is the browser version (`try.html`): it
+mirrors and controls a real phone over USB in Chrome and Edge, or a drawn sample phone anywhere. It is plain HTML, CSS and
+JavaScript modules. `site/build.sh` bundles them, and downloads the scrcpy-server named in `gradle.properties` (checked
+against the checksum in `composeApp/build.gradle.kts`), so a scrcpy version bump reaches the page by itself. After a
+bump, run the emulator checks below, since the page speaks scrcpy's protocol itself.
+
+- `npm ci --prefix site/try && npm test --prefix site/try` runs the unit tests. The input messages are compared with
+  `site/try/test/control-bytes.json`, which `WebMirrorBytesTest` in `:core:device` checks against the app's own.
+- `site/test/try.cjs` drives the page in Chrome, and with `ADBD_PORT` set also against an emulator. How to run it is at
+  the top of the file.
+
 `.github/workflows/pages.yml` deploys it when `site/` changes on `main`, after each successful tag Build run, and on
 demand (`gh workflow run pages.yml`). Pull requests that touch `site/` build it without deploying. To preview
-locally, run `site/build.sh` (needs `gh` and `jq`) and open `_site/index.html`.
+locally, run `site/build.sh` (needs `gh`, `jq` and Node), then `python3 -m http.server -d _site` and open
+`http://localhost:8000`. The browser version needs `localhost` or HTTPS to reach a phone.
 
 The repository's Pages source must be set to **GitHub Actions** (Settings › Pages).
 

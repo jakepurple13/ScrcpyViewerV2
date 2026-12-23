@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Web mirror mockup</title>
+<meta name="claude:search" content="Interactive mockup of a light browser version of Scrcpy Vwr, an Android mirroring app. Step through connecting a phone, mirroring it and using the few tools, in three layouts, one combining the other two, and three window widths. Teal Material look with a phone on a stage.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Flex:wdth,wght@100..125,400..700&display=swap">
+<style>
+:root{color-scheme:light dark;--p:light-dark(#006a6a,#4cdada);--onp:light-dark(#fff,#003737);--pc:light-dark(#9cf1f0,#004f4f);--onpc:light-dark(#002020,#9cf1f0);--sf:light-dark(#f4fbfa,#0e1514);--ink:light-dark(#161d1d,#dde4e3);--mut:light-dark(#3f4948,#bec9c8);--c:light-dark(#e3e9e8,#1f2727);--c2:light-dark(#fff,#2b3333);--ln:light-dark(#bec9c8,#3f4948);--stage:light-dark(#cfe9e7,#06302f);
+--sp:linear(0,.009,.035 2.1%,.141 4.4%,.723 12.9%,.938 16.7%,1.017 20.3%,1.039 24.1%,1.034 28.2%,1.009 37.6%,.998 46.3%,1);--em:cubic-bezier(.2,0,0,1)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--sf);color:var(--ink);font:16px/1.5 "Roboto Flex",Roboto,system-ui,sans-serif;overflow-x:clip}
+h1,h2,p{margin:0}h1{font-size:clamp(26px,4vw,36px);line-height:1.1;font-stretch:112%}h2{font-size:24px;line-height:1.2;text-wrap:balance}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}:focus-visible{outline:3px solid var(--p);outline-offset:2px}
+.page{max-width:1240px;margin:auto;padding:24px 16px 48px}
+.bar{display:flex;flex-wrap:wrap;gap:10px 20px;margin:16px 0;align-items:center}
+.seg{display:flex;flex-wrap:wrap;background:var(--c);border-radius:24px;padding:4px}
+.seg button{min-height:40px;padding:0 14px;border-radius:20px;font-size:14px;transition:background .25s,color .25s}
+.seg [aria-pressed=true]{background:var(--p);color:var(--onp)}
+.win{width:var(--w,100%);max-width:100%;margin:auto;border-radius:16px;overflow:hidden;border:1px solid var(--ln);transition:width .6s var(--sp);container-type:inline-size;position:relative}
+.url{display:flex;gap:7px;align-items:center;padding:9px 14px;background:var(--c);font-size:13px;color:var(--mut)}.url i{width:11px;height:11px;border-radius:50%;background:var(--ln)}.url span{margin-left:10px}
+.app{height:700px;display:grid;grid-template-rows:auto 1fr;background:var(--stage);position:relative;overflow:hidden}
+.top{display:flex;align-items:center;gap:10px;padding:12px 16px;z-index:3}.top b{font-stretch:112%}.logo{width:30px;height:30px;border-radius:9px;background:var(--p);color:var(--onp);display:grid;place-items:center}
+.chip{font-size:14px;background:var(--c2);border-radius:16px;padding:5px 12px;opacity:0;transform:translateY(-8px);transition:.4s var(--em);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.on .chip{opacity:1;transform:none}
+.top .get{margin-left:8px}.tog{margin-left:auto;min-height:44px;padding:0 14px;border-radius:22px;display:flex;gap:8px;align-items:center;font-size:14px;opacity:0;pointer-events:none;transition:opacity .3s,background .2s}.tog:hover{background:var(--c)}.tog svg{width:20px;fill:none;stroke:currentColor;stroke-width:2}.C.on .tog{opacity:1;pointer-events:auto}
+.btn.o{background:none;color:var(--ink);box-shadow:inset 0 0 0 1px var(--mut)}
+.phone{view-transition-name:phone}.dock{view-transition-name:dock}.side{view-transition-name:side}.vt .phone,.vt .dock,.vt .side{transition:none}
+::view-transition-group(*){animation-duration:.6s;animation-timing-function:var(--sp)}@media(prefers-reduced-motion:reduce){::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}}::view-transition-old(root),::view-transition-new(root){animation-duration:.25s}::view-transition-old(phone){display:none}::view-transition-new(phone){animation:none;width:100%;height:100%}
+::view-transition-old(side){animation:out .3s var(--em) both}@keyframes out{to{opacity:0;transform:translateX(60px)}}::view-transition-new(side){animation:inn .5s var(--sp) both}@keyframes inn{from{opacity:0;transform:translateX(60px)}}
+.btn{min-height:44px;padding:0 20px;border-radius:22px;background:var(--p);color:var(--onp);font-weight:600;transition:border-radius .3s var(--sp),transform .3s var(--sp);white-space:nowrap}.btn:active{border-radius:10px;transform:scale(.97)}.btn.t{background:var(--pc);color:var(--onpc)}
+.body{position:relative;min-height:0}
+.phone{position:absolute;left:50%;top:0;height:calc(100% - 104px);aspect-ratio:9/19.5;translate:-50% 0;background:#0b1111;border-radius:30px;padding:7px;box-shadow:0 18px 40px #0004;transition:left .6s var(--sp),height .6s var(--sp),rotate .6s var(--sp),scale .6s var(--sp),translate .6s var(--sp),top .6s var(--sp)}
+.scr{height:100%;border-radius:24px;overflow:hidden;position:relative;background:linear-gradient(165deg,#17686b,#e39a6c);color:#fff}
+.scr>div{position:absolute;inset:0;transition:opacity .35s,transform .45s var(--em)}
+.off{opacity:.0;pointer-events:none}
+.home{padding:42% 9% 0;display:grid;grid-template-columns:repeat(4,1fr);align-content:start;gap:14px 6px;font-size:11px;text-align:center}.home h3{grid-column:1/-1;margin:0 0 24%;font-size:44px;font-weight:400;line-height:1}
+.home button{padding:0;display:grid;justify-items:center;gap:4px}.home i{width:38px;height:38px;border-radius:13px;display:block}
+.inapp{background:#f7faf9;color:#16201f;padding:16% 8%;transform:scale(.6)}.inapp.show{transform:none}.inapp i{display:block;height:44px;border-radius:12px;background:#dfe9e8;margin-top:12px}
+.ask{background:#0008;display:grid;place-items:center;padding:8%}.ask section{background:#fff;color:#16201f;border-radius:20px;padding:16px;font-size:13px}.ask .btn{margin-top:12px;width:100%;background:#006a6a;color:#fff;font-size:14px}
+.dark{background:#0b1111}
+.start{position:absolute;inset:0;display:grid;grid-template-columns:1fr;align-content:center;justify-items:start;gap:16px;width:min(46%,440px);left:7%;transition:opacity .35s,transform .5s var(--em)}
+.start h2{font-size:clamp(28px,4.4cqw,44px);line-height:1.05;font-stretch:112%}.start .small{font-size:14px;color:var(--mut)}
+.app:not(.on) .start{opacity:1}.on .start{opacity:0;transform:translateX(-40px);pointer-events:none}
+.app:not(.on) .phone{left:74%;top:4%;height:104%;rotate:6deg}
+.dock{position:absolute;bottom:18px;left:50%;translate:-50% 0;display:flex;gap:4px;background:var(--c2);border-radius:32px;padding:8px;box-shadow:0 6px 20px #0003;transition:transform .5s var(--sp) .1s,opacity .3s}
+.app:not(.on) .dock{transform:translateY(120px);opacity:0;pointer-events:none}
+.dock button{min-width:60px;min-height:52px;border-radius:24px;display:grid;justify-items:center;align-content:center;gap:2px;font-size:13px;padding:0 8px;transition:background .2s}.dock button:hover{background:var(--c)}.dock svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.dock hr{width:1px;height:32px;border:0;background:var(--ln);margin:auto 4px}
+.side{position:absolute;right:5%;bottom:24px;width:min(38%,380px);background:var(--pc);color:var(--onpc);border-radius:28px;padding:22px;display:grid;gap:12px;justify-items:start;transition:.5s var(--sp);opacity:0;transform:translateX(60px);pointer-events:none}
+.B.on .side{opacity:1;transform:none;pointer-events:auto}
+.B.on .phone{left:28%;height:calc(100% - 24px)}
+.B .dock{left:auto;right:5%;translate:0 0;bottom:auto;top:12px;width:min(38%,380px);display:grid;grid-template-columns:repeat(3,1fr);border-radius:28px;padding:12px;gap:8px}.B .dock hr{display:none}.B .dock button{min-height:84px;background:var(--c);font-size:14px}.B .dock svg{width:26px;height:26px}
+.app.rot .phone{rotate:-90deg;scale:.72}
+.toast{position:absolute;left:16px;bottom:104px;max-width:min(330px,calc(100% - 32px));background:var(--ink);color:var(--sf);border-radius:18px;padding:14px 16px;font-size:14px;z-index:6;transform:translateX(-120%);opacity:0;transition:transform .5s var(--sp),opacity .3s}.toast.show{transform:none;opacity:1}.toast button{text-decoration:underline;padding:6px 0;display:block;font-weight:600}
+.flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}.flash.go{animation:f .5s}@keyframes f{20%{opacity:.9}}
+.scrim{position:absolute;inset:0;background:#0007;opacity:0;pointer-events:none;transition:opacity .3s;z-index:7;display:grid;place-items:center;padding:16px}.scrim.show{opacity:1;pointer-events:auto}
+.sheet{background:var(--sf);border-radius:28px;padding:24px;max-width:480px;max-height:100%;overflow:auto;display:grid;gap:14px;transform:translateY(60px) scale(.95);transition:transform .5s var(--sp)}.show .sheet{transform:none}.sheet ul{margin:0;padding:0;list-style:none;display:grid;gap:8px}.sheet li{padding-left:16px;position:relative}.sheet li::before{content:"";position:absolute;left:0;top:.6em;width:7px;height:7px;border-radius:50%;background:var(--p)}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.pick button{text-align:left;width:100%;background:var(--c);border-radius:14px;padding:12px 16px}
+.scope{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:24px;margin-top:40px}.scope h2{margin-bottom:8px;font-size:20px}.scope p{padding:9px 0;border-top:1px solid var(--ln)}
+@container (max-width:760px){.dock button{min-width:46px;padding:0 4px}.B .dock,.dock{left:50%;right:auto;top:auto;bottom:12px;translate:-50% 0;width:auto;display:flex;border-radius:32px;padding:6px;gap:0}.B .dock button{min-height:52px;background:none;font-size:13px}.dock hr{display:none!important}
+.B.on .phone{left:50%;height:calc(100% - 170px)}.B.on .side{left:12px;right:12px;width:auto;bottom:86px;padding:10px 16px;grid-template-columns:1fr auto;align-items:center}.side p{display:none}.side h2{font-size:16px}
+.start{width:auto;left:20px;right:20px;align-content:start;padding-top:12px}.app:not(.on) .phone{left:50%;top:330px;height:90%}.toast{bottom:90px}}
+@container (max-width:760px){.ask{align-items:start;padding-top:30%}}
+@container (max-width:760px){.tog{display:none}.top .get{margin-left:auto}.C.on .side{display:none}.C.on .phone{height:calc(100% - 104px)}}
+@container (max-width:480px){.dock span{display:none}.dock button{min-width:44px}.chip{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition-duration:.01s!important;transition-delay:0s!important;animation:none!important}}
+</style></head><body><div class="page">
+<h1>Scrcpy Vwr in the browser</h1>
+<p style="margin-top:8px;max-width:64ch;color:var(--mut)">A light version for a quick look at your phone. Press Connect phone below and click around. Phones and names are samples.</p>
+<div class="bar">
+<div class="seg" id="lay"><button data-v="C" aria-pressed="true">Combined</button><button data-v="A" aria-pressed="false">A: Stage</button><button data-v="B" aria-pressed="false">B: Side by side</button></div>
+<div class="seg" id="wid"><button data-v="100%" aria-pressed="true">Full width</button><button data-v="700px" aria-pressed="false">700</button><button data-v="360px" aria-pressed="false">360</button></div>
+<div class="seg"><button id="reset">Start over</button></div></div>
+<div class="win" id="win"><div class="url"><i></i><i></i><i></i><span>Scrcpy Vwr on the web</span></div>
+<div class="app B C" id="app">
+<div class="top"><span class="logo"><svg width="16" height="20" viewBox="0 0 16 20" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="1" width="12" height="18" rx="3"/><path d="M6 16h4"/></svg></span><b>Scrcpy Vwr</b><span class="chip" id="chip">Pixel 8</span><button class="tog" id="tog"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14 4v16"/></svg><span>Just the phone</span></button><button class="btn t get" data-act="app">Get the app</button></div>
+<div class="body">
+<div class="start"><h2>Your phone, in this tab.</h2><p>See your Android phone on this screen, and use it with your mouse and keyboard. Nothing to install.</p><div class="row"><button class="btn" id="connect">Connect phone</button><button class="btn o" id="sample">Try a sample phone</button></div><p class="small">Needs USB debugging. <button style="text-decoration:underline;padding:4px 0" data-act="help">How to turn it on</button></p></div>
+<div class="phone"><div class="scr"><div class="home" id="home"><h3>9:41</h3></div><div class="inapp off" id="inapp"><h2></h2><i></i><i></i><i></i></div><div class="ask off" id="ask"><section><b>Allow USB debugging?</b><br>This browser wants to connect to the phone.<button class="btn" id="allow">Allow</button></section></div><div class="flash" id="flash"></div></div></div>
+<div class="dock" id="dock"></div>
+<div class="side" id="side"><h2></h2><p></p><button class="btn" data-act="app">Get the app</button></div>
+<div class="toast" id="toast" role="status"></div></div>
+<div class="scrim" id="scrim"><div class="sheet" id="sheet"></div></div>
+</div></div>
+<div class="scope"><section><h2>In the browser</h2><div id="in"></div></section><section><h2>Could go either way</h2><div id="mid"></div></section><section><h2>Only in the app</h2><div id="out"></div></section></div>
+</div><script>{
+const $=i=>document.getElementById(i),app=$('app'),later=(f,t)=>setTimeout(f,t);
+const lists={in:['See and control one phone','A sample phone to try without one','Back, Home and Recents','Type and paste text','Screenshot, saved as a download','Rotate','Drop an APK to install it','Light and dark theme'],mid:['Phone sound','Short screen recording','Live log'],out:['Full recording and GIFs','Files, databases and app tools','Network capture and bug reports','Quick actions and macros','Several phones, Wi-Fi and remote','AI agents, skins and widgets']};
+for(const k in lists)$(k).innerHTML=lists[k].map(x=>`<p>${x}</p>`).join('');
+const ic={back:'M15 5l-7 7 7 7',home:'M4 11l8-7 8 7v9H4z',recents:'M5 5h14v14H5z',shot:'M4 8h4l2-3h4l2 3h4v11H4zM12 16a3 3 0 100-6 3 3 0 000 6',rotate:'M20 12a8 8 0 11-3-6l3 2M20 3v5h-5',apk:'M12 4v11M7 10l5 5 5-5M5 20h14'};
+const names={back:'Back',home:'Home',recents:'Recents',shot:'Screenshot',rotate:'Rotate',apk:'Install'};
+$('dock').innerHTML=Object.keys(ic).map(k=>(k==='shot'?'<hr>':'')+`<button data-act="${k}" aria-label="${names[k]}"><svg viewBox="0 0 24 24"><path d="${ic[k]}"/></svg><span>${names[k]}</span></button>`).join('');
+$('home').insertAdjacentHTML('beforeend',[['Photos','#f2c14e'],['Maps','#5bba6f'],['Chat','#4d8fd6'],['Music','#d9576c'],['Mail','#fff'],['Clock','#263b52'],['Files','#7ad0cf'],['Settings','#8b9796']].map(([n,c])=>`<button data-open="${n}"><i style="background:${c}"></i>${n}</button>`).join(''));
+let tt;const toast=(h)=>{const t=$('toast');clearTimeout(tt);t.innerHTML=h;t.classList.add('show');tt=later(()=>t.classList.remove('show'),5000)};
+const tip=['Use it like a touchscreen','Click and drag on the phone, or type on your keyboard. Right click is Back.'];
+const card=(t,p)=>{const c=[...$('side').children].slice(0,2);c.forEach(x=>x.animate([{opacity:1},{opacity:0,transform:'translateY(-8px)'}],{duration:120}).onfinish=()=>{c[0].textContent=t;c[1].textContent=p;x.animate([{opacity:0,transform:'translateY(10px)'},{opacity:1,transform:'none'}],{duration:260,easing:'cubic-bezier(.2,0,0,1)'})})};
+[...$('side').children].slice(0,2).forEach((x,i)=>x.textContent=tip[i]);
+let ct;const say=(t,p)=>{if(app.classList.contains('B')&&app.clientWidth>760){card(t,p);clearTimeout(ct);ct=later(()=>card(...tip),7000)}else toast(t+'<button data-act="app">'+p+'</button>')};
+const morph=f=>{if(!document.startViewTransition||!app.classList.contains('on')||matchMedia('(prefers-reduced-motion:reduce)').matches)return f();app.classList.add('vt');document.startViewTransition(f).finished.finally(()=>app.classList.remove('vt'))};
+const label=()=>$('tog').lastElementChild.textContent=app.classList.contains('B')?'Just the phone':'Show tools';
+const sheet=h=>{$('sheet').innerHTML=h;$('scrim').classList.add('show')},close=()=>$('scrim').classList.remove('show');
+const open=n=>{$('inapp').firstElementChild.textContent=n;$('inapp').classList.remove('off');$('inapp').classList.add('show')},goHome=()=>{$('inapp').classList.add('off');$('inapp').classList.remove('show')};
+const acts={back:goHome,home:goHome,recents:()=>open('Recent apps'),rotate:()=>app.classList.toggle('rot'),
+shot(){$('flash').classList.remove('go');void $('flash').offsetWidth;$('flash').classList.add('go');say('Screenshot saved','Need a video? The free app records.')},
+apk(){say('Installing sample.apk','The app can install on several phones at once.');later(()=>{say('sample.apk is installed','The app can also clear its data and read its log.');goHome();later(()=>open('Sample app'),500)},1600)},
+app(){sheet('<h2>Do more with the free app</h2><ul>'+lists.out.map(x=>`<li>${x}</li>`).join('')+'</ul><p>For Mac, Windows and Linux.</p><div class="row"><button class="btn" data-act="close">Download for Mac</button><button class="btn t" data-act="close">Keep using the web</button></div>')},
+help(){sheet('<h2>Turn on USB debugging</h2><ul><li>On the phone, open Settings, then About phone.</li><li>Tap Build number seven times.</li><li>Go back, open Developer options, and turn on USB debugging.</li></ul><button class="btn" data-act="close">Got it</button>')},close};
+document.addEventListener('click',e=>{const a=e.target.closest('[data-act]'),o=e.target.closest('[data-open]');if(a)acts[a.dataset.act]();else if(o&&app.classList.contains('on'))open(o.dataset.open);else if(e.target===$('scrim'))close()});
+$('connect').onclick=()=>{sheet('<h2>Pick your phone</h2><p>Your browser shows its own list here.</p><div class="pick"><button id="px">Pixel 8</button></div>');$('px').onclick=()=>{close();$('ask').classList.remove('off');toast('Tap Allow on the phone.')}};
+$('sample').onclick=()=>{$('chip').textContent='Sample phone';app.classList.add('on');later(()=>say('This is a sample phone','Click around. Connect your own when you are ready.'),700)};
+$('tog').onclick=()=>morph(()=>{app.classList.toggle('B');app.classList.toggle('A');label()});
+$('allow').onclick=()=>{$('chip').textContent='Pixel 8';$('ask').classList.add('off');$('toast').classList.remove('show');app.classList.add('on')};
+$('reset').onclick=()=>{close();goHome();$('ask').classList.add('off');$('toast').classList.remove('show');app.classList.remove('on','rot')};
+const seg=(id,f)=>$(id).onclick=e=>{const b=e.target.closest('button');if(!b)return;for(const x of $(id).children)x.setAttribute('aria-pressed',x===b);f(b.dataset.v)};
+seg('lay',v=>morph(()=>{app.classList.remove('A','B','C');app.classList.add(...(v==='C'?['B','C']:[v]));label()}));seg('wid',v=>$('win').style.setProperty('--w',v));
+}</script></body></html>

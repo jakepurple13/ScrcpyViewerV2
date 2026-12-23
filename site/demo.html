@@ -52,6 +52,8 @@ svg.i.s18{width:18px; height:18px} svg.i.s16{width:16px; height:16px} svg.i.s20{
 .page-bar img{width:28px; height:28px; border-radius:7px}
 @media (max-width:519.9px){ .demo-tag .long{display:none} } .demo-tag{flex:none; padding:4px 10px; border-radius:8px; background:var(--tertiary-container); color:var(--on-tertiary-container); font-size:12px; line-height:16px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
 .page-bar .site{color:var(--primary); font-weight:500; text-decoration:none; white-space:nowrap; padding:8px}
+.page-bar .own svg{display:none; vertical-align:middle}
+@media (max-width:900px){ .page-bar .own span{display:none} .page-bar .own svg{display:inline} }
 @media (max-width:640px){ .page-bar .site span,.page-bar .brand span{display:none} .page-bar{gap:8px} }
 
 /* Buttons */
@@ -393,6 +395,7 @@ body:has(#desk.single) .snacks{bottom:calc(68px + env(safe-area-inset-bottom,0px
   <span class="demo-tag">Demo<span class="long"> with made-up data</span></span>
   <span class="grow"></span>
   <button class="ib" id="pageTheme" aria-label="Switch light or dark theme"></button>
+  <a class="site own" href="try.html" aria-label="Use your own phone in the browser"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.500"/><path d="M11 18h2"/></svg><span>Use your own phone</span></a>
   <a class="site" href="index.html" aria-label="Back to the website"><span>Back to the website</span></a>
   <a class="btn" id="pageDl" href="index.html#download">Download</a>
 </header>
