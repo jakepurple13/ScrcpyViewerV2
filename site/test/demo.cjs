@@ -532,6 +532,103 @@ check('the demo label is readable on a phone', async p => {
   ok(await p.locator('.demo-tag').evaluate(n => n.scrollWidth <= n.clientWidth), 'not cut off');
 }, { width: 360, height: 740 });
 
+// ---- Sweeps: every screen of the main window and every tab of a mirror window
+
+const SCREENS = ['devices', 'presets', 'actions', 'many', 'agents', 'reports', 'traces', 'repros', 'settings'];
+const TABS = ['actions', 'apps', 'files', 'data', 'network', 'logcat', 'send', 'macros', 'shell', 'inspect'];
+/** Calls visit(name, root) on each place. Tabs open in the Pixel's mirror window. */
+const everywhere = async (p, visit) => {
+  for (const k of SCREENS) { await p.evaluate(k => demo.go(k), k); await wait(450); await visit(k, `.screen[data-screen=${k}]`); }
+  await p.evaluate(() => demo.openMirror('pixel')); await wait(1500);
+  for (const k of TABS) { await p.evaluate(k => demo.mirrors.pixel.showTab(k), k); await wait(650); await visit('tab ' + k, '.win[data-win^=mirror] .sheet-in'); }
+};
+
+for (const mode of ['light', 'dark']) check(`sweep: everything fits at every width, ${mode}`, async p => {
+  await p.evaluate(m => demo.setTheme({ mode: m }), mode);
+  const bad = [];
+  await everywhere(p, async (name, root) => {
+    for (const w of [360, 520, 700, 1000, 1440]) {
+      await p.setViewportSize({ width: w, height: 860 }); await wait(260);
+      bad.push(...(await p.evaluate(root => {
+        const out = [], n = document.querySelector(root); if (!n) return ['no ' + root];
+        if (document.documentElement.scrollWidth > innerWidth) out.push('page scrolls sideways');
+        const t = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+        while (t.nextNode()) {
+          const s = t.currentNode.textContent.trim(), e = t.currentNode.parentElement; if (s.length < 5 || !e.checkVisibility({ opacityProperty: true }) || e.closest('.leaving,.phone,[aria-hidden=true]')) continue;
+          const r = document.createRange(); r.selectNodeContents(t.currentNode); const b = r.getBoundingClientRect(), lh = parseFloat(getComputedStyle(e).lineHeight) || 20;
+          if (b.width && b.width < 40 && b.height > lh * 1.6) out.push('squeezed: ' + s.slice(0, 30));
+        }
+        return out;
+      }, root)).map(x => `${name} at ${w}: ${x}`));
+    }
+    await p.setViewportSize({ width: 1440, height: 860 });
+  });
+  eq(bad, []);
+});
+
+check('sweep: every button does something and has a name', async p => {
+  await p.addInitScript(() => { window.setInterval = () => 0; }); // nothing ticks, so a change comes from the click
+  await p.reload(); await p.waitForFunction(() => window.demo);
+  await p.evaluate(() => demo.openMirror('pixel')); await wait(1500);
+  const bad = []; let clicks = 0;
+  for (const [k, tab] of [...SCREENS.map(k => [k, false]), ...TABS.map(k => [k, true])]) {
+    const r = await p.evaluate(async ([k, tab]) => {
+      const out = [], seen = new Set(), sleep = ms => new Promise(r => setTimeout(r, ms)); let clicks = 0;
+      const root = () => tab ? document.querySelector('.win[data-win^=mirror] .sheet-in .tab:not(.leaving)') : document.querySelector(`.screen[data-screen=${k}]:not(.leaving)`);
+      const open = async () => { if (tab) { demo.openMirror('pixel'); demo.mirrors.pixel.showTab(k); } else { demo.wm.front('main'); demo.go(k); } await sleep(700); };
+      const name = b => (b.getAttribute('aria-label') || b.innerText || b.title || '').trim().split('\n')[0];
+      let changed = false; const o = new MutationObserver(l => { if (l.some(m => m.target.id !== 'snacks' || m.addedNodes.length)) changed = true; });
+      o.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+      await open(); const first = root();
+      while (clicks < 60) {
+        if (!root() || root() !== first && !root().checkVisibility()) await open();
+        const b = [...root().querySelectorAll('button,[role=button]')].find(b => !seen.has(name(b)) && !b.disabled && b.checkVisibility() && !b.closest('.leaving,.phone,[inert]'));
+        if (!b) break;
+        const n = name(b); seen.add(n); if (!n) { out.push('no name: ' + b.outerHTML.slice(0, 90)); continue; }
+        if (['aria-selected', 'aria-checked', 'aria-current', 'aria-pressed'].some(a => b.hasAttribute(a) && b.getAttribute(a) !== 'false' && !/switch|checkbox/.test(b.getAttribute('role')))) continue;
+        changed = true; for (let i = 0; i < 20 && changed; i++) { changed = false; await sleep(80); } // settle first
+        changed = false; clicks++; b.click(); for (let i = 0; i < 30 && !changed; i++) await sleep(20);
+        if (!changed) out.push('does nothing: ' + n);
+        await sleep(60); (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep(60);
+      }
+      o.disconnect(); return { out, clicks };
+    }, [k, tab]);
+    clicks += r.clicks; bad.push(...r.out.map(x => `${tab ? 'tab ' : ''}${k}: ${x}`)); if (process.env.VERBOSE) console.log(k, r.clicks);
+  }
+  eq(bad, []); ok(clicks > 150, 'clicked only ' + clicks);
+});
+
+check('sweep: Tab moves through every screen with a visible focus ring', async p => {
+  const bad = [];
+  await everywhere(p, async (name, root) => {
+    await p.evaluate(root => { const f = document.querySelector(root).querySelector('button,input'); f?.focus(); }, root);
+    for (let i = 0; i < 14; i++) {
+      await p.keyboard.press('Tab');
+      const r = await p.evaluate(() => { const e = document.activeElement; if (!e || e === document.body) return null; const w = e.closest('.field') || e, on = [e, w].some(x => { const s = getComputedStyle(x); return (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== 'none'; }); return on && !e.closest('[inert],.leaving') ? null : e.outerHTML.slice(0, 100); });
+      if (r) bad.push(`${name}: ${r}`);
+    }
+  });
+  eq([...new Set(bad)], []);
+});
+
+check('sweep: reduced motion moves nothing', async p => {
+  const bad = [];
+  const look = async name => { for (const t of await p.evaluate(() => document.getAnimations().filter(a => a.playState === 'running').flatMap(a => { const f = a.effect.getKeyframes(), t = a.effect.getTiming(), prop = a.transitionProperty; return (t.duration > 1 && (prop === 'transform' || f.some(k => k.transform && k.transform !== 'none'))) ? [(a.effect.target?.className?.baseVal ?? a.effect.target?.className ?? '?') + ' ' + (prop || a.animationName || 'script')] : []; }))) bad.push(name + ': ' + t); };
+  for (const k of SCREENS) { await p.evaluate(k => { demo.go(k); }, k); await look(k); await wait(120); await look(k); }
+  await p.evaluate(() => { demo.openMirror('pixel'); }); await look('mirror'); await wait(1500);
+  for (const k of TABS) { await p.evaluate(k => { demo.mirrors.pixel.showTab(k); }, k); await look('tab ' + k); await wait(150); await look('tab ' + k); }
+  eq([...new Set(bad)], []);
+}, { reducedMotion: 'reduce' });
+
+check('send history brings back what was sent', async p => {
+  await mirror(p); const s = await sheet(p, 'Send');
+  await s.getByRole('radio', { name: 'Notification' }).click(); await wait(400);
+  await s.getByRole('textbox', { name: 'Title' }).fill('Kept title'); await s.getByRole('button', { name: 'Send', exact: true }).click(); await wait(900);
+  await s.getByRole('radio', { name: 'Link' }).click(); await wait(400);
+  await s.locator('.hist', { hasText: 'Kept title' }).locator('button').first().click(); await wait(400);
+  eq(await s.getByRole('textbox', { name: 'Title' }).inputValue(), 'Kept title');
+});
+
 // ---- runner
 
 (async () => {
