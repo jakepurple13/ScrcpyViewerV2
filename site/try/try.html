@@ -3,12 +3,48 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Scrcpy Vwr in your browser</title>
+<title>Scrcpy Vwr in your browser: use your Android phone from a tab</title>
+<meta name="description" content="See your Android phone in a browser tab and use it with your mouse and keyboard. Nothing to install: plug it in, or try a sample phone.">
+<meta name="theme-color" content="#006A6A">
 <link rel="icon" type="image/png" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wdth,wght@8..144,25..151,300..1000&display=swap">
 <link rel="stylesheet" href="try/style.css">
 </head>
-<body>
-<h1>Your phone, in this tab.</h1>
+<body data-screen="start" data-tools="panel">
+<header>
+  <a class="brand" href="index.html" aria-label="Scrcpy Vwr website"><img src="icon.png" alt="" width="32" height="32"><span>Scrcpy Vwr</span></a>
+  <span id="connected" hidden><b id="name"></b><button class="btn text" id="disconnect" type="button">Disconnect</button></span>
+  <button class="btn text" id="toggle" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14 4v16"/></svg><span>Just the phone</span></button>
+  <button class="btn tonal" type="button" data-app>Get the app</button>
+</header>
+<main>
+  <section id="start">
+    <h1>Your phone, in this tab.</h1>
+    <p>See your Android phone on this screen, and use it with your mouse and keyboard. Nothing to install.</p>
+    <p id="error" role="alert" hidden></p>
+    <div class="row">
+      <button class="btn filled" id="connect" type="button">Connect phone</button>
+      <button class="btn outline" id="sample" type="button">Try a sample phone</button>
+    </div>
+    <p id="support" class="small">Plug it in with a USB cable. It needs USB debugging. <button class="link" id="help" type="button">How to turn it on</button></p>
+  </section>
+  <section id="connecting" hidden>
+    <span class="spinner" aria-hidden="true"></span>
+    <h1 id="step" role="status"></h1>
+    <button class="btn outline" id="cancel" type="button">Cancel</button>
+  </section>
+  <div id="area"><div id="phone"><div id="stage"></div><textarea id="keys" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Phone. What you type goes to the phone. Ctrl + Shift + X leaves the phone."></textarea><span id="leave" aria-hidden="true">Ctrl + Shift + X leaves the phone</span></div></div>
+  <div id="tools" role="toolbar" aria-label="Phone tools" hidden></div>
+  <aside id="card" hidden><div id="said"></div><button class="btn filled" type="button" data-app>Get the app</button></aside>
+  <div id="message" hidden></div>
+  <div id="live" role="status"></div>
+</main>
+<dialog id="helpSheet" aria-labelledby="helpTitle">
+  <h2 id="helpTitle">Turn on USB debugging</h2>
+  <ol><li>On the phone, open Settings, then About phone.</li><li>Tap Build number seven times.</li><li>Go back, open Developer options, and turn on USB debugging.</li></ol>
+  <form method="dialog"><button class="btn filled">Got it</button></form>
+</dialog>
 <script type="module" src="try/try.js"></script>
 </body>
 </html>
