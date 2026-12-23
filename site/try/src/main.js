@@ -66,7 +66,7 @@ const view = createView({
   onSample() {
     if (phone || attempt) return;
     use(idle);
-    view.say('This is a sample phone', "Click around. Connect your own when you're ready.");
+    view.say('This is a sample phone', "Click around. Connect your own when you're ready.", { label: 'See the full demo', href: 'demo.html' });
   },
   onTool(id) { tools[id]?.(); },
   onDisconnect() { leave(); },

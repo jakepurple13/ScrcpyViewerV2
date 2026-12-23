@@ -116,11 +116,11 @@ export function createView({ onConnect, onSample, onTool, onDisconnect, onFile }
     p.textContent = detail;
     if (progress) return [h, bar];
     if (!action) return [h, p];
-    const b = document.createElement('button');
-    b.type = 'button';
+    const b = document.createElement(action.href ? 'a' : 'button');
+    if (action.href) b.href = action.href;
+    else { b.type = 'button'; b.addEventListener('click', action.run); }
     b.className = 'act';
     b.textContent = action.label;
-    b.addEventListener('click', action.run);
     return [h, p, b];
   };
   const bar = document.createElement('progress');
@@ -190,7 +190,7 @@ export function createView({ onConnect, onSample, onTool, onDisconnect, onFile }
       if (!w || !h) return;
       glide(() => $('phone').style.setProperty('--ar', w / h));
     },
-    /** [action] is {label, run}. With one, the words stay until something else is said. */
+    /** [action] is {label, run} or {label, href}. Words with something to run stay until something else is said. */
     say(title, detail, action, progress = false) {
       clearTimeout(timer);
       const what = [title, detail, action, progress];
@@ -203,7 +203,7 @@ export function createView({ onConnect, onSample, onTool, onDisconnect, onFile }
         message.hidden = false;
         play(message, [{ opacity: 0, transform: 'translateY(24px)' }, { opacity: 1, transform: 'none' }], 450, SPRING);
       }
-      if (!action && !progress) timer = setTimeout(rest, CARD_MS);
+      if (!action?.run && !progress) timer = setTimeout(rest, CARD_MS);
     },
     rest,
     /** Shows a bar under [title], until something else is said. Returns a function that moves it, from 0 to 1. */

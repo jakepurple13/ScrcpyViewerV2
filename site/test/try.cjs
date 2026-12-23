@@ -285,6 +285,34 @@ check('app: the sheet fits a small window', async p => {
   ok(b.x >= 0 && b.x + b.width <= 360 && b.y >= 0 && b.y + b.height <= 560, 'inside: ' + JSON.stringify(b));
 }, { width: 360, height: 560 });
 
+// ---- The website around it
+
+check('site: the pages link to each other', async p => {
+  const to = async (page, href) => { await p.goto(new URL(page, p.url()).href); return p.locator(`a[href="${href}"]:visible`).count(); };
+  ok(await to('index.html', 'try.html') > 0, 'the website offers the browser version');
+  ok(await to('index.html', 'demo.html') > 0, 'the website still offers the demo');
+  ok(await to('demo.html', 'try.html') > 0, 'the demo offers the browser version');
+  await p.goto(new URL('try.html', p.url()).href); await p.waitForFunction(() => window.tryPage);
+  await sample(p);
+  eq(await p.locator('#said').getByRole('link', { name: 'See the full demo' }).getAttribute('href'), 'demo.html');
+});
+
+for (const page of ['index.html', 'demo.html']) check(`site: ${page} still fits at 360`, async p => {
+  await p.goto(new URL(page, p.url()).href);
+  eq(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+  const b = await p.locator('a[href="try.html"]:visible').first().boundingBox();
+  ok(b.x >= 0 && b.x + b.width <= 360, 'the link is inside: ' + JSON.stringify(b));
+}, { width: 360 });
+
+check('site: privacy and credits', async p => {
+  const foot = p.locator('footer');
+  await foot.getByText("Your phone's screen stays on this computer.").waitFor();
+  eq(await foot.getByRole('link', { name: 'scrcpy' }).getAttribute('href'), 'https://github.com/Genymobile/scrcpy');
+  const licenses = await p.request.get(new URL(await foot.getByRole('link', { name: 'Licenses' }).getAttribute('href'), p.url()).href);
+  const words = await licenses.text();
+  for (const part of ['@yume-chan/adb', 'Permission is hereby granted', 'scrcpy', 'Apache License']) ok(words.includes(part), 'licenses name ' + part);
+});
+
 // ---- Connecting, with a pretend phone
 
 /** A phone on USB that never answers. [open] can make opening it fail. */
@@ -368,6 +396,9 @@ check('copied: nothing reaches the clipboard until Copy here', async (p, context
 const adb = (...args) => execFileSync(path.join(os.homedir(), 'Library/Android/sdk/platform-tools/adb'), ['-s', `emulator-${ADBD_PORT - 1}`, ...args], { encoding: 'utf8' });
 const shell = command => adb('shell', command);
 const eventually = async (fn, what, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await wait(250)) if (await fn()) return; throw new Error('never happened: ' + what); };
+/** The screen in front; empty while Android switches between two. */
+const top = () => shell('dumpsys activity activities | grep topResumedActivity || true').trim();
+const onTop = async () => { await eventually(top, 'a screen in front'); return top(); };
 const serverRuns = () => /com\.genymobile\.scrcpy/.test(shell('ps -A -o ARGS'));
 const ui = () => { shell('uiautomator dump /data/local/tmp/ui.xml >/dev/null'); return shell('cat /data/local/tmp/ui.xml'); };
 /** Clicks the middle of what [text] labels on the phone. */
@@ -391,11 +422,11 @@ emulator('the video shows, a click and the tools work, and Disconnect leaves not
   eq(await p.evaluate(() => [tryPage.phone.element.width, tryPage.phone.element.height]), [w, h]);
   ok(await p.evaluate(() => { const c = tryPage.phone.element, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; const seen = new Set(); for (let i = 0; i < d.length; i += 4004) seen.add(d[i] << 16 | d[i + 1] << 8 | d[i + 2]); return seen.size > 5; }), 'the picture is not blank');
   shell('am start -S -W -a android.settings.SETTINGS'); await wait(500);
-  const before = shell('dumpsys activity activities | grep topResumedActivity');
+  const before = await onTop();
   await tapText(p, 'Battery');
-  await eventually(() => shell('dumpsys activity activities | grep topResumedActivity') !== before, 'the row opens');
+  await eventually(() => top() && top() !== before, 'the row opens');
   await button(p, 'Home').click();
-  await eventually(() => /launcher/i.test(shell('dumpsys activity activities | grep topResumedActivity')), 'Home');
+  await eventually(() => /launcher/i.test(top()), 'Home');
   ok(serverRuns(), 'the server runs');
   await button(p, 'Disconnect').click(); await started(p); await noError(p);
   await eventually(() => !serverRuns(), 'the server ends');
@@ -403,7 +434,7 @@ emulator('the video shows, a click and the tools work, and Disconnect leaves not
 
 emulator('typing, accents and copying', async p => {
   await real(p);
-  shell('am start -S -W -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact');
+  shell('am force-stop com.google.android.contacts; am force-stop com.android.contacts; am start -W -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact');
   await tapText(p, 'First name');
   await p.keyboard.type('Hi '); await p.keyboard.insertText('é');
   await eventually(() => ui().includes('text="Hi é"'), 'the text arrives');
@@ -418,9 +449,9 @@ emulator('turning the phone', async p => {
   await button(p, 'Rotate').click();
   await until(p, () => tryPage.phone.element.width > tryPage.phone.element.height, null, 'a wide picture'); await settled(p);
   const b = await p.locator('#stage').boundingBox(); ok(b.width > b.height, 'a wide phone');
-  const before = shell('dumpsys activity activities | grep topResumedActivity');
+  const before = await onTop();
   await tapText(p, 'Network &amp; internet');
-  await eventually(() => shell('dumpsys activity activities | grep topResumedActivity') !== before, 'the row opens');
+  await eventually(() => top() && top() !== before, 'the row opens');
   shell('settings put system user_rotation 0; input keyevent HOME');
 });
 

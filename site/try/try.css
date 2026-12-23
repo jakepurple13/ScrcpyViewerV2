@@ -15,7 +15,7 @@
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
 body {
-  margin: 0; height: 100dvh; min-height: 520px; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden auto;
+  margin: 0; height: 100dvh; min-height: 520px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden auto;
   background: var(--backdrop); color: var(--on-surface); font: 400 16px/1.5 "Roboto Flex", Roboto, system-ui, sans-serif;
 }
 h1, h2, p { margin: 0; text-wrap: balance; }
@@ -86,8 +86,12 @@ main { position: relative; display: grid; gap: 12px 24px; padding: 4px clamp(12p
 #message { position: absolute; z-index: 3; left: 50%; bottom: 92px; translate: -50% 0; width: max-content; max-width: calc(100% - 24px); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 12px 18px; border-radius: 20px; background: var(--inverse-surface); color: var(--inverse-on-surface); font-size: 14px; }
 #message h2 { font-size: 15px; }
 #live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.act { min-height: 40px; padding: 0 16px; border-radius: 20px; background: var(--primary); color: var(--on-primary); font-weight: 600; }
+.act { display: inline-flex; align-items: center; text-decoration: none; min-height: 40px; padding: 0 16px; border-radius: 20px; background: var(--primary); color: var(--on-primary); font-weight: 600; }
 #message .act { background: var(--primary-container); color: var(--on-primary-container); }
+
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 24px; padding: 8px clamp(12px, 4vw, 64px) 12px; font-size: 13px; color: var(--on-surface-variant); background: var(--backdrop); z-index: 1; }
+footer a { color: inherit; }
+body:not([data-screen=start]) footer { display: none; }
 
 dialog { width: min(480px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 24px; border: 0; border-radius: 28px; background: var(--surface); color: var(--on-surface); opacity: 0; translate: 0 40px; transition: opacity .25s, translate .45s var(--spring), overlay .25s allow-discrete, display .25s allow-discrete; }
 dialog[open] { opacity: 1; translate: 0 0; }
