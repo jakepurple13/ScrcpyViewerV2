@@ -14,7 +14,51 @@ const tools = {
   home() { press(KEY.HOME); },
   recents() { press(KEY.APP_SWITCH); },
   rotate() { phone.send(rotate()); },
+  async screenshot() {
+    const from = phone;
+    try {
+      save(await from.screenshot(), `${from.name} ${stamp()}.png`);
+      if (phone === from) view.say('Screenshot saved', 'Need a video? The free app records.');
+    } catch (error) {
+      if (phone === from) view.say("The screenshot didn't work", error.message);
+    }
+  },
+  install() { view.pickFile(); },
 };
+
+const two = n => String(n).padStart(2, '0');
+function stamp(now = new Date()) {
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}.${two(now.getMinutes())}.${two(now.getSeconds())}`;
+}
+
+function save(blob, name) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = name.replace(/[\\/:*?"<>|]/g, '-');
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
+let installing = false;
+async function install(file) {
+  if (!phone) { view.say('Connect a phone first', 'Then drop the .apk file here to install it.'); return; }
+  if (!/\.apk$/i.test(file.name)) { view.say('Only .apk files can be installed', `${file.name} is not an Android app.`); return; }
+  if (installing) return;
+  const on = phone;
+  installing = true;
+  view.toolEnabled('install', false);
+  const move = view.progress(`Installing ${file.name}`);
+  try {
+    await on.install(file, move);
+    if (phone === on) view.say(`${file.name} is installed`, 'The app can also clear its data and read its log.');
+  } catch (error) {
+    if (phone === on) view.say(`${file.name} wasn't installed`, error.message);
+  } finally {
+    // Another phone may be connected by now, with an install of its own.
+    if (phone === on) ready();
+  }
+}
+function ready() { installing = false; view.toolEnabled('install', true); }
 
 const view = createView({
   onConnect() {},
@@ -24,6 +68,7 @@ const view = createView({
   },
   onTool(id) { tools[id]?.(); },
   onDisconnect() { leave(); },
+  onFile: install,
 });
 
 function use(next) {
@@ -41,6 +86,7 @@ function leave(message = '') {
   detach = null;
   phone?.close();
   phone = null;
+  ready();
   wait();
   view.start(message);
 }

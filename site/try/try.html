@@ -45,6 +45,19 @@
   <ol><li>On the phone, open Settings, then About phone.</li><li>Tap Build number seven times.</li><li>Go back, open Developer options, and turn on USB debugging.</li></ol>
   <form method="dialog"><button class="btn filled">Got it</button></form>
 </dialog>
+<dialog id="appSheet" aria-labelledby="appTitle">
+  <h2 id="appTitle">Do more with the free app</h2>
+  <ul><li>Full recording and GIFs</li><li>Files, databases and app tools</li><li>Network capture and bug reports</li><li>Quick actions and macros</li><li>Several phones, Wi-Fi and remote</li><li>AI agents, skins and widgets</li></ul>
+  <p class="small">For Mac, Windows and Linux.</p>
+  <div class="row">
+    <a class="btn filled" data-os="mac" href="__MAC_URL__">Download for Mac</a>
+    <a class="btn filled" data-os="win" href="__WIN_URL__">Download for Windows</a>
+    <a class="btn filled" data-os="linux" href="__LINUX_URL__">Download for Linux</a>
+    <a class="btn filled" data-os="other" href="index.html#download">See the downloads</a>
+    <form method="dialog"><button class="btn text">Keep using the web</button></form>
+  </div>
+</dialog>
+<input id="file" type="file" accept=".apk" hidden>
 <script type="module" src="try/try.js"></script>
 </body>
 </html>

@@ -4,6 +4,9 @@ const $ = id => document.getElementById(id);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const wide = matchMedia('(min-width: 760px)');
 const SPRING = getComputedStyle(document.documentElement).getPropertyValue('--spring').trim();
+const AGENT = navigator.userAgent;
+/** Which installer to offer. Phones get the list of downloads. */
+const OS = /iPhone|iPad|Android/.test(AGENT) ? 'other' : /Windows/.test(AGENT) ? 'win' : /Mac/.test(AGENT) ? 'mac' : /Linux|X11/.test(AGENT) ? 'linux' : 'other';
 const EMPH = 'cubic-bezier(.2, 0, 0, 1)';
 const CARD_MS = 7000;
 const REMEMBER = 'tryTools';
@@ -60,7 +63,7 @@ function glide(change) {
   });
 }
 
-export function createView({ onConnect, onSample, onTool, onDisconnect }) {
+export function createView({ onConnect, onSample, onTool, onDisconnect, onFile }) {
   const body = document.body;
   let onCancel = null;
   let timer;
@@ -107,10 +110,11 @@ export function createView({ onConnect, onSample, onTool, onDisconnect }) {
 
   // ---- What it says: in the card, or in a message above the bar
 
-  const words = ([title, detail, action]) => {
+  const words = ([title, detail, action, progress]) => {
     const h = document.createElement('h2'), p = document.createElement('p');
     h.textContent = title;
     p.textContent = detail;
+    if (progress) return [h, bar];
     if (!action) return [h, p];
     const b = document.createElement('button');
     b.type = 'button';
@@ -119,6 +123,7 @@ export function createView({ onConnect, onSample, onTool, onDisconnect }) {
     b.addEventListener('click', action.run);
     return [h, p, b];
   };
+  const bar = document.createElement('progress');
   const setCard = what => {
     $('said').replaceChildren(...words(what));
     play($('said'), [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], 300);
@@ -137,6 +142,12 @@ export function createView({ onConnect, onSample, onTool, onDisconnect }) {
   $('disconnect').addEventListener('click', () => onDisconnect());
   $('cancel').addEventListener('click', () => onCancel?.());
   $('help').addEventListener('click', () => sheet($('helpSheet')));
+  for (const opener of document.querySelectorAll('[data-app]')) opener.addEventListener('click', () => sheet($('appSheet')));
+  for (const link of $('appSheet').querySelectorAll('[data-os]')) link.hidden = link.dataset.os !== OS;
+  $('file').addEventListener('change', () => { const [file] = $('file').files; $('file').value = ''; if (file) onFile(file); });
+  // Anywhere on the page: the browser would open a dropped file in place of the page.
+  addEventListener('dragover', event => event.preventDefault());
+  addEventListener('drop', event => { event.preventDefault(); const [file] = event.dataTransfer.files; if (file) onFile(file); });
   addEventListener('keydown', event => { if (event.key === 'Tab') body.classList.add('byKeyboard'); }, true);
   addEventListener('pointerdown', () => body.classList.remove('byKeyboard'), true);
 
@@ -179,10 +190,10 @@ export function createView({ onConnect, onSample, onTool, onDisconnect }) {
       glide(() => $('phone').style.setProperty('--ar', w / h));
     },
     /** [action] is {label, run}. With one, the words stay until something else is said. */
-    say(title, detail, action) {
+    say(title, detail, action, progress = false) {
       clearTimeout(timer);
-      const what = [title, detail, action];
-      $('live').textContent = `${title}. ${detail}`;
+      const what = [title, detail, action, progress];
+      $('live').textContent = detail ? `${title}. ${detail}` : title;
       if (body.dataset.tools === 'panel' && body.dataset.screen === 'mirroring') setCard(what);
       else {
         const message = $('message');
@@ -191,9 +202,18 @@ export function createView({ onConnect, onSample, onTool, onDisconnect }) {
         message.hidden = false;
         play(message, [{ opacity: 0, transform: 'translateY(24px)' }, { opacity: 1, transform: 'none' }], 450, SPRING);
       }
-      if (!action) timer = setTimeout(rest, CARD_MS);
+      if (!action && !progress) timer = setTimeout(rest, CARD_MS);
     },
     rest,
+    /** Shows a bar under [title], until something else is said. Returns a function that moves it, from 0 to 1. */
+    progress(title) {
+      bar.value = 0;
+      bar.setAttribute('aria-label', title);
+      this.say(title, '', undefined, true);
+      return share => { bar.value = share; };
+    },
+    pickFile() { $('file').click(); },
+    toolEnabled(id, enabled) { $('tools').querySelector(`[data-tool=${id}]`).disabled = !enabled; },
     leavePhone() { $('tools').querySelector('button').focus(); },
     /** The sample phone comes first in browsers that can't reach a real one. */
     noUsb() {

@@ -95,6 +95,11 @@ dialog[open] { opacity: 1; translate: 0 0; }
 dialog::backdrop { background: #0008; opacity: 0; transition: opacity .25s, overlay .25s allow-discrete, display .25s allow-discrete; }
 dialog[open]::backdrop { opacity: 1; }
 @starting-style { dialog[open]::backdrop { opacity: 0; } }
+dialog .row { margin-top: 16px; }
+progress { width: 220px; max-width: 100%; height: 8px; margin-top: 6px; appearance: none; border: 0; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, currentColor 20%, transparent); }
+progress::-webkit-progress-bar { background: none; }
+progress::-webkit-progress-value { border-radius: 4px; background: currentColor; transition: inline-size .25s var(--emph); }
+progress::-moz-progress-bar { border-radius: 4px; background: currentColor; }
 dialog ul, dialog ol { margin: 16px 0; padding-left: 22px; display: grid; gap: 8px; }
 
 @media (max-width: 759.98px) {

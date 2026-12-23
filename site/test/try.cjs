@@ -164,6 +164,121 @@ check('sample: Disconnect goes back to the start', async p => {
   await sample(p); eq(await screen(p), 'home');
 });
 
+// ---- Tools, the card and the way to the app
+
+const said = (p, title) => until(p, t => [...document.querySelectorAll('#said h2, #message:not([hidden]) h2')].some(h => h.textContent === t), title, `it says "${title}"`);
+const apk = (name = 'game.apk') => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from('not really an app') });
+const pick = async (p, file) => { const chooser = p.waitForEvent('filechooser'); await button(p, 'Install').click(); await (await chooser).setFiles(file); };
+/** Drops a file on [selector]. Resolves to whether the page took it, so that the browser doesn't open it. */
+const drop = (p, selector, name) => p.evaluate(([selector, name]) => {
+  const data = new DataTransfer();
+  data.items.add(new File(['x'], name));
+  const on = document.querySelector(selector);
+  const over = new DragEvent('dragover', { dataTransfer: data, bubbles: true, cancelable: true });
+  const dropped = new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true });
+  on.dispatchEvent(over); on.dispatchEvent(dropped);
+  return over.defaultPrevented && dropped.defaultPrevented;
+}, [selector, name]);
+
+check('tools: Screenshot saves the picture', async p => {
+  await sample(p);
+  const saved = p.waitForEvent('download');
+  await button(p, 'Screenshot').click();
+  const file = await saved;
+  ok(/^Sample phone \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.png$/.test(file.suggestedFilename()), 'its name: ' + file.suggestedFilename());
+  const png = fs.readFileSync(await file.path());
+  eq([png.readUInt32BE(16), png.readUInt32BE(20)], [1080, 2340]);
+  await said(p, 'Screenshot saved');
+  await p.locator('#said').getByText('Need a video? The free app records.').waitFor();
+});
+
+check('tools: Install shows progress and then the app', async p => {
+  await sample(p);
+  await pick(p, apk());
+  await said(p, 'Installing game.apk');
+  await until(p, () => { const bar = document.querySelector('progress'); return bar && bar.value > 0 && bar.value < 1; }, null, 'progress moves');
+  await said(p, 'game.apk is installed');
+  await p.locator('#said').getByText('The app can also clear its data and read its log.').waitFor();
+  eq(await screen(p), 'game');
+});
+
+check('tools: a refused install says why, and Install works again', async p => {
+  await sample(p);
+  await p.evaluate(() => { const real = tryPage.phone.install; tryPage.phone.install = async () => { tryPage.phone.install = real; throw new Error('INSTALL_FAILED_INSUFFICIENT_STORAGE'); }; });
+  await pick(p, apk());
+  await said(p, "game.apk wasn't installed");
+  await p.locator('#said').getByText('INSTALL_FAILED_INSUFFICIENT_STORAGE').waitFor();
+  await pick(p, apk());
+  await said(p, 'game.apk is installed');
+});
+
+check('tools: leaving during an install says nothing on the start screen', async p => {
+  await sample(p);
+  await pick(p, apk()); await said(p, 'Installing game.apk');
+  await button(p, 'Disconnect').click(); await wait(1500);
+  ok(await p.locator('#message').isHidden(), 'no message');
+  await sample(p);
+  ok(await button(p, 'Install').isEnabled(), 'Install can be used');
+});
+
+check('tools: only .apk files are installed', async p => {
+  await sample(p);
+  await p.evaluate(() => { tryPage.phone.install = () => { throw new Error('installed'); }; });
+  await pick(p, apk('notes.txt')); await said(p, 'Only .apk files can be installed');
+  await p.evaluate(() => tryPage.view.rest());
+  ok(await drop(p, '#stage', 'notes.txt'), 'the page takes the file');
+  await said(p, 'Only .apk files can be installed');
+});
+
+check('tools: a dropped file never opens in the tab', async p => {
+  ok(await drop(p, 'h1', 'game.apk'), 'taken on the start screen');
+  await said(p, 'Connect a phone first'); await settled(p);
+  await sample(p);
+  ok(await drop(p, 'header', 'game.apk'), 'taken beside the phone');
+  await said(p, 'game.apk is installed');
+});
+
+check('card: it goes back to how to use the phone', async p => {
+  await sample(p);
+  await button(p, 'Screenshot').click(); await said(p, 'Screenshot saved');
+  await p.waitForTimeout(6000); ok(!(await p.locator('#said').innerText()).includes('touchscreen'), 'stays long enough to read');
+  await said(p, 'Use it like a touchscreen');
+});
+
+check('card: beside the bar it is a message, and it is announced', async p => {
+  await sample(p);
+  await button(p, 'Screenshot').click();
+  await until(p, () => document.querySelector('#message h2')?.textContent === 'Screenshot saved' && !document.getElementById('message').hidden);
+  eq(await p.getByRole('status').filter({ hasText: 'Screenshot saved' }).count(), 1);
+  await settled(p);
+  const box = await p.locator('#message').boundingBox(), bar = await p.locator('#tools').boundingBox();
+  ok(box.x >= 0 && box.x + box.width <= 360 && box.y + box.height <= bar.y, 'above the bar, inside the page');
+}, { width: 360 });
+
+for (const [os, platform] of [['mac', 'Macintosh; Intel Mac OS X 10_15_7'], ['win', 'Windows NT 10.0; Win64; x64'], ['linux', 'X11; Linux x86_64']]) check(`app: the sheet has the ${os} installer`, async p => {
+  await button(p, 'Get the app').click();
+  const sheet = p.getByRole('dialog');
+  await sheet.getByText('Full recording and GIFs').waitFor(); await sheet.getByText('AI agents, skins and widgets').waitFor();
+  const links = await sheet.getByRole('link', { name: /^Download for/ }).all();
+  eq(links.length, 1, 'download links');
+  eq(await links[0].getAttribute('href'), `https://example.com/${os}`);
+  await p.keyboard.press('Escape');
+  await until(p, () => !document.querySelector('dialog[open]'));
+  eq(await p.evaluate(() => document.activeElement.textContent), 'Get the app');
+}, { userAgent: `Mozilla/5.0 (${platform}) AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36` });
+
+check('app: on a phone the sheet leads to every download', async p => {
+  await button(p, 'Get the app').click();
+  const links = await p.getByRole('dialog').getByRole('link').all();
+  eq([links.length, await links[0].getAttribute('href')], [1, 'index.html#download']);
+}, { width: 390, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile Safari/604.1' });
+
+check('app: the sheet fits a small window', async p => {
+  await button(p, 'Get the app').click(); await settled(p);
+  const b = await p.getByRole('dialog').boundingBox();
+  ok(b.x >= 0 && b.x + b.width <= 360 && b.y >= 0 && b.y + b.height <= 560, 'inside: ' + JSON.stringify(b));
+}, { width: 360, height: 560 });
+
 // ---- runner
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
