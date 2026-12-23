@@ -648,6 +648,90 @@ check('every screen and tab still shows on every later visit', async p => {
   eq(bad, []);
 });
 
+// ---- Found in review
+
+check('review: a tab reopened from a message is not blank', async p => {
+  await p.evaluate(() => demo.openMirror('pixel')); await wait(1500);
+  const tab = k => p.evaluate(k => demo.mirrors.pixel.showTab(k), k);
+  await tab('actions'); await wait(600); await tab('send'); await wait(600);
+  const w = p.locator('.win[data-win^=mirror]');
+  await w.getByRole('button', { name: 'Save as quick action' }).click();
+  await w.getByRole('button', { name: 'Close quick actions' }).click(); await wait(600);
+  await p.locator('.snack').getByRole('button', { name: 'Show' }).click(); await wait(800);
+  eq(await w.locator('.sheet-in .tab').evaluate(n => getComputedStyle(n).opacity), '1');
+});
+
+check('review: Show after the mirror window closed opens it again', async p => {
+  await p.evaluate(() => demo.openMirror('pixel')); await wait(1300);
+  await p.evaluate(() => demo.mirrors.pixel.showTab('send')); await wait(500);
+  await p.getByRole('button', { name: 'Save as quick action' }).click();
+  await p.evaluate(() => demo.wm.close(demo.wm.ids().find(i => i.startsWith('mirror')))); await wait(500);
+  await p.locator('.snack').getByRole('button', { name: 'Show' }).click(); await wait(1300);
+  ok(await p.locator('.sheet-in').getByText('Open link').isVisible(), 'saved action shown');
+});
+
+check('review: saved sends really run, unknown commands say so', async p => {
+  await p.evaluate(() => demo.openMirror('pixel')); await wait(1300);
+  const run = c => p.evaluate(async c => { const ph = demo.phone('pixel'); ph.set({ app: null, dark: ph.state.dark }); const out = await runAction(ph, { id: 'x', name: 'x', kind: 'once', command: c, output: 'Done' }); return [out, ph.state.app]; }, c);
+  for (const [kind, app] of [['Link', 'shop'], ['Activity', 'shop'], ['Notification', null], ['Broadcast', null]]) {
+    await p.evaluate(() => demo.mirrors.pixel.showTab('send')); await p.getByRole('radio', { name: kind }).click(); await wait(350);
+    await p.getByRole('button', { name: 'Save as quick action' }).click(); await wait(150);
+    const cmd = await p.evaluate(() => CUSTOM_ACTIONS.at(-1).command); ok(!/^"/.test(cmd), 'no outer quotes: ' + cmd);
+    const [out, on] = await run(cmd); ok(!/doesn't know/.test(out), `${kind}: ${out}`); eq(on, app, kind);
+  }
+  eq(await p.evaluate(() => demo.phone('pixel').state && document.querySelectorAll('.win[data-win^=mirror]').length), 1);
+  await p.evaluate(() => CUSTOM_ACTIONS.push({ id: 'coffee', name: 'Coffee', kind: 'once', command: 'make coffee', output: 'Done' }));
+  has((await run('make coffee'))[0], "doesn't know");
+});
+
+check('review: applying a preset updates the advanced view', async p => {
+  await openAdvanced(p);
+  const s = await rail(p, 'presets'); await s.locator('.ld-list .row', { hasText: 'Low latency' }).click(); await wait(400);
+  await s.getByRole('button', { name: 'Apply' }).click(); await p.locator('.snack').getByRole('button', { name: 'Show' }).click(); await wait(600);
+  has(await p.locator('.screen[data-screen=devices] .command').innerText(), '--max-size=1024');
+});
+
+check('review: watching Notes shows its requests, and switching app updates the hint', async p => {
+  await p.evaluate(() => demo.openMirror('pixel')); await wait(1300);
+  await p.evaluate(() => demo.mirrors.pixel.showTab('network')); await wait(500);
+  const s = p.locator('.sheet-in');
+  await s.getByRole('button', { name: 'Start watching' }).click(); await wait(500);
+  await s.getByRole('button', { name: 'App: Shop' }).click(); await p.getByRole('menuitem', { name: 'Notes' }).click(); await wait(400);
+  await s.getByText('Use Notes on the phone').waitFor();
+  await s.getByRole('button', { name: 'Open Notes' }).click(); await wait(900);
+  ok(await s.locator('.net-row').count() > 0, 'a Notes request');
+});
+
+check('review: focus stays put after a menu or theme choice', async p => {
+  const at = () => p.evaluate(() => document.activeElement.getAttribute('aria-label') || document.activeElement.tagName);
+  await p.getByRole('button', { name: 'Choose preset' }).focus(); await p.keyboard.press('Enter'); await wait(300);
+  await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); await wait(400);
+  eq(await at(), 'Choose preset');
+  await rail(p, 'settings'); await p.getByRole('radio', { name: 'System' }).focus();
+  await p.keyboard.press('ArrowRight'); await wait(500); await p.keyboard.press('ArrowRight'); await wait(500);
+  eq(await at(), 'Dark'); eq(await p.evaluate(() => demo.theme.mode), 'dark');
+  await p.getByRole('button', { name: 'Ocean' }).focus(); await p.keyboard.press('Enter'); await wait(500);
+  eq(await at(), 'Ocean');
+});
+
+check('review: Settings shows a theme changed elsewhere', async p => {
+  await rail(p, 'settings'); await rail(p, 'devices'); await p.locator('#pageTheme').click(); await wait(700); const s = await rail(p, 'settings');
+  eq(await s.getByRole('radio', { name: 'Dark' }).getAttribute('aria-checked'), 'true');
+});
+
+check('review: deleting one macro in two windows removes only that one', async p => {
+  for (const id of ['pixel', 'galaxy']) { await p.evaluate(id => demo.openMirror(id), id); await wait(1300); await p.evaluate(id => demo.mirrors[id].showTab('macros'), id); await wait(600); }
+  for (const w of await p.locator('.win[data-win^=mirror]').all()) { const m = w.getByRole('button', { name: 'More for Write a test note' }); if (await m.count()) { await m.evaluate(n => n.click()); await p.getByRole('menuitem', { name: 'Delete' }).click(); await wait(500); } }
+  eq(await p.evaluate(() => demo.MACROS.map(m => m.name)), ['Add a backpack to the cart']);
+  await p.locator('.snack').getByRole('button', { name: 'Undo' }).first().click(); await wait(300);
+  eq(await p.evaluate(() => demo.MACROS.length), 2);
+});
+
+check('review: messages stay clear of the window switcher on phones', async p => {
+  await p.evaluate(() => demo.openMirror('pixel')); await wait(1200); await p.evaluate(() => demo.notice()); await wait(700);
+  const a = await p.locator('.snack').boundingBox(), b = await p.locator('.switcher').boundingBox(); ok(a.y + a.height <= b.y, `${a.y + a.height} over ${b.y}`);
+}, { width: 360, height: 740 });
+
 // ---- runner
 
 (async () => {

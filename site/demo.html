@@ -368,6 +368,8 @@ input[type=range]::-moz-range-thumb{border:0; width:18px; height:18px; backgroun
 .issue{display:flex; gap:10px; padding:10px 12px; border-radius:var(--r-m); background:var(--sc-high); width:100%; text-align:left} .stats{display:grid; grid-template-columns:repeat(auto-fit,minmax(88px,1fr)); gap:8px} .stats>div{padding:9px 12px; border-radius:var(--r-m); background:var(--sc-high)} .stats b{display:block; font-size:18px; white-space:nowrap; line-height:26px; font-variant-numeric:tabular-nums} .stats small{font-size:11px; color:var(--on-surface-variant)} .chart{height:110px; display:flex; align-items:flex-end; gap:1px; position:relative; border-bottom:1px solid var(--outline-variant)} .chart i{flex:1; min-width:0; background:var(--primary); border-radius:1px 1px 0 0; transition:height .2s} .chart i.jank{background:var(--error)} .chart::before{content:"16.7 ms"; position:absolute; left:0; right:0; bottom:42%; border-bottom:1px dashed var(--warn); font-size:10px; color:var(--warn)}
 .hud{position:absolute; top:44px; padding:8px 10px; border-radius:10px; background:rgb(0 0 0/.7); color:#fff; font:500 12px/17px var(--mono); white-space:pre} .hud.r{right:10px} .hud.l{left:10px}
 
+body:has(#desk.single) .snacks{bottom:calc(68px + env(safe-area-inset-bottom,0px))}
+
 /* The other main screens */
 .pagep{padding:18px 22px 24px; display:flex; flex-direction:column; gap:14px} @container winbox (max-width:560px){ .pagep{padding:12px 14px 20px} } .pagep .back-btn{align-self:flex-start; margin:-4px 0 -8px -8px}
 .ld-list .row{background:var(--card-row)} .ld-list .row.sel{background:var(--sel-bg)} .g-h{font-size:12px; font-weight:500; color:var(--on-surface-variant); padding:8px 4px 2px} .acts-r{display:flex; flex-wrap:wrap; gap:6px; align-items:center}
@@ -388,7 +390,7 @@ input[type=range]::-moz-range-thumb{border:0; width:18px; height:18px; backgroun
 @container winbox (max-width:560px){ .srow .seg{display:flex; flex-wrap:wrap; border-radius:18px} .srow .seg button{flex:1 1 auto; padding:8px 9px} .srow .seg .ck{display:none} }
 .ptiles{display:flex; flex-wrap:wrap; gap:12px} .ptile{width:92px; text-align:center; font-size:12px} .ptile .pv{height:62px; border-radius:10px; overflow:hidden; display:block; box-shadow:0 0 0 1px var(--outline-variant); transition:box-shadow .3s; margin-bottom:6px; position:relative} .ptile[aria-pressed="true"] .pv{box-shadow:0 0 0 2.5px var(--on-surface)} .ptile[aria-pressed="true"]{font-weight:600} .ptile.pal{width:72px} .ptile.pal .pv{height:50px; display:flex}
 .pvw{position:absolute; inset:0; background:var(--wallpaper), var(--backdrop); padding:8px} .pvw b{display:block; border-radius:var(--r-s); background:var(--card-bg); box-shadow:var(--pane), inset 0 0 0 1px var(--outline-variant); position:absolute; inset:8px} .pvw i{position:absolute; left:16px; top:15px; width:44px; height:6px; border-radius:3px; background:var(--outline-variant)} .pvw u{position:absolute; left:16px; bottom:15px; width:30px; height:12px; border-radius:var(--btn-r); background:var(--btn-bg); box-shadow:var(--raise)}
-/*CSS-END*/
+
 </style>
 </head>
 <body>
@@ -453,6 +455,12 @@ function anim(n, frames, opts) {
 /** Runs fn when the animation ends, not when it is cancelled. */
 const ended = (a, fn) => a.finished.then(fn, () => {});
 
+/** Makes content that left through swap() ready to show again. A finished fade-out still applies, so it would be invisible;
+    getAnimations() doesn't list it while the content is off the page. */
+function revive(n) {
+  n._out?.cancel(); n._out = null;
+  n.classList.remove('leaving'); n.inert = false; n.removeAttribute('aria-hidden');
+}
 /** Shows node in host in place of what is there. The old content leaves while the new one enters. */
 function swap(host, node, axis = 'y', dir = 1, amount = 28) {
   const old = host._cur;
@@ -466,9 +474,7 @@ function swap(host, node, axis = 'y', dir = 1, amount = 28) {
     ended(out, () => { if (host._cur !== old) old.remove(); });
   }
   if (node) {
-    // A finished fade-out still applies, so a screen that comes back would be invisible. getAnimations() doesn't list it while the screen is off the page.
-    node._out?.cancel(); node._out = null;
-    node.classList.remove('leaving'); node.inert = false; node.removeAttribute('aria-hidden');
+    revive(node);
     host.append(node);
     if (old) anim(node, {opacity: [0, 1], transform: [move(dir * amount), 'none']}, {duration: 340, delay: 60, fill: 'backwards'});
   }
@@ -797,7 +803,7 @@ function menu(anchor, items) {
   openMenu?.();
   const r = anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : {left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y};
   const m = el('div', {class: 'menu scroll', role: 'menu'}, items.filter(Boolean).map(it => it.head ? el('div', {class: 'head over'}, it.head) :
-    el('button', {type: 'button', role: 'menuitem', class: it.danger ? 'danger' : null, onclick: e => { close(); (it.on || notice)(e); }}, it.icon && icon(it.icon), el('span', {class: 'grow brk'}, it.label), it.sel && icon('check'))));
+    el('button', {type: 'button', role: 'menuitem', class: it.danger ? 'danger' : null, onclick: e => { close(); back?.focus?.({preventScroll: true}); (it.on || notice)(e); if (document.activeElement === document.body && back?.ariaLabel) document.querySelector(`[aria-label="${CSS.escape(back.ariaLabel)}"]`)?.focus({preventScroll: true}); }}, it.icon && icon(it.icon), el('span', {class: 'grow brk'}, it.label), it.sel && icon('check'))));
   document.body.append(m);
   const w = m.offsetWidth, h = m.offsetHeight, up = r.bottom + 4 + h > innerHeight && r.top - h - 4 > 0;
   m.style.left = clamp(r.left + w > innerWidth - 8 ? r.right - w : r.left, 8, Math.max(8, innerWidth - w - 8)) + 'px';
@@ -1249,7 +1255,7 @@ screens.devices = {label: 'Devices', icon: 'phone_android', build() {
       el('div', {class: 'rowx', style: {padding: '4px 12px 10px 20px'}}, el('span', {class: 'b-s dim grow'}, 'Updated just now'), btn('Copy as text', {kind: 'text sm', icon: 'content_copy', on: () => copy(text)})));
   }
   devicesChanged.add(drawList);
-  demo.redrawDevices = () => { if (tab === 'options' && view === 'simple') drawKeep(); };
+  demo.redrawDevices = () => { if (tab !== 'options') return; const at = body.querySelector('.opts')?.scrollTop; drawKeep(); if (at) body.querySelector('.opts').scrollTop = at; };
   drawList(); draw();
   return ld.node;
 }};
@@ -1350,6 +1356,7 @@ class Phone {
     this.set({app: id, recentsOpen: false, shade: false, recents: [id, ...this.state.recents.filter(r => r !== id)]});
     this.emit('app', {id, from});
     if (id === 'shop' && !this.shop.products) this.loadShop();
+    if (id === 'notes') this.request({url: 'https://sync.notes.example.com/v2/changes', ms: 74, app: 'notes', body: JSON.stringify({notes: this.state.notes.map(n => ({id: n.id, title: n.title}))}, null, 2)});
   }
   stopApp(id) {
     if (!this.state.running.has(id)) return;
@@ -1444,7 +1451,8 @@ function phoneView(ph) {
       const open = s.notes.find(n => n.id === ph.nav.notes);
       if (!open) return el('div', {class: 'ph-screen'}, top('Notes'), el('div', {class: 'ph-app'}, [...s.notes].sort((a, b) => b.updated - a.updated).map(n => ui(n.title || 'Untitled', 'android.widget.FrameLayout', {class: 'n-card', onclick: () => ph.go('notes', n.id)}, el('b', null, n.title || 'Untitled'), el('span', null, n.body || 'Empty note')))),
         ui('New note', 'android.widget.ImageButton', {class: 'fab', 'aria-label': 'New note', onclick: () => { const n = {id: Math.max(0, ...s.notes.map(n => n.id)) + 1, title: '', body: '', updated: Date.now()}; s.notes.push(n); ph.log('D', 'NotesRepo', APPS.notes.pkg, `insert note ${n.id}`); ph.go('notes', n.id); }}, icon('add')));
-      const edit = k => e => { open[k] = e.target.value; open.updated = Date.now(); ph.emit('text', {value: e.target.value, target: k === 'title' ? 'Title' : 'Note'}); ph.log('V', 'NoteEditor', APPS.notes.pkg, `${k} changed, ${e.target.value.length} chars`); };
+      const save = () => { clearTimeout(ph.saving); ph.saving = setTimeout(() => ph.request({method: 'PUT', url: `https://sync.notes.example.com/v2/notes/${open.id}`, ms: 88, app: 'notes', send: JSON.stringify({title: open.title, body: open.body}, null, 2), body: JSON.stringify({saved: true}, null, 2)}), 900); };
+      const edit = k => e => { save(); open[k] = e.target.value; open.updated = Date.now(); ph.emit('text', {value: e.target.value, target: k === 'title' ? 'Title' : 'Note'}); ph.log('V', 'NoteEditor', APPS.notes.pkg, `${k} changed, ${e.target.value.length} chars`); };
       const ed = (label, tag, k, cls) => el(tag, {class: cls, 'data-ui': label, 'data-class': 'android.widget.EditText', placeholder: label, 'aria-label': label, value: open[k], spellcheck: 'false', maxlength: '4000', oninput: edit(k)});
       return el('div', {class: 'ph-screen'}, top('Edit note', () => ph.back(), ui('Delete note', 'android.widget.ImageButton', {'aria-label': 'Delete note', onclick: () => { s.notes.splice(s.notes.indexOf(open), 1); ph.toast('Note deleted'); ph.go('notes', null); }}, icon('delete'))),
         el('div', {class: 'ph-app'}, ed('Title', 'input', 'title', 'tt'), ed('Note', 'textarea', 'body')));
@@ -1575,16 +1583,20 @@ const SHELL = [
   ['svc wifi enable|disable', 'Wi-Fi on or off', (ph, a) => { ph.set({wifi: a !== 'disable'}); return ''; }],
   ['input keyevent <key>', 'Press home, back, recents or power', (ph, a) => { const k = {3: 'home', 4: 'back', 187: 'recents', 26: 'power', 24: 'volup', 25: 'voldown', home: 'home', back: 'back', app_switch: 'recents', power: 'power'}[a.toLowerCase().replace('keycode_', '')]; if (!k) return `Error: Unknown keycode: ${a}`; ph.press(k); return ''; }],
   ['am start -n <component>', 'Open an app', (ph, a) => { const id = Object.keys(APPS).find(k => a.startsWith(APPS[k].pkg)); if (!id) return `Error: Activity class {${a}} does not exist.`; ph.openApp(id, 'shell'); return `Starting: Intent { cmp=${a} }`; }],
+  ['am start <intent>', 'Open a link or an activity', (ph, a) => { const link = a.match(/-d (\S+)/)?.[1], comp = a.match(/-n (\S+)/)?.[1], id = link ? ph.openLink(link) : Object.keys(APPS).find(k => comp?.startsWith(APPS[k].pkg + '/')); if (!id) return 'Error: Activity not started, unable to resolve Intent'; if (!link) ph.openApp(id, 'shell'); return 'Status: ok'; }],
+  ['am broadcast <intent>', 'Send a broadcast', (ph, a) => { ph.log('D', 'BroadcastQueue', 'system_server', `Delivering ${a}`); return 'Broadcast completed: result=0'; }],
+  ['cmd notification post <options>', 'Post a notification', (ph, a) => { const m = a.match(/-t '(.*?)' \S+ '(.*)'$/s); if (!m) return "Error: use -t 'title' tag 'text'"; ph.notify({title: m[1], text: m[2]}); return 'Posted'; }],
+  ['pm clear <package>', "Clear an app's data", (ph, a) => { const id = Object.keys(APPS).find(k => a === APPS[k].pkg); if (!id) return 'Failed'; ph.stopApp(id); if (id === 'shop') ph.cart = 0; return 'Success'; }],
   ['am force-stop <package>', 'Stop an app', (ph, a) => { const id = Object.keys(APPS).find(k => a === APPS[k].pkg); if (id) ph.stopApp(id); return ''; }],
   ['date', 'Time on the device', () => new Date().toString()],
 ].map(([form, about, run]) => Object.assign([form, about, run], {head: form.replace(/ ?[\[<].*$/, '').replace(/ \S+\|.*$/, '')}));
 function shell(ph, line) {
-  const l = line.trim().replace(/^adb\s+(-s \S+\s+)?shell\s+/, '');
+  const l = line.trim().replace(/^adb\s+(-s \S+\s+)?shell\s+/, '').replace(/^"(.*)"$/s, '$1');
+  if (l.includes(' && ') && !l.startsWith('cmd notification')) { const outs = l.split(' && ').map(x => shell(ph, x)); return outs.includes(null) ? null : outs.filter(Boolean).join('\n'); }
   const c = [...SHELL].sort((a, b) => b.head.length - a.head.length).find(c => l === c.head || l.startsWith(c.head + ' '));
-  const custom = CUSTOM_ACTIONS.find(a => a.command === l);
-  if (!c && !custom) return null;
+  if (!c && !CANNED.has(l)) return null;
   ph.log('D', 'adbd', 'system_server', `shell: ${l}`);
-  return c ? c[2](ph, l.slice(c.head.length).trim()) : custom.output;
+  return c ? c[2](ph, l.slice(c.head.length).trim()) : '';
 }
 const UNKNOWN = "The demo doesn't know this command.";
 const filesAt = (ph, path) => path.replace(/^\/(sdcard|storage\/emulated\/0)\/?/, '').split('/').filter(Boolean).reduce((n, k) => n?.kids?.find(x => x.name === k), ph.state.files);
@@ -1595,14 +1607,15 @@ const CUSTOM_ACTIONS = [
   {id: 'clear', name: 'Clear Shop data', icon: 'delete', kind: 'once', command: 'pm clear com.example.shop', output: 'Success', about: 'Start the shop from scratch'},
   {id: 'shopopen', name: 'Open Shop', icon: 'shopping_bag', kind: 'once', command: 'am start -n com.example.shop/.ShopActivity', output: '', about: 'Jump straight to the shop'},
 ];
+/** Commands of the built-in actions that only need an answer. */
+const CANNED = new Set(CUSTOM_ACTIONS.flatMap(a => a.kind === 'toggle' ? [a.command, a.off] : []));
 const actionsChanged = new Set();
 /** Runs a custom action on a phone. Resolves with its output. */
 async function runAction(ph, a) {
   await sleep(350);
-  if (a.kind === 'toggle') { const on = !ph.toggles[a.id]; ph.toggles[a.id] = on; ph.log('D', 'adbd', 'system_server', `shell: ${on ? a.command : a.off || a.command}`); ph.emit('state', ph.state); return on ? 'On' : 'Off'; }
-  if (a.id === 'clear') { ph.stopApp('shop'); ph.cart = 0; }
+  if (a.kind === 'toggle') { const on = !ph.toggles[a.id]; if (shell(ph, on ? a.command : a.off || a.command) == null) return UNKNOWN; ph.toggles[a.id] = on; ph.emit('state', ph.state); return on ? 'On' : 'Off'; }
   const out = shell(ph, a.command);
-  return out == null ? a.output || 'Done' : out || a.output || 'Done';
+  return out == null ? UNKNOWN : out || a.output || 'Done';
 }
 const EXTRA_APPS = [
   {label: 'Camera', pkg: 'com.example.camera', icon: 'photo_camera', color: '#334155', version: '9.1', code: 910, system: true}, {label: 'Clock', pkg: 'com.example.clock', icon: 'schedule', color: '#1D4ED8', version: '7.6', code: 760, system: true},
@@ -1723,13 +1736,14 @@ function openMirror(id, from) {
     if (!wm.single()) wm.resize(wid, float ? Math.max(base, 344) : want, wm.get(wid).want.h, quick);
   }
   function show(k, arg) {
+    if (!wm.get(wid)) { openMirror(id); demo.mirrors[id]?.showTab(k, arg); return; } // asked from a message after the window closed
     const was = tab, fresh = !builtTabs[k];
     tab = k;
     const b = fresh ? (builtTabs[k] = tabs[k].build(ph, ctx)) : builtTabs[k];
     b.node.classList.add('tab');
     for (const x of keys) { tabBtns[x].setAttribute('aria-selected', String(x === k)); tabBtns[x].tabIndex = x === k ? 0 : -1; }
     hint.textContent = tabs[k].hint;
-    if (!open) { host.replaceChildren(b.node); host._cur = b.node; b.node.inert = false; b.node.classList.remove('leaving'); b.node.removeAttribute('aria-hidden'); }
+    if (!open) { host.replaceChildren(b.node); host._cur = b.node; revive(b.node); }
     else if (was !== k) swap(host, b.node, 'x', keys.indexOf(k) > keys.indexOf(was) ? 1 : -1, 40);
     if (was !== k && open) builtTabs[was]?.hidden?.();
     if (!open) { open = true; sheetSeen = true; size(); panel.offsetWidth; panel.classList.add('open'); bolt.classList.add('act'); dropHint(); }
@@ -1782,7 +1796,7 @@ tabs.actions = {label: 'Actions', icon: 'bolt', hint: 'Runs adb shell on this de
       if (a.id === '+') return add;
       const n = tile({ic: a.icon, title: a.name, mark: a.kind === 'once', on: async () => {
         if (n.busy) return; n.busy = true; n.line('Running…'); const out = await runAction(ph, a); n.busy = false;
-        if (a.kind === 'once') { n.line('Done'); snack(`${a.name}: ${out.split('\n')[0]}`, {ms: 2500}); setTimeout(() => n.line('Tap to run'), 1500); ctx.reveal(); } sync2();
+        if (a.kind !== 'once' && out === UNKNOWN) snack(`${a.name}: ${out}`); if (a.kind === 'once') { n.line(out === UNKNOWN ? 'Not run' : 'Done'); snack(`${a.name}: ${out.split('\n')[0]}`, {ms: 2500}); setTimeout(() => n.line('Tap to run'), 1500); ctx.reveal(); } sync2();
       }});
       return n;
     }, (n, a) => { if (a.id === '+') return; n.children[1].textContent = a.name; if (a.kind === 'toggle') { n.setAttribute('aria-pressed', String(!!ph.toggles[a.id])); n.line(ph.toggles[a.id] ? 'On' : 'Off'); } else if (!n.busy) n.line('Tap to run'); });
@@ -1888,7 +1902,7 @@ tabs.network = {label: 'Network', icon: 'swap_horiz', hint: "Watch an app's requ
   const off = [], host = el('div', {class: 'host', style: {flex: 1, overflow: 'hidden'}}), node = el('div', null, host);
   const cond = () => CONDITIONS.find(c => c.id === (ph.cond?.id || 'normal'));
   const appIc = a => el('span', {class: 'app-ic', style: {background: a.color}}, icon(a.icon));
-  const pick = () => { const a = APPS[app]; return el('button', {type: 'button', class: 'app-pick hov', 'aria-label': `App: ${a.label}`, onclick: e => { const b = e.currentTarget; menu(b, ['shop', 'notes'].map(id => ({label: APPS[id].label, icon: APPS[id].icon, sel: id === app, on: () => { app = id; const n = pick(); b.replaceWith(n); anim(n, {opacity: [.3, 1]}, 200); draw?.(); }}))); }}, appIc(a), a.label, el('span', {class: 'badge pri'}, 'DEBUG'), icon('arrow_drop_down', 's18')); };
+  const pick = () => { const a = APPS[app]; return el('button', {type: 'button', class: 'app-pick hov', 'aria-label': `App: ${a.label}`, onclick: e => { const b = e.currentTarget; menu(b, ['shop', 'notes'].map(id => ({label: APPS[id].label, icon: APPS[id].icon, sel: id === app, on: () => { app = id; const n = pick(); b.replaceWith(n); n.focus({preventScroll: true}); anim(n, {opacity: [.3, 1]}, 200); draw?.(); }}))); }}, appIc(a), a.label, el('span', {class: 'badge pri'}, 'DEBUG'), icon('arrow_drop_down', 's18')); };
   const condBtn = () => { const n = btn('Conditions', {kind: 'tonal sm', icon: 'signal_cellular_4_bar', on: openConds}); n.sync = () => { const c = cond(), slow = c.id !== 'normal'; n.classList.toggle('slow', slow); fill(n, icon(c.icon), slow ? c.name : 'Conditions'); }; n.sync(); return n; };
   let condB, draw = null, strip = null;
 
@@ -1923,12 +1937,13 @@ tabs.network = {label: 'Network', icon: 'swap_horiz', hint: "Watch an app's requ
   const shown = r => r.id > from && (scope === 'all' || r.app === APPS[app].pkg) && (kind === 'All' || (kind === 'Errors' ? r.status === 0 || r.status >= 400 : r.kind === kind)) && (r.method + ' ' + r.url).toLowerCase().includes(q.trim().toLowerCase());
   function live() {
     condB = condBtn(); strip = el('div'); detail = null;
-    const list = el('div', {class: 'scroll grow', style: {minHeight: 0}}), rows = el('div'), none = el('div', null, empty('swap_horiz', 'Waiting for requests', `Use ${APPS[app].label} on the phone and its requests show here.`, btn(`Open ${APPS[app].label}`, {kind: 'tonal', icon: 'play_arrow', on: () => { ph.openApp(app, 'shell'); ctx.reveal(); }})));
+    const list = el('div', {class: 'scroll grow', style: {minHeight: 0}}), rows = el('div'), none = el('div');
     list.append(none, rows);
     const KINDS = ['All', 'HTTP', 'WS', 'MQTT', 'DNS', 'Errors'], kinds = KINDS.map(k => chip(k, {sel: k === kind, on: () => { kind = k; kinds.forEach((c, i) => c.setAttribute('aria-pressed', String(KINDS[i] === k))); draw(); }}));
     const below = el('div', {class: 'host col grow', style: {minHeight: 0, overflow: 'hidden'}}, el('div', {class: 'net-cols'}, el('span', null, 'METHOD'), el('span', null, 'PATH'), el('span', null, 'STATUS'), el('span', null, 'SIZE · TIME')), list);
     draw = () => {
       const l = ph.requests.filter(shown).slice(-120).reverse(); none.hidden = l.length > 0;
+      if (none._app !== app) { none._app = app; fill(none, empty('swap_horiz', 'Waiting for requests', `Use ${APPS[app].label} on the phone and its requests show here.`, btn(`Open ${APPS[app].label}`, {kind: 'tonal', icon: 'play_arrow', on: () => { ph.openApp(app, 'shell'); ctx.reveal(); }}))); }
       keyed(rows, l, r => r.id, r => { const [p, h] = split(r); return el('button', {type: 'button', class: 'net-row hov', onclick: () => openDetail(below, r)}, meth(r), el('span', null, el('span', {class: 'mono cut', style: {display: 'block'}}, p), el('small', {class: 'cut'}, h)), el('span'), el('span')); }, (n, r) => {
         const key = `${r.status}|${r.frames?.length}`; if (n._k === key) return; n._k = key;
         n.children[2].className = stCls(r); fill(n.children[2], status(r));
@@ -2136,7 +2151,7 @@ tabs.send = {label: 'Send', icon: 'send', hint: 'Open a link, post a notificatio
   }
   const drawHist = () => keyed(hist, [...past].sort((a, b) => !!b.star - !!a.star), x => x, x => { const s = ib('star', 'Keep at the top', () => { x.star = !x.star; drawHist(); }, {cls: 'sm'}); s._star = true; return el('div', {class: 'hist'}, el('span', {class: 'pt' + (x.ok ? '' : ' bad')}), el('button', {type: 'button', class: 'col grow', style: {textAlign: 'left', minWidth: 0}, onclick: () => { Object.assign(v, x.v || {link: x.t}); const k = x.kind || 'link', d = Math.sign(KINDS.indexOf(k) - KINDS.indexOf(kind)); kind = k; kinds.set(k); form(d); if (!d) anim(host, {opacity: [.3, 1]}, 250); }}, el('span', {class: 'mono cut', style: {fontSize: '12px'}}, x.t), el('span', {class: 'b-s dim'}, `${x.by} · ${x.at}`)), s); }, (n, x) => { n.lastChild.style.color = x.star ? 'var(--warn)' : ''; n.lastChild.style.opacity = x.star ? 1 : .5; n.lastChild.setAttribute('aria-pressed', String(!!x.star)); });
   const kinds = seg([{id: 'link', label: 'Link'}, {id: 'note', label: 'Notification'}, {id: 'cast', label: 'Broadcast'}, {id: 'act', label: 'Activity'}].map(k => ({...k, icon: null})), kind, id => { const d = KINDS.indexOf(id) > KINDS.indexOf(kind) ? 1 : -1; kind = id; res.replaceChildren(); form(d); }, {label: 'What to send', cls: 'tight'});
-  const save = btn('Save as quick action', {kind: 'text', icon: 'add', on: () => { const name = {link: 'Open link', note: 'Post notification', cast: 'Send broadcast', act: 'Open activity'}[kind]; CUSTOM_ACTIONS.push({id: 'c' + Date.now(), name, icon: 'send', kind: 'once', command: line().replace(/^adb -s \S+ shell /, ''), output: 'Done', about: 'Saved from Send'}); actionsChanged.forEach(f => f()); snack(`Saved “${name}” to your actions`, {action: 'Show', onAction: () => ctx.showTab('actions')}); }});
+  const save = btn('Save as quick action', {kind: 'text', icon: 'add', on: () => { const name = {link: 'Open link', note: 'Post notification', cast: 'Send broadcast', act: 'Open activity'}[kind]; CUSTOM_ACTIONS.push({id: 'c' + Date.now(), name, icon: 'send', kind: 'once', command: line().replace(/^adb -s \S+ shell /, '').replace(/^"(.*)"$/s, '$1').replaceAll('\\"', '"'), output: 'Done', about: 'Saved from Send'}); actionsChanged.forEach(f => f()); snack(`Saved “${name}” to your actions`, {action: 'Show', onAction: () => ctx.showTab('actions')}); }});
   const node = el('div', null, el('div', {class: 'scroll', style: {flex: 1, minHeight: 0}}, el('div', {class: 'form'}, kinds, host, el('div', {class: 'rowx g8'}, cmd, ib('content_copy', 'Copy command', () => copy(line()))), el('div', {class: 'rowx wrapx g8'}, go1, save), res, el('div', {class: 'rowx'}, el('b', {class: 'grow t-s'}, 'History'), btn('Clear', {kind: 'text sm', on: () => { past.length = 0; drawHist(); }})), hist)));
   form(0); drawHist();
   return {node};
@@ -2177,7 +2192,7 @@ tabs.macros = {label: 'Macros', icon: 'touch_app@o', hint: 'Record taps and play
   function home(d = -1) {
     const list = el('div', {class: 'col g8'}); let q = '';
     const draw = () => keyed(list, MACROS.filter(m => m.name.toLowerCase().includes(q.toLowerCase())), m => m.id, m => el('div', {class: 'macro'}, el('div', {class: 'col grow', style: {minWidth: 0}}, el('b', {style: {fontWeight: 500}, class: 'cut'}), el('span', {class: 'b-s dim'})), btn('Play', {kind: 'tonal sm', icon: 'play_arrow', on: () => start(m)}),
-      ib('more_vert', `More for ${m.name}`, e => menu(e.currentTarget, [{label: 'Edit', icon: 'edit', on: () => review(structuredClone(m.steps), m)}, {label: 'Play on many…', icon: 'library_add', on: () => { wm.front('main'); go(screens.many ? 'many' : 'devices'); }}, {label: 'Export…', icon: 'upload'}, {label: 'Delete', icon: 'delete', danger: true, on: () => { const i = MACROS.indexOf(m); MACROS.splice(i, 1); draw(); snack(`Deleted ${m.name}`, {action: 'Undo', onAction: () => { MACROS.splice(i, 0, m); draw(); }}); }}]))), (n, m) => { n.firstChild.children[0].textContent = m.name; n.firstChild.children[1].textContent = count(m.steps.length, 'step'); });
+      ib('more_vert', `More for ${m.name}`, e => menu(e.currentTarget, [{label: 'Edit', icon: 'edit', on: () => review(structuredClone(m.steps), m)}, {label: 'Play on many…', icon: 'library_add', on: () => { wm.front('main'); go(screens.many ? 'many' : 'devices'); }}, {label: 'Export…', icon: 'upload'}, {label: 'Delete', icon: 'delete', danger: true, on: () => { const i = MACROS.indexOf(m); if (i < 0) return draw(); MACROS.splice(i, 1); draw(); snack(`Deleted ${m.name}`, {action: 'Undo', onAction: () => { MACROS.splice(i, 0, m); draw(); }}); }}]))), (n, m) => { n.firstChild.children[0].textContent = m.name; n.firstChild.children[1].textContent = count(m.steps.length, 'step'); });
     draw();
     swap(host, page(el('div', {class: 'b-s dim'}, "Turn taps and typing into one button. Good for logging in, filling forms, or getting an app back to the screen you're testing."), el('div', {class: 'rowx g8'}, btn('Record', {icon: 'fiber_manual_record', on: record}), el('span', {class: 'grow'}), btn('Import…', {kind: 'text sm', on: notice})), field({icon: 'search', placeholder: 'Search macros', cls: 'pill', clear: true, on: v => { q = v; draw(); }}), list), 'x', d, 40);
   }
@@ -2210,7 +2225,7 @@ tabs.macros = {label: 'Macros', icon: 'touch_app@o', hint: 'Record taps and play
     over(`Playing ${m.name}`, 'Stop', () => finish(true));
     swap(host, page(el('b', {class: 't-m brk'}, m.name), sub, el('div', {class: 'bar'}, bar), el('div', {class: 'col'}, rows), el('div', {class: 'rowx'}, stopB)), 'x', 1, 40);
     const me = play = playMacro(ph, m, i => { bar.style.width = i / m.steps.length * 100 + '%'; rows.forEach((r, k) => { r.className = 'stp ' + (k === i ? 'now' : k > i ? 'wait' : ''); if (k < i && !r.lastChild.firstChild) { r.lastChild.append(icon('check', 's16')); anim(r.lastChild, {transform: ['scale(0)', 'none']}, {duration: 350, easing: EASE.spring}); } }); }, ctx.view);
-    me.finish = finish; me.done.then(all => { if (play !== me || !all) return; finish(); sub.textContent = 'Done'; fill(stopB, 'Back to macros'); stopB.addEventListener('click', () => home(), {once: true}); setTimeout(() => ctx.showTab && 0, 0); snack(`Played ${m.name}`, {ms: 2000}); });
+    me.finish = finish; me.done.then(all => { if (play !== me || !all) return; finish(); sub.textContent = 'Done'; fill(stopB, 'Back to macros'); stopB.addEventListener('click', () => home(), {once: true}); snack(`Played ${m.name}`, {ms: 2000}); });
     ctx.reveal();
   }
   swap(host, null); home(1);
@@ -2393,7 +2408,7 @@ screens.many = {label: 'Many', icon: 'library_add@o', build() {
     const me = run = {id: Date.now(), busy: true, line: mode === 'act' ? w.name : mode === 'adb' ? 'adb ' + w : 'adb shell ' + w, res: chosen().map(d => ({d})), stops: []}; tab = 'all'; drawList(); drawCon();
     const one = async r => {
       await sleep(350 + Math.random() * 650); if (!me.busy) return; const ph = phone(r.d.id);
-      if (mode === 'act' || typeof w === 'object') { if (w.steps) { const p = playMacro(ph, w); me.stops.push(p.stop); r.out = await p.done ? 'Played' : 'stopped'; } else r.out = await runAction(ph, w); }
+      if (mode === 'act' || typeof w === 'object') { if (w.steps) { const p = playMacro(ph, w); me.stops.push(p.stop); r.out = await p.done ? 'Played' : 'stopped'; } else { r.out = await runAction(ph, w); r.bad = r.out === UNKNOWN; } }
       else if (me.line.startsWith('adb shell')) { r.out = shell(ph, w); if (r.out == null) { r.out = UNKNOWN; r.bad = true; } }
       else { r.out = {version: 'Android Debug Bridge version 1.0.41', 'get-state': 'device', 'get-serialno': r.d.serial}[w]; if (r.out == null) { r.out = UNKNOWN + ' Try version, get-state or get-serialno.'; r.bad = true; } }
       if (run === me) { drawCon(); drawList(); }
@@ -2411,7 +2426,7 @@ screens.many = {label: 'Many', icon: 'library_add@o', build() {
   function form(d) { const n = el('div', {class: 'col g12'}, forms[mode]()); if (d) glideHeight(body, () => { swap(body, n, 'x', d, 40); body.querySelector('.leaving')?.remove(); }); else { body._cur = n; body.replaceChildren(n); } drawRun(); }
   add(foot, [seg([{id: 'all', label: 'All at once'}, {id: 'one', label: 'One by one'}], order, v => { order = v; }, {label: 'Order', cls: 'fit'}), el('span', {class: 'grow'}), runB]);
   const node = el('div', {class: 'many'}, el('div', {class: 'many-l scroll'}, head, lst), el('div', {class: 'many-r'}, con, el('div', {class: 'runcard'}, utabs(MODES.map(([id, label, ic]) => ({id, label: el('span', {class: 'rowx g8'}, icon(ic, 's16'), label)})), mode, (id, d) => { mode = id; cmd = ''; form(d); }), el('div', {class: 'pad2'}, body, foot))));
-  devicesChanged.add(() => { DEVICES.length; drawList(); }); actionsChanged.add(() => { if (mode === 'act') form(0); });
+  devicesChanged.add(() => drawList()); actionsChanged.add(() => { if (mode === 'act') form(0); });
   form(0); drawList(); drawCon();
   return node;
 }};
@@ -2480,7 +2495,7 @@ screens.settings = {label: 'Settings', icon: 'settings', build() {
   const act = (t, sub, l) => R(t, sub, () => btn(l, {kind: 'outline sm', on: notice}));
   const pv = (patch, cls) => { const n = el('span', {class: 'pvw'}, el('b'), el('i'), el('u')); for (const [k, v] of Object.entries(themeVars({...theme, ...patch}, isDark()))) n.style.setProperty(k, v); return el('span', {class: 'pv'}, n); };
   const tiles = (l, on, cls) => el('div', {class: 'ptiles'}, l.map(x => el('button', {type: 'button', class: 'ptile ' + cls, 'aria-pressed': String(x.on), 'aria-label': x.label, onclick: x.go || (e => setTheme(x.patch, e))}, pv(x.patch || {}), x.label)));
-  const themed = make => () => { const h = el('div'); const d = () => { if (h.isConnected || !h.firstChild) fill(h, make()); }; h._d = d; live.add(d); d(); return h; };
+  const themed = make => () => { const h = el('div'); const d = () => { const at = [...h.querySelectorAll('button')].indexOf(document.activeElement); fill(h, make()); if (at >= 0) h.querySelectorAll('button')[at]?.focus({preventScroll: true}); }; live.add(d); d(); return h; };
   const live = new Set(); themeListeners.add(() => live.forEach(f => f()));
   const TOOLS = [['See phones and screens', 'Reads', 'Allow'], ['Read logcat and network', 'Private data', 'Ask'], ['Tap, type and swipe', 'Changes', 'Ask'], ['Install and remove apps', 'Changes', 'Off'], ['Play macros', 'Changes', 'Ask']];
   const SECT = {
@@ -2510,7 +2525,7 @@ screens.settings = {label: 'Settings', icon: 'settings', build() {
   return el('div', {class: 'set'}, nav, host);
 }};
 </script>
-<!--NEXT-->
+
 <script>
 /* ===== Start ===== */
 main.start();
