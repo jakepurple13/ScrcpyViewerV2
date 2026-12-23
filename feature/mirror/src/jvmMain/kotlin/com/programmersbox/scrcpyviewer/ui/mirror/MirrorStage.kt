@@ -56,9 +56,11 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -77,6 +79,7 @@ import com.programmersbox.scrcpyviewer.scrcpy.SessionStatus
 import com.programmersbox.scrcpyviewer.ui.common.CLOSE_MILLIS
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import androidx.compose.ui.input.key.type
 import com.programmersbox.scrcpyviewer.ui.theme.LocalNeonGlow
 import com.programmersbox.scrcpyviewer.ui.theme.drawNeonFrame
@@ -102,6 +105,8 @@ internal fun Stage(
     onViewOrigin: (Offset) -> Unit = {},
     followIndicator: ClickIndicator? = null,
     onInputDetached: () -> Unit = {},
+    /** A device rotation; the window shares it to reshape along. */
+    rotation: RotationTurn = remember { RotationTurn() },
 ) {
     val pointer by rememberUpdatedState(onPointer)
     val inputDetached by rememberUpdatedState(onInputDetached)
@@ -172,24 +177,23 @@ internal fun Stage(
         flip = orientation.flip,
         latestFrame = latestFrame,
         orientation = orientation,
-        oldImageSize = { old, canvas ->
-            if (zoom != null) {
-                Size(old.width * zoom, old.height * zoom)
-            } else {
-                InputMapper.contentRect(old, Rect(0f, 0f, canvas.width.toFloat(), canvas.height.toFloat()), stretch).size
-            }
-        },
+        rotation = rotation,
+        reduceMotion = LocalReduceMotion.current,
     )
     if (zoom == null || fs == null) {
         SideEffect { pan[0] = null }
         Canvas(
             Modifier.fillMaxSize().onSizeChanged(onViewSize).then(input).clipToBounds()
-                .stageMotionLayer(motion) { size -> fs?.let { InputMapper.contentRect(it, Rect(Offset.Zero, size), stretch) } ?: Rect(Offset.Zero, size) },
+                .stageMotionLayer(motion),
         ) {
             frame.value // subscribe: a new frame redraws
-            if (glow != null && fs != null) drawNeonFrame(InputMapper.contentRect(fs, Rect(0f, 0f, size.width, size.height), stretch), glow)
-            drawLatestFrame(latestFrame, FilterQuality.Low, orientation, greyColorFilter(motion.grey.value)) { f ->
-                InputMapper.contentRect(orientation.orientedSize(IntSize(f.width, f.height)), Rect(0f, 0f, size.width, size.height), state.stretch)
+            fun shown(frame: IntSize) = rotation.picture(size) { InputMapper.contentRect(frame, Rect(Offset.Zero, it), stretch).size }
+            if (glow != null && fs != null) {
+                val picture = shown(fs)
+                rotate(picture.degrees) { drawNeonFrame(picture.uprightIn(size), glow) }
+            }
+            drawLatestFrame(latestFrame, FilterQuality.Low, orientation, greyColorFilter(motion.grey.value), rotation) { f ->
+                shown(orientation.orientedSize(IntSize(f.width, f.height)))
             }
             drawClickDot()
             drawClickDot(followIndicator)
@@ -228,11 +232,16 @@ internal fun Stage(
                     Canvas(
                         Modifier.size(with(density) { DpSize((fs.width * zoom).toDp(), (fs.height * zoom).toDp()) })
                             .onSizeChanged(onViewSize).then(input)
-                            .stageMotionLayer(motion) { size -> Rect(Offset.Zero, size) },
+                            .stageMotionLayer(motion),
                     ) {
                         frame.value // subscribe: a new frame redraws
                         val quality = if (zoom >= 1f) FilterQuality.None else FilterQuality.Low
-                        drawLatestFrame(latestFrame, quality, orientation, greyColorFilter(motion.grey.value)) { Rect(0f, 0f, size.width, size.height) }
+                        drawLatestFrame(latestFrame, quality, orientation, greyColorFilter(motion.grey.value), rotation) { f ->
+                            // By the frame's own size: the last old one is still up when the canvas takes the new shape.
+                            val image = orientation.orientedSize(IntSize(f.width, f.height)).let { Size(it.width * zoom, it.height * zoom) }
+                            // The zoomed stage scrolls and clips, so a turning picture needs no room made for it.
+                            rotation.picture(size, bounds = Size(Float.MAX_VALUE, Float.MAX_VALUE)) { image }
+                        }
                         drawClickDot()
                         drawClickDot(followIndicator)
                     }
@@ -244,12 +253,17 @@ internal fun Stage(
     }
 }
 
+/** This picture's rectangle centred on a [stage], before it is turned. */
+private fun TurnedPicture.uprightIn(stage: Size) =
+    Rect(Offset((stage.width - size.width) / 2f, (stage.height - size.height) / 2f), size)
+
 /**
  * Draws the latest frame inside [VideoFrame.use], so a released bitmap is never touched. A frame released between
- * the read and the draw (a newer one was just published) is retried with the newer one.
+ * the read and the draw (a newer one was just published) is retried with the newer one. While [rotation] runs, the old
+ * frame's copy lies over it, turned along, until it has faded.
  *
- * [placement] gives the rectangle of the image as displayed; with an [orientation] the frame is drawn flipped
- * (first) and rotated about that rectangle's centre, like `SDL_RenderTextureRotated` in v5.0 `screen.c`.
+ * [placement] gives the image as displayed, centred on the canvas; with an [orientation] the frame is drawn flipped
+ * (first) and rotated about that centre, like `SDL_RenderTextureRotated` in v5.0 `screen.c`.
  * [colorFilter] greys a disconnected frame ([greyColorFilter]); null on a live stage.
  */
 private fun DrawScope.drawLatestFrame(
@@ -257,26 +271,47 @@ private fun DrawScope.drawLatestFrame(
     quality: FilterQuality,
     orientation: DisplayOrientation,
     colorFilter: ColorFilter?,
-    placement: (VideoFrame) -> Rect,
+    rotation: RotationTurn,
+    placement: (VideoFrame) -> TurnedPicture,
 ) {
     repeat(3) {
         val f = latest() ?: return
-        val drawn = f.use { bitmap ->
-            val dst = placement(f)
-            // The un-rotated frame rectangle, centred on dst.
-            val w = if (orientation.swaps) dst.height else dst.width
-            val h = if (orientation.swaps) dst.width else dst.height
-            val center = dst.center
-            val offset = IntOffset((center.x - w / 2f).roundToInt(), (center.y - h / 2f).roundToInt())
-            val size = IntSize(w.roundToInt(), h.roundToInt())
-            withTransform({
-                if (orientation.quarterTurns != 0) rotate(orientation.degrees, center)
-                if (orientation.flip) scale(-1f, 1f, center)
-            }) {
-                drawImage(bitmap.asComposeImageBitmap(), dstOffset = offset, dstSize = size, filterQuality = quality, colorFilter = colorFilter)
-            }
+        val picture = f.use { bitmap ->
+            placement(f).also { drawPicture(bitmap.asComposeImageBitmap(), it, orientation, quality, colorFilter, rotation.liveAlpha()) }
         }
-        if (drawn != null) return
+        if (picture != null) {
+            rotation.drawn = picture
+            val turn = rotation.active ?: return
+            val alpha = oldFrameAlpha(rotation.clock.value)
+            if (turn.oldFrame != null && alpha > 0f) {
+                // Its own shape lies a quarter turn from the new one's.
+                val old = TurnedPicture(Size(picture.size.height, picture.size.width), picture.degrees - turn.quarter)
+                drawPicture(turn.oldFrame, old, orientation, quality, colorFilter, alpha)
+            }
+            return
+        }
+    }
+}
+
+private fun DrawScope.drawPicture(
+    bitmap: ImageBitmap,
+    picture: TurnedPicture,
+    orientation: DisplayOrientation,
+    quality: FilterQuality,
+    colorFilter: ColorFilter?,
+    alpha: Float,
+) {
+    // The un-rotated frame rectangle, centred.
+    val w = if (orientation.swaps) picture.size.height else picture.size.width
+    val h = if (orientation.swaps) picture.size.width else picture.size.height
+    val offset = IntOffset((center.x - w / 2f).roundToInt(), (center.y - h / 2f).roundToInt())
+    val size = IntSize(w.roundToInt(), h.roundToInt())
+    withTransform({
+        val degrees = picture.degrees + orientation.degrees
+        if (degrees != 0f) rotate(degrees, center)
+        if (orientation.flip) scale(-1f, 1f, center)
+    }) {
+        drawImage(bitmap, dstOffset = offset, dstSize = size, alpha = alpha, filterQuality = quality, colorFilter = colorFilter)
     }
 }
 

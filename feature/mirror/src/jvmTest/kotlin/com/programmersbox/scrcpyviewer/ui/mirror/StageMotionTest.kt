@@ -35,17 +35,6 @@ class StageMotionTest {
     }
 
     @Test
-    fun `the turned image starts covering the old one`() {
-        // A 300x667 portrait image; the landscape one letterboxed into the same stage is 300x135. A quarter turn
-        // around it is 135x300, so it starts at 667 / 300 = 2.22x (the height) or 300 / 135 = 2.22x (the width).
-        val scale = turnStartScale(oldImage = Size(300f, 667f), newImage = Size(300f, 135f))
-        assertEquals(2.222f, scale, 0.01f)
-        // Once the window is landscape the new image is large: it starts smaller than its settled size.
-        assertTrue(turnStartScale(oldImage = Size(300f, 667f), newImage = Size(1200f, 540f)) < 1f)
-        assertEquals(1f, turnStartScale(Size.Zero, Size(10f, 10f)), "no old image: no scale")
-    }
-
-    @Test
     fun `a turning image is scaled down to stay inside the stage`() {
         val stage = Size(772f, 612f)
         val image = Size(772f, 347f) // a landscape frame fitted to the stage

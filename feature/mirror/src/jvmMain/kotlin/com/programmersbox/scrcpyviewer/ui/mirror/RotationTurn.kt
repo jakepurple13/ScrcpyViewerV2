@@ -1,6 +1,14 @@
 package com.programmersbox.scrcpyviewer.ui.mirror
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.unit.IntSize
 import java.awt.Rectangle
 import kotlin.math.abs
@@ -14,6 +22,14 @@ const val ROTATION_MILLIS = 450
  */
 const val OLD_FRAME_HOLD_MILLIS = 300
 const val OLD_FRAME_FADE_MILLIS = 150
+
+/** Under reduce motion the new frame fades in over this long instead, and the window snaps. */
+const val ROTATION_FADE_MILLIS = 150
+
+/** The turn's curve (cubic-bezier x1, y1, x2, y2), for the picture and the window alike. */
+val ROTATION_CURVE = floatArrayOf(0.2f, 0f, 0f, 1f)
+
+private val RotationEasing = CubicBezierEasing(ROTATION_CURVE[0], ROTATION_CURVE[1], ROTATION_CURVE[2], ROTATION_CURVE[3])
 
 /** The stage's size (px) before and after the window reshapes for a rotation. */
 data class StageReshape(val from: IntSize, val to: IntSize)
@@ -72,3 +88,77 @@ fun turnedPicture(oldImage: Size, newImage: Size, stage: Size, from: Float, prog
 /** The opacity of the old frame's copy [elapsedMillis] into the turn. */
 fun oldFrameAlpha(elapsedMillis: Float): Float =
     (1f - (elapsedMillis - OLD_FRAME_HOLD_MILLIS) / OLD_FRAME_FADE_MILLIS).coerceIn(0f, 1f)
+
+/**
+ * A running turn: the new frame's picture starts [from] degrees round over the [oldImage] (the picture as it was drawn,
+ * before its own turn), and [oldFrame], a copy of the old frame, lies a [quarter] turn back from it. With [fade] (reduce
+ * motion) nothing turns: the new frame fades in.
+ */
+internal class ActiveTurn(
+    val from: Float,
+    val quarter: Float,
+    val oldImage: Size,
+    val oldFrame: ImageBitmap?,
+    val fade: Boolean,
+)
+
+/**
+ * A mirror window's rotation, shared by the window (which reshapes) and its stage (which turns the picture). The stage
+ * runs it (see [rememberStageMotion]); its state is read at draw time only.
+ */
+@Stable
+class RotationTurn {
+    /** Set by the window while it reshapes for the running turn; null when it keeps its size. The stage clears it. */
+    var reshape: StageReshape? by mutableStateOf(null)
+
+    /**
+     * Set by the window: reshapes it for a frame that turned from one displayed size to another, animated or at once.
+     * Returns when the window has its final bounds.
+     */
+    var reshapeWindow: suspend (oldFrame: IntSize, newFrame: IntSize, animate: Boolean) -> Unit = { _, _, _ -> }
+
+    internal var active: ActiveTurn? by mutableStateOf(null)
+        private set
+
+    /** Milliseconds into the running turn. */
+    internal val clock = Animatable(0f)
+
+    /** The live picture as last drawn, where an interrupting turn starts (a plain holder). */
+    internal var drawn = TurnedPicture(Size.Zero, 0f)
+
+    internal val holdsOldFrame: Boolean get() = active?.oldFrame != null
+
+    /** Starts [turn] in place of any running one. */
+    internal suspend fun begin(turn: ActiveTurn) {
+        end()
+        clock.snapTo(0f)
+        active = turn
+    }
+
+    /** Ends the running turn, if any: the picture is upright, and the old frame's copy is freed. */
+    internal fun end() {
+        val turn = active
+        active = null
+        reshape = null
+        turn?.oldFrame?.asSkiaBitmap()?.close()
+    }
+
+    /**
+     * The live picture on a [stage] of this size now: [imageIn] gives its resting size in a stage. Kept inside
+     * [bounds] while it turns.
+     */
+    internal fun picture(stage: Size, bounds: Size = stage, imageIn: (Size) -> Size): TurnedPicture {
+        val turn = active
+        if (turn == null || turn.fade) return TurnedPicture(imageIn(stage), 0f)
+        val eased = RotationEasing.transform((clock.value / ROTATION_MILLIS).coerceIn(0f, 1f))
+        val shape = reshape
+        // The window can lag the clock: until it is done, its size alone decides.
+        val progress = turnProgress(stage, shape, if (shape != null) eased.coerceAtMost(0.999f) else eased)
+        val rest = shape?.to?.let { Size(it.width.toFloat(), it.height.toFloat()) } ?: stage
+        return turnedPicture(turn.oldImage, imageIn(rest), bounds, turn.from, progress)
+    }
+
+    /** The live picture's opacity: below 1 only while it fades in under reduce motion. */
+    internal fun liveAlpha(): Float =
+        if (active?.fade == true) (clock.value / ROTATION_FADE_MILLIS).coerceIn(0f, 1f) else 1f
+}

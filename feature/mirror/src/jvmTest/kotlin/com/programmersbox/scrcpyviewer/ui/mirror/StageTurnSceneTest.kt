@@ -1,0 +1,212 @@
+package com.programmersbox.scrcpyviewer.ui.mirror
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import com.programmersbox.scrcpyviewer.media.VideoFrame
+import com.programmersbox.scrcpyviewer.scrcpy.SessionStatus
+import com.programmersbox.scrcpyviewer.ui.SceneDriver
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.onEdt
+import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.ImageInfo
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+/** A device rotation on the stage: a red portrait frame turns into a blue landscape one, in a 400 x 400 stage. */
+class StageTurnSceneTest {
+    private val portrait = IntSize(100, 200)
+    private val landscape = IntSize(200, 100)
+    private val portraitBox = IntRect(100, 0, 400 - 100, 400)
+    private val landscapeBox = IntRect(0, 100, 400, 400 - 100)
+
+    private fun solid(size: IntSize, color: Int): VideoFrame = VideoFrame.of(
+        Bitmap().apply {
+            allocPixels(ImageInfo(size.width, size.height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE))
+            erase(color)
+        },
+    )
+
+    private inner class Rig(val driver: SceneDriver, val rotation: RotationTurn) {
+        val state = mutableStateOf(MirrorUiState(model = "Phone", details = "USB", status = SessionStatus.Running, frameSize = portrait))
+        val frame = mutableStateOf<VideoFrame?>(solid(portrait, RED))
+
+        /** The session announces the new size a frame before the decoder delivers one of it. */
+        fun rotate(to: IntSize) {
+            state.value = state.value.copy(frameSize = to)
+            driver.frame()
+            frame.value = solid(to, if (to == landscape) BLUE else RED)
+        }
+
+        /** Runs [ms] of frames and gives the last one's pixels. */
+        fun after(ms: Int): PixelMap {
+            driver.frames(ms / 16 - 1)
+            return driver.snapshot()
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    private fun stage(reduceMotion: Boolean = false, block: Rig.() -> Unit) = onEdt {
+        val rotation = RotationTurn()
+        lateinit var rig: Rig
+        val scene = ImageComposeScene(400, 400, Density(1f))
+        try {
+            rig = Rig(SceneDriver(scene), rotation)
+            scene.setContent {
+                CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+                    ScrcpyViewerTheme(ThemeMode.Dark) {
+                        Box(Modifier.fillMaxSize().background(Color.Black)) {
+                            Stage(rig.state.value, rig.frame, { rig.frame.value }, {}, {}, null, rotation = rotation)
+                        }
+                    }
+                }
+            }
+            rig.driver.frames(40) // past the first frame's reveal
+            rig.block()
+        } finally {
+            scene.close()
+        }
+    }
+
+    /** The box of what isn't background. */
+    private fun PixelMap.box(above: Float = 0.3f): IntRect {
+        var left = width; var top = height; var right = 0; var bottom = 0
+        for (y in 0 until height) for (x in 0 until width) {
+            val c = this[x, y]
+            if (c.red + c.blue < above) continue
+            left = minOf(left, x); top = minOf(top, y); right = maxOf(right, x + 1); bottom = maxOf(bottom, y + 1)
+        }
+        return IntRect(left, top, right, bottom)
+    }
+
+    private fun IntRect.near(other: IntRect, by: Int) =
+        abs(left - other.left) <= by && abs(top - other.top) <= by && abs(right - other.right) <= by && abs(bottom - other.bottom) <= by
+
+    private fun PixelMap.middle() = this[200, 200]
+
+    @Test
+    fun `the old picture covers the new one, then gives way`() = stage {
+        rotate(landscape)
+        assertEquals(Color.Red, after(200).middle(), "Android is still turning the live video")
+        val fading = after(176).middle()
+        assertTrue(fading.red in 0.1f..0.9f && fading.blue in 0.1f..0.9f, "$fading")
+        assertEquals(Color.Blue, after(160).middle())
+    }
+
+    @Test
+    fun `the picture turns from the old shape to the new one`() = stage {
+        assertTrue(after(16).box().near(portraitBox, 1))
+        rotate(landscape)
+        assertTrue(after(16).box().near(portraitBox, 60), "starts over the old picture")
+        val half = after(80).box()
+        assertFalse(half.near(portraitBox, 4) || half.near(landscapeBox, 4), "$half")
+        assertTrue(half.width > 210 && half.height > 210, "turned, so wider and taller than either's short side: $half")
+        val end = after(480).box()
+        assertTrue(end.near(landscapeBox, 1), "$end")
+    }
+
+    @Test
+    fun `reduce motion fades without turning`() = stage(reduceMotion = true) {
+        rotate(landscape)
+        var last = after(16)
+        repeat(12) {
+            val box = last.box()
+            if (box.width > 0 && box != IntRect(400, 400, 0, 0)) assertTrue(box.near(landscapeBox, 1), "$box")
+            assertEquals(0f, last.middle().red, "no copy of the old frame")
+            last = after(16)
+        }
+        assertEquals(Color.Blue, last.middle())
+        assertFalse(rotation.holdsOldFrame)
+    }
+
+    @Test
+    fun `a second rotation mid-turn starts where the picture is`() = stage {
+        rotate(landscape)
+        val before = after(96).box()
+        rotate(portrait)
+        val next = after(16).box()
+        assertTrue(next.near(before, 40), "from $before to $next")
+        assertTrue(after(560).box().near(portraitBox, 1))
+        assertFalse(rotation.holdsOldFrame, "both copies are freed")
+    }
+
+    @Test
+    fun `disconnecting mid-turn still ends upright and frees the old frame`() = stage {
+        rotate(landscape)
+        after(96)
+        assertTrue(rotation.holdsOldFrame)
+        state.value = state.value.copy(status = SessionStatus.Disconnected)
+        assertTrue(after(560).box(above = 0.05f).near(landscapeBox, 8), "blue greys to nearly black, with blurred edges")
+        assertFalse(rotation.holdsOldFrame)
+    }
+
+    @Test
+    fun `leaving mid-turn frees the old frame`() {
+        lateinit var turn: RotationTurn
+        stage {
+            turn = rotation
+            rotate(landscape)
+            after(96)
+            assertTrue(rotation.holdsOldFrame)
+        }
+        assertFalse(turn.holdsOldFrame)
+    }
+
+    @Test
+    fun `the window is asked once per rotation`() = stage {
+        val asked = mutableListOf<Triple<IntSize, IntSize, Boolean>>()
+        rotation.reshapeWindow = { old, new, animate -> asked += Triple(old, new, animate) }
+        state.value = state.value.copy(frameSize = IntSize(50, 100))
+        after(96)
+        assertEquals(emptyList(), asked, "a new resolution of the same shape is no rotation")
+        rotate(landscape)
+        after(560)
+        assertEquals(listOf(Triple(IntSize(50, 100), landscape, true)), asked)
+    }
+
+    @Test
+    fun `reduce motion asks the window to snap`() = stage(reduceMotion = true) {
+        val asked = mutableListOf<Boolean>()
+        rotation.reshapeWindow = { _, _, animate -> asked += animate }
+        rotate(landscape)
+        after(320)
+        assertEquals(listOf(false), asked)
+    }
+
+    @Test
+    fun `the picture follows the window's size, not the clock`() = stage {
+        // A reshape whose target the stage (a fixed 400 x 400) is exactly half way to.
+        rotation.reshapeWindow = { _, _, _ ->
+            rotation.reshape = StageReshape(IntSize(200, 600), IntSize(600, 200))
+            kotlinx.coroutines.awaitCancellation()
+        }
+        rotate(landscape)
+        val early = after(48).box()
+        val late = after(240).box()
+        assertTrue(early.near(late, 1), "$early then $late: the stage hasn't moved, so neither has the picture")
+        assertNotEquals(landscapeBox, late)
+    }
+
+    private companion object {
+        const val RED = 0xFFFF0000.toInt()
+        const val BLUE = 0xFF0000FF.toInt()
+    }
+}

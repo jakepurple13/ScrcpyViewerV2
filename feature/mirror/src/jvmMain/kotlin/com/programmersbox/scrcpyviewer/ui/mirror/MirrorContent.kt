@@ -132,6 +132,8 @@ fun MirrorContent(
     onInputDetached: () -> Unit = {},
     /** True while the quick actions sheet floats over the stage, whose scrim then takes the pointer: no input to send. */
     onStageCovered: (Boolean) -> Unit = {},
+    /** A device rotation: the stage turns the picture, the window reshapes along (it sets [RotationTurn.reshapeWindow]). */
+    rotation: RotationTurn = remember { RotationTurn() },
 ) {
     val colors = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
@@ -243,10 +245,10 @@ fun MirrorContent(
                 ) {
                     val disconnected = state.disconnected
                     if (wake == null) {
-                        Stage(state, frame, latestFrame, onPointer, onViewSize, clickIndicator, onViewOrigin, followIndicator, onInputDetached)
+                        Stage(state, frame, latestFrame, onPointer, onViewSize, clickIndicator, onViewOrigin, followIndicator, onInputDetached, rotation)
                     } else {
                         WakeStage(wake, standby = !disconnected) {
-                            Stage(state, frame, latestFrame, onPointer, onViewSize, clickIndicator, onViewOrigin, followIndicator, onInputDetached)
+                            Stage(state, frame, latestFrame, onPointer, onViewSize, clickIndicator, onViewOrigin, followIndicator, onInputDetached, rotation)
                         }
                     }
                     // While the screen is still asleep its standby line stands in for the skeleton.
