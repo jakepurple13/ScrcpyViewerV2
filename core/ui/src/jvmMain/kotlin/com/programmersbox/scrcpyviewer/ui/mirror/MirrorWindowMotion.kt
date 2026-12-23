@@ -56,12 +56,18 @@ private val ZOOM_IN_CURVE = floatArrayOf(0.2f, 0f, 0f, 1f)
 private val ZOOM_OUT_CURVE = floatArrayOf(0.3f, 0f, 0.8f, 0.15f)
 
 /**
- * Moves and resizes [window] to [to] over [millis], growing ([grow]) or shrinking. On macOS AppKit animates the
+ * Moves and resizes [window] to [to] over [millis], growing ([grow]) or shrinking, or along another [curve]. On macOS AppKit animates the
  * frame (smooth even while the content redraws); elsewhere, or if that cannot start, one setBounds per frame.
  * [geometry] gives AppKit's flip its main screen.
  */
-suspend fun animateWindowBounds(window: MirrorWindowHandle, to: Rectangle, millis: Int, grow: Boolean, geometry: ScreenGeometry) {
-    val curve = if (grow) ZOOM_IN_CURVE else ZOOM_OUT_CURVE
+suspend fun animateWindowBounds(
+    window: MirrorWindowHandle,
+    to: Rectangle,
+    millis: Int,
+    grow: Boolean,
+    geometry: ScreenGeometry,
+    curve: FloatArray = if (grow) ZOOM_IN_CURVE else ZOOM_OUT_CURVE,
+) {
     val nsWindow = window.nsWindow
     if (nsWindow != null && animateMacFrame(nsWindow, to, millis, curve, geometry)) {
         delay(millis + 20L)

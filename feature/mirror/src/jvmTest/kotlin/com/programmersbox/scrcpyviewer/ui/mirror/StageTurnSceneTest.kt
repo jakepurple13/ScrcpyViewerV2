@@ -149,6 +149,15 @@ class StageTurnSceneTest {
     }
 
     @Test
+    fun `a rotation undone before its first frame leaves the picture alone`() = stage {
+        state.value = state.value.copy(frameSize = landscape)
+        after(48)
+        state.value = state.value.copy(frameSize = portrait)
+        repeat(10) { assertTrue(after(16).box().near(portraitBox, 1)) }
+        assertFalse(rotation.holdsOldFrame)
+    }
+
+    @Test
     fun `disconnecting mid-turn still ends upright and frees the old frame`() = stage {
         rotate(landscape)
         after(96)

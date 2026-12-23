@@ -163,6 +163,13 @@ fun rememberStageMotion(
                 }
                 withFrameNanos { }
             }
+            if (rotation.drawnFrame?.isLandscape() == frameSize.isLandscape()) {
+                // Turned back before a frame of the other shape came: the picture on screen has this shape already.
+                rotation.end()
+                rotation.reshapeWindow(old, frameSize, !reduceMotion)
+                rotation.end()
+                return@LaunchedEffect
+            }
             val start = rotation.drawn
             rotation.begin(ActiveTurn(start.degrees + quarter, quarter, start.size, copy, fade = reduceMotion))
             copy = null // the turn's now

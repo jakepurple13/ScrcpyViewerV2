@@ -126,6 +126,9 @@ class RotationTurn {
     /** The live picture as last drawn, where an interrupting turn starts (a plain holder). */
     internal var drawn = TurnedPicture(Size.Zero, 0f)
 
+    /** The displayed size of the frame [drawn] shows; null before the first (a plain holder). */
+    internal var drawnFrame: IntSize? = null
+
     internal val holdsOldFrame: Boolean get() = active?.oldFrame != null
 
     /** Starts [turn] in place of any running one. */

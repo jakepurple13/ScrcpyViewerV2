@@ -281,6 +281,7 @@ private fun DrawScope.drawLatestFrame(
         }
         if (picture != null) {
             rotation.drawn = picture
+            rotation.drawnFrame = orientation.orientedSize(IntSize(f.width, f.height))
             val turn = rotation.active ?: return
             val alpha = oldFrameAlpha(rotation.clock.value)
             if (turn.oldFrame != null && alpha > 0f) {

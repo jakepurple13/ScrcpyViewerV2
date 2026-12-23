@@ -36,6 +36,7 @@ import androidx.compose.runtime.DisposableEffect
 import com.programmersbox.scrcpyviewer.files.DragCache
 import kotlin.concurrent.thread
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -859,6 +860,71 @@ fun MirrorWindow(
         // arranger must not take that resize for the user's.
         val appResizing = remember { mutableStateOf(false) }
         val appResizeHold = remember { arrayOfNulls<Job>(1) }
+        fun appResizes() {
+            appResizing.value = true
+            appResizeHold[0]?.cancel()
+            // On uiScope: the sizing effect restarts as soon as the stage takes the new size.
+            appResizeHold[0] = uiScope.launch {
+                delay(APP_RESIZE_HOLD_MS)
+                appResizing.value = false
+            }
+        }
+
+        // A device rotation: the stage turns the picture and asks for the window's new shape here, instead of the
+        // sizing effect below correcting it a moment later in one jump.
+        val rotation = remember { RotationTurn() }
+        // Set (to a mark of its own) while a rotation moves the window: the sizing effect and the live lock wait.
+        var reshaping by remember { mutableStateOf<Any?>(null) }
+        // The last turned frame the rotation is done with (a plain holder): one it left to the sizing effect is that
+        // effect's, once the window floats again.
+        val rotationDone = remember { arrayOfNulls<IntSize>(1) }
+        val currentPlacement by rememberUpdatedState(windowState.placement)
+        val currentHeld by rememberUpdatedState(held)
+        SideEffect {
+            rotation.reshapeWindow = reshape@{ oldFrame, newFrame, animateIt ->
+                if (!autoSized || currentPlacement != WindowPlacement.Floating || stage == IntSize.Zero) {
+                    rotationDone[0] = newFrame
+                    return@reshape
+                }
+                lastFrame = newFrame
+                val mark = Any()
+                reshaping = mark
+                try {
+                    // The sheet, the arranger or the opening window animates the bounds: after that, on its own.
+                    val busy = pinnedStage != null || currentHeld
+                    if (busy) snapshotFlow { pinnedStage == null && !currentHeld }.first { it }
+                    val arranged = arranger.state.value
+                    val target = reshapeTarget(
+                        handle.bounds, stage, oldFrame, newFrame,
+                        workArea = handle.screen()?.workArea ?: java.awt.Rectangle(0, 0, 1280, 800),
+                        density = density.density,
+                        floating = currentPlacement == WindowPlacement.Floating,
+                        held = arranged.keepTiled && arranged.layout != com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeLayout.AsPlaced,
+                        fit = currentFit,
+                        aspectLock = aspectLock,
+                    )
+                    if (target != null) {
+                        appResizes()
+                        handle.lockAspect(null) // AppKit would hold the old shape
+                        if (animateIt) {
+                            if (!busy) rotation.reshape = target.stage
+                            animateWindowBounds(handle, target.bounds, ROTATION_MILLIS, grow = true, screenGeometry, ROTATION_CURVE)
+                        } else {
+                            handle.bounds = target.bounds
+                        }
+                        // Let the stage take the window's last size: it is the base the next resize is measured from.
+                        repeat(2) { withFrameNanos { } }
+                        appResizes()
+                    }
+                } finally {
+                    lastStage = stage
+                    lastWindowSize[0] = handle.size
+                    rotationDone[0] = newFrame
+                    // Not when a newer rotation has taken over.
+                    if (reshaping === mark) reshaping = null
+                }
+            }
+        }
         // Initial size from the first frame (fit to the screen), then the aspect ratio lock on every resize.
         // Keyed on the pin clearing too: a height the user dragged during a sheet animation is corrected once it ends.
         LaunchedEffect(stage, displayedSize, fit, pinnedStage == null, held) {
@@ -866,6 +932,8 @@ fun MirrorWindow(
             if (held) return@LaunchedEffect
             val fs = displayedSize ?: return@LaunchedEffect
             if (stage == IntSize.Zero || windowState.placement != WindowPlacement.Floating) return@LaunchedEffect
+            // A frame that turned is the rotation's (above), as is every size the window passes through for it.
+            if (autoSized && (reshaping != null || (rotationDone[0] != fs && turnStartDegrees(lastFrame, fs) != null))) return@LaunchedEffect
             if (autoSized) {
                 // The sheet changed the stage (its bar, or its open, close or tab switch): the new stage is the base
                 // the next resize is measured from, right away, so a resize within the settle delay is not measured
@@ -881,6 +949,7 @@ fun MirrorWindow(
                 // Correcting the size on every step of a drag fights the drag (the window jitters): restarted by each
                 // new stage size, this only goes on once the size has held still.
                 delay(ASPECT_SETTLE_MS)
+                if (reshaping != null) return@LaunchedEffect
             }
             val windowSize = handle.size
             val refit = fit && !lastFit[0]
@@ -924,13 +993,7 @@ fun MirrorWindow(
             if (target != null && (abs(target.width - stage.width) > 2 || abs(target.height - stage.height) > 2)) {
                 val dw = (target.width - stage.width) / density.density
                 val dh = (target.height - stage.height) / density.density
-                appResizing.value = true
-                appResizeHold[0]?.cancel()
-                // On uiScope: this effect restarts as soon as the stage takes the new size.
-                appResizeHold[0] = uiScope.launch {
-                    delay(APP_RESIZE_HOLD_MS)
-                    appResizing.value = false
-                }
+                appResizes()
                 windowState.size = DpSize(windowState.size.width + dw.dp, windowState.size.height + dh.dp)
             }
         }
@@ -940,9 +1003,9 @@ fun MirrorWindow(
         // against a window of the same moment; cleared at once while the sheet animates, with Fit off, without the
         // lock option, or when not floating. The settle correction above still fits new frames and Fit coming back
         // on, and is the whole lock where there is no live one (Windows, Linux: it corrects once a resize settles).
-        LaunchedEffect(handle, stage, displayedSize, fit, aspectLock, pinnedStage == null, held, windowState.placement) {
+        LaunchedEffect(handle, stage, displayedSize, fit, aspectLock, pinnedStage == null, held, windowState.placement, reshaping == null) {
             val fs = displayedSize
-            val wanted = fit && aspectLock && pinnedStage == null && !held && stage != IntSize.Zero &&
+            val wanted = fit && aspectLock && pinnedStage == null && !held && reshaping == null && stage != IntSize.Zero &&
                 windowState.placement == WindowPlacement.Floating
             if (fs == null || !wanted) {
                 handle.lockAspect(null)
@@ -1117,6 +1180,7 @@ fun MirrorWindow(
                     ) {
                     MirrorContent(
                         state = state,
+                        rotation = rotation,
                         frame = frame,
                         readouts = readouts,
                         quickActionsPanelState = { quickActions.uiState.copy(filesTransfersRunning = transfers.runningCount) },
