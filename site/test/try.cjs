@@ -353,6 +353,7 @@ check('connect: cancelling before a phone is picked, then picking one, stays on 
 
 check('connect: cancelling while the phone asks frees it', async p => {
   await connect(p); await p.evaluate(() => usb.pick()); await step(p, 'Tap Allow on the phone');
+  await until(p, () => usb.waiting, null, 'the page waits for the phone');
   await button(p, 'Cancel').click(); await started(p); await noError(p);
   await until(p, () => usb.closed > 0, null, 'the phone is let go');
   await settled(p); await connect(p); eq(await p.evaluate(() => usb.asked), 2);
