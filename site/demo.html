@@ -96,11 +96,6 @@ svg.i.s18{width:18px; height:18px} svg.i.s16{width:16px; height:16px} svg.i.s20{
 .cb[aria-checked="true"]{background:var(--primary); box-shadow:none} .cb[aria-checked="true"]::after{transform:rotate(45deg) scale(1)}
 [data-style="retro"] .cb{background:var(--sc-lowest); box-shadow:var(--sink)} [data-style="retro"] .cb::after{border-color:var(--on-surface)}
 .cb.hit::before{content:""; position:absolute; inset:-11px}
-input[type=range]{appearance:none; -webkit-appearance:none; width:100%; height:20px; background:none; margin:0; cursor:pointer}
-input[type=range]::-webkit-slider-runnable-track{height:6px; border-radius:var(--pill-r); background:linear-gradient(90deg, var(--primary) var(--p,50%), var(--sc-highest) var(--p,50%)); box-shadow:var(--sink)}
-input[type=range]::-moz-range-track{height:6px; border-radius:3px; background:var(--sc-highest)} input[type=range]::-moz-range-progress{height:6px; border-radius:3px; background:var(--primary)}
-input[type=range]::-webkit-slider-thumb{-webkit-appearance:none; width:18px; height:18px; margin-top:-6px; border-radius:var(--pill-r); background:var(--primary)}
-input[type=range]::-moz-range-thumb{border:0; width:18px; height:18px; background:var(--primary)}
 
 /* Fields */
 .field{position:relative; display:flex; align-items:center; gap:8px; min-height:40px; padding:0 12px; border-radius:var(--r-xs); background:var(--field-bg); box-shadow:var(--field-line); min-width:0; transition:box-shadow .2s}
@@ -169,11 +164,11 @@ input[type=range]::-moz-range-thumb{border:0; width:18px; height:18px; backgroun
 .titlebar .name{font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .lights{display:flex; gap:8px; flex:none} .lights>*{width:12px; height:12px; border-radius:50%; position:relative; display:grid; place-items:center}
 .lights .r{background:#FF5F57} .lights .y{background:#FEBC2E} .lights .g{background:#28C840} .lights .r.off{background:var(--outline-variant)}
-.lights button::before{content:""; position:absolute; inset:-10px -4px -10px -10px} .lights .i{width:9px; height:9px; color:#4c0000; opacity:0} .lights button:hover .i,.lights button:focus-visible .i{opacity:1}
+.lights button::before{content:""; position:absolute; z-index:1; inset:-10px -4px -10px -10px} @media (pointer:coarse){ .lights button::before{inset:-16px} } .lights .i{width:9px; height:9px; color:#4c0000; opacity:0} .lights button:hover .i,.lights button:focus-visible .i{opacity:1}
 .win-body{flex:1; min-height:0; position:relative; display:flex; color:var(--on-surface)}
 .grip{position:absolute; right:0; bottom:0; width:18px; height:18px; cursor:nwse-resize; touch-action:none; z-index:5}
 #desk.single .win{left:0!important; top:0!important; width:100%!important; height:calc(100% - 60px)!important; border-radius:0; box-shadow:none}
-#desk.single .win:not(.front){display:none} #desk.single .grip{display:none} #desk.single .titlebar{cursor:default}
+.win:focus{outline:0} #desk.single .win:not(.front){display:none} #desk.single .grip{display:none} #desk.single .titlebar{cursor:default}
 .switcher{position:absolute; inset:auto 0 0; height:60px; display:none; align-items:center; gap:8px; padding:0 12px; background:var(--bar-bg); border-top:1px solid var(--outline-variant); overflow-x:auto; z-index:800}
 #desk.single .switcher{display:flex}
 .switcher button{display:flex; align-items:center; gap:8px; height:40px; padding:0 14px; border-radius:var(--pill-r); font-weight:500; white-space:nowrap; flex:1 1 0; min-width:0; justify-content:center; transition:background .25s, color .25s}
@@ -186,7 +181,6 @@ input[type=range]::-moz-range-thumb{border:0; width:18px; height:18px; backgroun
 .rail button:hover .ic{background:color-mix(in srgb, var(--on-surface) 8%, transparent)}
 .rail button[aria-current]{color:var(--on-surface)} .rail button[aria-current] .ic{color:var(--on-pill); background:none}
 .rail .rail-ind{position:absolute; left:50%; margin-left:-28px; top:0; width:56px; height:32px; border-radius:var(--pill-r); background:var(--pill); box-shadow:var(--sel-line); }
-.rail .dot{position:absolute; top:2px; right:8px; min-width:16px; height:16px; padding:0 4px; border-radius:8px; background:var(--error); color:var(--on-error); font-size:11px; line-height:16px; text-align:center}
 .screens{flex:1; overflow:hidden} .screen{position:absolute; inset:0; display:flex; flex-direction:column; min-width:0}
 @container winbox (max-width:539.9px){ .rail{width:60px} .rail .lb{display:none} }
 
@@ -257,7 +251,7 @@ input[type=range]::-moz-range-thumb{border:0; width:18px; height:18px; backgroun
 .ph-top{display:flex; align-items:center; gap:6px; padding:40px 8px 6px 16px; font-size:21px; line-height:40px; min-height:86px} .ph-top button{width:40px; height:40px; display:grid; place-items:center; border-radius:20px; flex:none} .ph-top button:first-child{margin-left:-12px}
 .n-card{display:block; width:100%; text-align:left; padding:14px 16px; margin-bottom:8px; border-radius:16px; background:var(--pc); overflow:hidden} .n-card b{display:block; font-weight:500; font-size:16px} .n-card span{color:var(--pd); display:block; font-size:13px; line-height:18px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap} .n-card b{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .fab{position:absolute; right:20px; bottom:36px; width:58px; height:58px; border-radius:18px; background:var(--pp); color:var(--pop)!important; display:grid; place-items:center; box-shadow:0 4px 12px rgb(0 0 0/.3); z-index:2}
-.ph-in input,.ph-in textarea{display:block; width:100%; border:0; background:none; outline:0; color:inherit; resize:none; padding:6px 0} .ph-in input.tt{font-size:22px} .ph-in textarea{min-height:300px; font-size:15px; line-height:22px}
+.ph-in input,.ph-in textarea{display:block; width:100%; border:0; background:none; outline:0; color:inherit; resize:none; padding:6px 0} .ph-in input:focus,.ph-in textarea:focus{box-shadow:inset 2px 0 0 var(--ppc); padding-left:10px} .ph-in input,.ph-in textarea{transition:box-shadow .2s, padding .2s} .ph-in input.tt{font-size:22px} .ph-in textarea{min-height:300px; font-size:15px; line-height:22px}
 .shop{display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:10px} .shop button{border-radius:18px; background:var(--pc); overflow:hidden; text-align:left; padding:0 0 12px} .shop .pic{height:112px; display:grid; place-items:center; margin-bottom:10px} .pic .i{width:46px; height:46px; color:rgb(255 255 255/.92)} .shop b,.shop span{display:block; padding:0 12px; font-weight:500} .shop span{color:var(--pd); font-weight:400}
 .p-btn{display:block; width:100%; padding:13px; border-radius:26px; background:var(--pp); color:var(--pop)!important; text-align:center; font-weight:500; margin-top:14px}
 .photos{display:grid; grid-template-columns:repeat(auto-fill,minmax(100px,1fr)); gap:3px; margin:0 -16px} .photos button{aspect-ratio:1}
@@ -307,7 +301,7 @@ input[type=range]::-moz-range-thumb{border:0; width:18px; height:18px; backgroun
 .tiles{display:grid; grid-template-columns:repeat(auto-fill,minmax(104px,1fr)); gap:8px} .tiles-h{display:flex; align-items:center; gap:10px; font-size:12px; font-weight:500; color:var(--on-surface-variant); padding:6px 4px} .tiles-h::after{content:""; flex:1; height:1px; background:var(--outline-variant)}
 .tile{position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:3px; min-height:84px; padding:10px 12px; border-radius:var(--r-m); background:var(--sc-high); text-align:left; font-size:13px; line-height:17px; font-weight:500; overflow:hidden; transition:color .25s; isolation:isolate} .tile small{font-size:11px; line-height:14px; font-weight:500; opacity:.8} .tile .i{width:18px; height:18px; margin-bottom:3px}
 .tile::before{content:""; position:absolute; z-index:-1; left:20px; top:18px; width:300px; height:300px; margin:-150px; border-radius:50%; background:var(--primary); transform:scale(0); transition:transform .45s var(--emph)} .tile[aria-pressed="true"]{color:var(--on-primary)} .tile[aria-pressed="true"]::before{transform:scale(1.4)}
-[data-style="retro"] .tile{box-shadow:var(--raise)} [data-style="soft"] .tile{box-shadow:var(--raise)} .tile.red{color:var(--error)} .tile.new{background:none; box-shadow:none; border:1.5px dashed var(--outline-variant); align-items:center; justify-content:center} .tile .mk{position:absolute; right:8px; top:10px; width:14px; height:14px}
+[data-style="retro"] .tile{box-shadow:var(--raise)} [data-style="soft"] .tile{box-shadow:var(--raise)} .tile.red{color:var(--error)} .tile.red small{opacity:1} .tile>span{display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere} .tile.new{background:none; box-shadow:none; border:1.5px dashed var(--outline-variant); align-items:center; justify-content:center} .tile .mk{position:absolute; right:8px; top:10px; width:14px; height:14px}
 
 /* Apps */
 .app-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(118px,1fr)); gap:8px; padding-bottom:10px} .app-card{position:relative; display:flex; flex-direction:column; align-items:center; gap:3px; padding:12px 8px 10px; border-radius:var(--r-m); background:var(--sc-high); min-width:0; text-align:center; font-weight:500; transition:background .2s, box-shadow .2s} .app-card>span:not(.app-ic,.badge){max-width:100%} .app-card .mono{font-size:10px; line-height:14px} .app-card.sel{box-shadow:inset 0 0 0 2px var(--primary)} .app-card .badge{position:absolute; right:6px; top:6px; font-size:9px; padding:0 5px}
@@ -354,7 +348,7 @@ input[type=range]::-moz-range-thumb{border:0; width:18px; height:18px; backgroun
 
 /* Data */
 .db{display:flex; flex:1; min-height:0; border-top:1px solid var(--outline-variant)} .db-t{width:150px; flex:none; border-right:1px solid var(--outline-variant); padding:4px 6px} .db-t .row{padding:6px 8px; gap:8px; border-radius:var(--r-s); font-size:13px} .db-t .i{width:16px; height:16px} @container sheet (max-width:519px){ .db{flex-direction:column} .db-t{width:auto; border-right:0; border-bottom:1px solid var(--outline-variant); display:flex; gap:4px; overflow-x:auto; padding:6px 10px} .db-t .over{display:none} .db-t .row{width:auto} }
-.grid{flex:1; min-height:0; overflow:auto; background:var(--surface); position:relative; font:400 12px/16px var(--mono)} .grid table{border-collapse:collapse; min-width:100%} .grid th{position:sticky; top:0; z-index:1; background:var(--sc-high); text-align:left; padding:0} .grid th button{display:flex; flex-direction:column; width:100%; padding:5px 10px; font-weight:600; text-align:left} .grid th small{font-weight:400; font-size:10px; opacity:.75} .grid td{padding:6px 10px; border-bottom:1px solid var(--row-line); max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap} .grid td:hover{background:color-mix(in srgb, var(--primary) 10%, transparent)} .grid .num{color:var(--blue)} .grid .null{opacity:.5; font-style:italic}
+.grid{flex:1; min-height:0; overflow:auto; background:var(--surface); position:relative; font:400 12px/16px var(--mono)} .grid table{border-collapse:collapse; min-width:100%} .grid th{position:sticky; top:0; z-index:1; background:var(--sc-high); text-align:left; padding:0} .grid th button{display:flex; flex-direction:column; width:100%; padding:5px 10px; font-weight:600; text-align:left} .grid th small{font-weight:400; font-size:10px; opacity:.75} .grid td{padding:6px 10px; border-bottom:1px solid var(--row-line); max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap} .grid td:hover{background:color-mix(in srgb, var(--primary) 10%, transparent)} .grid .num{color:var(--blue)} .grid .null{color:var(--on-surface-variant); font-style:italic}
 
 /* Send, Macros, Inspect */
 .lab{display:flex; flex-direction:column; gap:4px; font-size:12px; font-weight:500; color:var(--on-surface-variant); min-width:0} .lab>.field,.lab>.select{font-size:14px; color:var(--on-surface); font-weight:400} .lab>.select{padding:8px 12px; min-height:40px} .two{display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px}
@@ -856,28 +850,31 @@ const wm = (() => {
   desk.append(bar);
   const single = () => innerWidth < 900;
   const place = w => Object.assign(w.node.style, {left: w.x + 'px', top: w.y + 'px', width: w.w + 'px', height: w.h + 'px'});
-  /** Keeps a window no bigger than the desktop, with at least 80 px of its title bar on it. */
+  /** Keeps a window no bigger than the desktop, with at least 80 px of its title bar, buttons not counted, on it. */
   function fit(w, inside) {
     const W = desk.clientWidth, H = desk.clientHeight;
     w.w = Math.min(w.want.w, Math.max(320, W - 16)); w.h = Math.min(w.want.h, Math.max(300, H - 16));
-    w.x = inside ? clamp(w.x, 8, Math.max(8, W - w.w - 8)) : clamp(w.x, 80 - w.w, W - 80);
+    w.x = inside ? clamp(w.x, 8, Math.max(8, W - w.w - 8)) : clamp(w.x, Math.min(8, 80 + (w.extra?.offsetWidth || 0) - w.w), W - 80);
     w.y = inside ? clamp(w.y, 8, Math.max(8, H - w.h - 8)) : clamp(w.y, 0, H - 40);
   }
   function glide(w) { w.node.classList.add('glide'); clearTimeout(w.t); w.t = setTimeout(() => w.node.classList.remove('glide'), 560); }
   function layout() {
     desk.classList.toggle('single', single());
-    for (const w of wins.values()) { fit(w, true); place(w); }
+    for (const w of wins.values()) { Object.assign(w, w.at); fit(w, true); place(w); }
   }
   function sync() {
     keyed(bar, [...wins.values()], w => w.id, w => el('button', {type: 'button', onclick: () => front(w.id)}, icon(w.icon), el('span', {class: 'cut'}, w.title)),
       (n, w) => n.setAttribute('aria-pressed', String(w.id === frontId)));
   }
-  function front(id) {
+  /** take: the keyboard was in a window that is going away, so it moves to this one. */
+  function front(id, take) {
     const w = wins.get(id); if (!w) return;
     const changed = frontId !== id;
     const before = wins.get(frontId);
+    take ||= changed && single() && !!before && (document.activeElement === document.body || before.node.contains(document.activeElement));
     frontId = id; w.node.style.zIndex = ++z;
     for (const o of wins.values()) o.node.classList.toggle('front', o === w);
+    if (take) w.node.focus({preventScroll: true});
     if (changed) {
       sync();
       if (single() && before) anim(w.node, {opacity: [0, 1], transform: [`translateX(${[...wins.keys()].indexOf(id) > [...wins.keys()].indexOf(before.id) ? 60 : -60}px)`, 'none']}, 320);
@@ -885,16 +882,16 @@ const wm = (() => {
   }
   function open({id, title, icon: ic = 'phone_android', node, w, h, x, y, from, onClose, onSize, sub, bar: extra}) {
     if (wins.has(id)) { front(id); return wins.get(id); }
-    const win = {id, title, icon: ic, onClose, want: {w, h}, x: x ?? 40, y: y ?? 24};
+    const win = {id, title, icon: ic, onClose, extra, want: {w, h}, x: x ?? 40, y: y ?? 24};
     const name = el('span', {class: 'name'}, title);
     const tb = el('div', {class: 'titlebar'},
       el('span', {class: 'lights'}, onClose ? el('button', {type: 'button', class: 'r', 'aria-label': `Close ${title}`, title: 'Close', onclick: () => close(id)}, icon('close')) : el('span', {class: 'r off'}), el('span', {class: 'y'}), el('span', {class: 'g'})),
       name, sub, el('span', {class: 'grow'}), extra);
     const grip = el('div', {class: 'grip'});
-    win.node = el('section', {class: 'win', 'aria-label': title, 'data-win': id, onpointerdown: () => front(id), onfocusin: () => front(id)}, tb, el('div', {class: 'win-body'}, node), grip);
-    drag(tb, e => !e.target.closest('button') && !single(), () => [win.x, win.y], (o, dx, dy) => { win.x = o[0] + dx; win.y = o[1] + dy; fit(win); place(win); });
+    win.node = el('section', {class: 'win', tabindex: -1, 'aria-label': title, 'data-win': id, onpointerdown: () => front(id), onfocusin: () => front(id)}, tb, el('div', {class: 'win-body'}, node), grip);
+    drag(tb, e => !e.target.closest('button') && !single(), () => [win.x, win.y], (o, dx, dy) => { win.x = o[0] + dx; win.y = o[1] + dy; fit(win); place(win); win.at = {x: win.x, y: win.y}; });
     drag(grip, () => !single(), () => [win.w, win.h], (o, dx, dy) => { win.want = {w: Math.max(340, o[0] + dx), h: Math.max(360, o[1] + dy)}; fit(win); place(win); onSize?.(win); });
-    wins.set(id, win); fit(win, true); place(win); desk.insertBefore(win.node, bar);
+    wins.set(id, win); fit(win, true); place(win); win.at = {x: win.x, y: win.y}; desk.insertBefore(win.node, bar);
     front(id);
     const r = win.node.getBoundingClientRect();
     if (from) anim(win.node, {opacity: [0, 1, 1], transformOrigin: ['0 0', '0 0', '0 0'], transform: [`translate(${from.left - r.left}px, ${from.top - r.top}px) scale(${from.width / r.width}, ${from.height / r.height})`, 'none', 'none']}, {duration: 620, easing: EASE.emph});
@@ -903,8 +900,9 @@ const wm = (() => {
   }
   function close(id) {
     const w = wins.get(id); if (!w) return;
+    const held = w.node.contains(document.activeElement);
     wins.delete(id); w.node.inert = true; w.onClose?.();
-    if (frontId === id) { frontId = null; const last = [...wins.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (last) front(last.id); }
+    if (frontId === id) { frontId = null; const last = [...wins.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (last) front(last.id, held); }
     sync();
     ended(anim(w.node, {opacity: [1, 0], transform: ['none', 'scale(.94)']}, {duration: 180, easing: EASE.accel, fill: 'forwards'}), () => w.node.remove());
   }
@@ -955,7 +953,7 @@ const main = (() => {
     moveInd(true);
     const node = built[key] || (built[key] = el('div', {class: 'screen', 'data-screen': key}, screens[key].build()));
     swap(host, node, 'y', dir, 40);
-    node.dispatchEvent(new Event('shown'));
+    node.firstElementChild?.dispatchEvent(new Event('shown'));
   }
   function start() {
     for (const k of keys()) rail.append(el('button', {type: 'button', 'data-go': k, 'aria-label': screens[k].label, onclick: () => go(k)}, el('span', {class: 'ic'}, icon(screens[k].icon)), el('span', {class: 'lb'}, screens[k].label)));
@@ -964,16 +962,13 @@ const main = (() => {
     new ResizeObserver(() => moveInd(false)).observe(rail);
     go('devices');
   }
-  return {go, start, badge(key, n) {
-    const ic = rail.querySelector(`[data-go="${key}"] .ic`); if (!ic) return;
-    ic.querySelector('.dot')?.remove(); if (n) { const d = el('span', {class: 'dot'}, String(n)); ic.append(d); anim(d, {transform: ['scale(0)', 'none']}, {duration: 400, easing: EASE.spring}); }
-  }, get cur() { return cur; }};
+  return {go, start, get cur() { return cur; }};
 })();
 const go = main.go;
 demo.go = go;
 
 /** A list beside its detail; under 840 px of window, the detail slides over the list and Esc goes back. */
-function listDetail({list, detail, width = 300, onBack}) {
+function listDetail({list, detail, width = 300}) {
   const l = el('div', {class: 'ld-list'}, list), d = el('div', {class: 'ld-detail'}, detail);
   const node = el('div', {class: 'ld', style: {'--ldw': width + 'px'}}, l, el('div', {class: 'ld-div'}), d);
   const narrow = () => node.closest('.win')?.clientWidth < 840;
@@ -981,7 +976,7 @@ function listDetail({list, detail, width = 300, onBack}) {
   const sync = () => { l.inert = narrow() && self.pushed; };
   const self = {node, pushed: false,
     push() { if (!self.pushed) from = document.activeElement; self.pushed = true; node.classList.add('pushed'); sync(); if (narrow()) d.querySelector('.back-btn')?.focus({preventScroll: true}); },
-    back() { self.pushed = false; node.classList.remove('pushed'); sync(); onBack?.(); if (from?.isConnected) from.focus({preventScroll: true}); },
+    back() { self.pushed = false; node.classList.remove('pushed'); sync(); if (from?.isConnected) from.focus({preventScroll: true}); },
     backBtn: () => ib('arrow_back', 'Back to list', () => self.back(), {cls: 'back-btn'})};
   new ResizeObserver(sync).observe(node);
   document.addEventListener('keydown', e => {
@@ -1329,7 +1324,7 @@ class Phone {
   }
   /** Sends a pretend request. Resolves with it when it is done; status 0 means it failed. */
   async request({url, method = 'GET', kind = 'HTTP', status = 200, ms = 90, type = 'json', size, body = '', send = '', app = 'shop', added = 0, frames}) {
-    const c = this.cond, r = {id: ++this.seq, time: new Date(), kind, method, url, status: null, type, size: size ?? body.length, ms: null, base: ms, added: c && !c.offline ? Math.round(c.latency * (1 + Math.random() * .3) + (c.kbps ? (size ?? body.length) * 8 / c.kbps : 0)) : added, app: APPS[app].pkg, body, send, frames,
+    const c = this.cond, r = {id: ++this.seq, time: new Date(), kind, method, url, status: null, cond: c && !c.offline ? c.name : null, type, size: size ?? body.length, ms: null, base: ms, added: c && !c.offline ? Math.round(c.latency * (1 + Math.random() * .3) + (c.kbps ? (size ?? body.length) * 8 / c.kbps : 0)) : added, app: APPS[app].pkg, body, send, frames,
       reqHeaders: {host: url.split('/')[2], 'user-agent': `${APPS[app].label}/${APPS[app].version} (Android ${this.device.android})`, accept: 'application/json', authorization: '••••••'}, resHeaders: {}};
     this.requests.push(r); if (this.requests.length > 300) this.requests.splice(0, this.requests.length - 300);
     this.emit('request', r);
@@ -1395,10 +1390,10 @@ class Phone {
     else if (key === 'volup' || key === 'voldown') { this.set({volume: clamp(s.volume + (key === 'volup' ? 10 : -10), 0, 100)}); this.views.forEach(v => v.volume()); }
   }
   back() { const s = this.state; if (s.shade) this.set({shade: false}); else if (s.recentsOpen) this.set({recentsOpen: false}); else if (s.app && this.nav[s.app] != null) this.go(s.app, null); else this.set({app: null}); }
-  /** Opens a link in the app that takes it; null when none does. */
-  openLink(url) {
+  /** Opens a link in the app that takes it; null when none does, or when only names another app. */
+  openLink(url, only) {
     const m = url.match(/^(?:https:\/\/shop\.example\.com|shop:\/)(?:\/(?:products\/)?([\w-]*))?/), n = url.match(/^notes:\/\/(\d*)/), id = m ? 'shop' : n ? 'notes' : null;
-    if (!id) return null;
+    if (!id || only && only !== id) return null;
     const page = m ? (m[1] === 'cart' || PRODUCTS.some(p => p.id === m[1]) ? m[1] : null) : this.state.notes.find(x => String(x.id) === n[1])?.id ?? null;
     this.openApp(id, 'shell'); this.go(id, page); return id;
   }
@@ -1408,12 +1403,6 @@ class Phone {
     this.notifs.unshift(n); if (this.notifs.length > 20) this.notifs.pop();
     this.log('I', 'NotificationService', 'system_server', `enqueueNotificationInternal: pkg=com.android.shell id=${n.id}`);
     this.views.forEach(v => v.heads(n)); this.emit('state', this.state); this.emit('notify', n);
-  }
-  /** Taps what is labelled target, or whatever is at the point (in percent of the screen). */
-  tapAt(x, y, target) {
-    const v = [...this.views].find(v => v.node.isConnected);
-    if (!v) return false;
-    return v.tap(x, y, target);
   }
   view() { return phoneView(this); }
 }
@@ -1518,7 +1507,7 @@ function phoneView(ph) {
     }
     if (shade) fill(shade, ph.notifs.length ? ph.notifs.map(card) : el('div', {class: 'ph-wait'}, 'No notifications'));
   }
-  const status = () => fill(st, clock(), ph.notifs.length > 0 && icon('notifications'), el('span', {class: 'grow'}), s.airplane ? icon('airplanemode_active') : [s.wifi && icon('wifi'), icon('signal_cellular_alt')], icon('battery_full'), `${s.battery}%`);
+  const status = () => { const c = host._cur?.querySelector('.ph-clock'); if (c) c.textContent = clock(); fill(st, clock(), ph.notifs.length > 0 && icon('notifications'), el('span', {class: 'grow'}), s.airplane ? icon('airplanemode_active') : [s.wifi && icon('wifi'), icon('signal_cellular_alt')], icon('battery_full'), `${s.battery}%`); };
   const card = n => el('div', {class: 'ph-heads', 'data-ui': n.title, 'data-class': 'android.widget.FrameLayout'}, icon('notifications'), el('span', {class: 'grow'}, el('small', {style: {color: 'var(--pd)', display: 'block'}}, `${n.app} · ${clock(n.time)}`), el('b', {style: {fontWeight: 500}}, n.title), el('span', {style: {display: 'block'}}, n.text)));
   const pop = (n, ms, from) => { inner.append(n); const base = n.classList.contains('ph-toast') ? 'translateX(-50%) ' : ''; anim(n, {opacity: [0, 1], transform: [base + from, base + 'none'.replace('none', 'translateY(0)')]}, 320); setTimeout(() => ended(anim(n, {opacity: [1, 0]}, {duration: 200, fill: 'forwards'}), () => n.remove()), ms); };
   let vol = null;
@@ -1560,7 +1549,16 @@ function phoneView(ph) {
     if (over.contains(e.target)) return;
     const r = inner.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 100, y = (e.clientY - r.top) / r.height * 100;
     if (s.showTaps) ripple(x, y);
-    note(x, y, e.target.closest('[data-ui]'));
+    down = {id: e.pointerId, cx: e.clientX, cy: e.clientY, x, y, n: e.target.closest('[data-ui]')};
+  }, true);
+  // A press counts as a tap when it lifts close to where it started, so scrolling and dragging don't.
+  let down = null;
+  inner.addEventListener('pointerup', e => { const p = down; down = null; if (p && p.id === e.pointerId && Math.hypot(e.clientX - p.cx, e.clientY - p.cy) < 10) note(p.x, p.y, p.n); }, true);
+  inner.addEventListener('pointercancel', () => { down = null; }, true);
+  // Enter or Space on a control: a real click with no pointer behind it.
+  inner.addEventListener('click', e => {
+    const n = e.isTrusted && !e.detail && e.pointerId < 0 && !over.contains(e.target) && e.target.closest('[data-ui]'); if (!n) return;
+    const a = inner.getBoundingClientRect(), b = n.getBoundingClientRect(); note((b.left + b.width / 2 - a.left) / a.width * 100, (b.top + b.height / 2 - a.top) / a.height * 100, n);
   }, true);
   off.push(ph.on('state', render), every(10000, status));
   ph.views.add(v); fit(...box); render();
@@ -1583,7 +1581,7 @@ const SHELL = [
   ['svc wifi enable|disable', 'Wi-Fi on or off', (ph, a) => { ph.set({wifi: a !== 'disable'}); return ''; }],
   ['input keyevent <key>', 'Press home, back, recents or power', (ph, a) => { const k = {3: 'home', 4: 'back', 187: 'recents', 26: 'power', 24: 'volup', 25: 'voldown', home: 'home', back: 'back', app_switch: 'recents', power: 'power'}[a.toLowerCase().replace('keycode_', '')]; if (!k) return `Error: Unknown keycode: ${a}`; ph.press(k); return ''; }],
   ['am start -n <component>', 'Open an app', (ph, a) => { const id = Object.keys(APPS).find(k => a.startsWith(APPS[k].pkg)); if (!id) return `Error: Activity class {${a}} does not exist.`; ph.openApp(id, 'shell'); return `Starting: Intent { cmp=${a} }`; }],
-  ['am start <intent>', 'Open a link or an activity', (ph, a) => { const link = a.match(/-d (\S+)/)?.[1], comp = a.match(/-n (\S+)/)?.[1], id = link ? ph.openLink(link) : Object.keys(APPS).find(k => comp?.startsWith(APPS[k].pkg + '/')); if (!id) return 'Error: Activity not started, unable to resolve Intent'; if (!link) ph.openApp(id, 'shell'); return 'Status: ok'; }],
+  ['am start <intent>', 'Open a link or an activity', (ph, a) => { const link = a.match(/-d (\S+)/)?.[1], comp = a.match(/-n (\S+)/)?.[1], id = link ? ph.openLink(link, a.match(/ com\.example\.(\w+)$/)?.[1]) : Object.keys(APPS).find(k => comp?.startsWith(APPS[k].pkg + '/')); if (!id) return 'Error: Activity not started, unable to resolve Intent'; if (!link) ph.openApp(id, 'shell'); return 'Status: ok'; }],
   ['am broadcast <intent>', 'Send a broadcast', (ph, a) => { ph.log('D', 'BroadcastQueue', 'system_server', `Delivering ${a}`); return 'Broadcast completed: result=0'; }],
   ['cmd notification post <options>', 'Post a notification', (ph, a) => { const m = a.match(/-t '(.*?)' \S+ '(.*)'$/s); if (!m) return "Error: use -t 'title' tag 'text'"; ph.notify({title: m[1], text: m[2]}); return 'Posted'; }],
   ['pm clear <package>', "Clear an app's data", (ph, a) => { const id = Object.keys(APPS).find(k => a === APPS[k].pkg); if (!id) return 'Failed'; ph.stopApp(id); if (id === 'shop') ph.cart = 0; return 'Success'; }],
@@ -1675,7 +1673,7 @@ function openMirror(id, from) {
     if (s.landscape !== land) { land = s.landscape; if (!wm.single()) { const win = wm.get(wid), [lw, lh] = v.size(), long = 600, k = long / Math.max(lw, lh); base = Math.round(lw * k) + TOOLS + 40; win.want.h = Math.max(land ? 460 : 0, Math.round(lh * k) + 66); size(); } }
     if (!!s.rebooting !== !!cover.isConnected) { if (s.rebooting) { row.append(cover); anim(cover, {opacity: [0, 1]}, 250); } else ended(anim(cover, {opacity: [1, 0]}, 300), () => cover.remove()); }
   }));
-  const cover = el('div', {class: 'cover', style: {right: TOOLS + 'px'}}, el('span', {class: 'spin'}), 'Restarting…');
+  const cover = el('div', {class: 'cover', style: {right: TOOLS + 'px'}}, el('span', {class: 'spin'}), 'Restarting…'); // added below when it is already restarting
 
   // The toolbar beside the phone
   const tool = (ic, label, on, cls = '') => ib(ic, label, on, {cls}), key = k => () => ph.press(k);
@@ -1745,9 +1743,10 @@ function openMirror(id, from) {
     hint.textContent = tabs[k].hint;
     if (!open) { host.replaceChildren(b.node); host._cur = b.node; revive(b.node); }
     else if (was !== k) swap(host, b.node, 'x', keys.indexOf(k) > keys.indexOf(was) ? 1 : -1, 40);
-    if (was !== k && open) builtTabs[was]?.hidden?.();
+    const wasOpen = open;
     if (!open) { open = true; sheetSeen = true; size(); panel.offsetWidth; panel.classList.add('open'); bolt.classList.add('act'); dropHint(); }
     else size();
+    if (was !== k && (wasOpen || float)) builtTabs[was]?.hidden?.();
     placeInd(); b.shown?.(arg); cover2();
   }
   /** Keeps the keyboard off what the panel hides. */
@@ -1760,9 +1759,10 @@ function openMirror(id, from) {
   const ctx = {width: () => panel.offsetWidth, showTab: show, overlay: v.over, view: v, screenshot: shot, el: panel,
     /** Lets the phone be seen again when the panel covers it. */
     reveal() { if (float && open) close(); },
+    floats: () => float, closed: () => float && !open,
     live(k, on) { const b = tabBtns[k]; if (!b) return; const n = b.querySelector('.live'); if (on && !n) { const l = el('span', {class: 'live'}); b.append(l); anim(l, {transform: ['scale(0)', 'none']}, {duration: 400, easing: EASE.spring}); } else if (!on) n?.remove(); }};
 
-  const row = el('div', {class: 'mir-row'}, stage, tools, panel, flash);
+  const row = el('div', {class: 'mir-row'}, stage, tools, panel, flash); if (ph.state.rebooting) row.append(cover);
   const codec = d.options['video-codec'] || 'h264';
   const node = el('div', {class: 'mir', onkeydown: e => { if (e.key === 'Escape' && open && float && !e.defaultPrevented) close(); }}, row, el('div', {class: 'mir-foot'}, el('span', null, `${d.size[0]} × ${d.size[1]} shown at ${d.options['max-size'] || 'full'}${d.options['max-size'] ? ' max' : ' size'}`), el('span', null, `${codec.toUpperCase().replace('H26', 'H.26')} · ${d.options['video-bit-rate'] || '8M'}bps`.replace('Mbps', ' Mbps')), fps));
   const hintNode = !sheetSeen && el('div', {class: 'bolt-hint'}, 'More tools in here');
@@ -1964,7 +1964,7 @@ tabs.network = {label: 'Network', icon: 'swap_horiz', hint: "Watch an app's requ
       headers: () => pane(hd('General', {'Request URL': r.url, Method: r.method, Status: r.status ? `${r.status} ${reason[r.status] || ''}` : r.status === 0 ? r.error : 'Pending', App: r.app}), hd('Request headers', r.reqHeaders), Object.keys(r.resHeaders).length > 0 && hd('Response headers', r.resHeaders)),
       payload: () => pane(code(r.send)), response: () => pane(r.type === 'image' ? el('div', {class: 'dim'}, `Image, ${bytes(r.size)}`) : r.status === 0 ? el('div', {class: 'err'}, r.error) : r.status == null ? el('span', {class: 'spin'}) : code(r.body || 'No body')),
       messages: () => pane([...r.frames].reverse().map(f => el('div', {class: 'msg' + (f.out ? ' out' : '')}, icon(f.out ? 'arrow_upward' : 'arrow_downward'), el('span', {class: 'grow brk'}, f.text), el('span', {class: 'dim'}, clockMs(f.time).slice(3))))),
-      timing: () => { const b = r.base, parts = [['Connect', .13, 'var(--outline)'], ['TLS', .17, 'var(--warn)'], ['Waiting (TTFB)', .45, 'var(--good)'], ['Download', .25, 'var(--primary)']].map(([n, f, c]) => [n, Math.round(b * f), c]); if (r.added) parts.splice(2, 0, [cond().id === 'normal' ? 'Added delay' : cond().name, r.added, 'var(--error)']); const all = b + (r.added || 0); let at = 0;
+      timing: () => { const b = r.base, parts = [['Connect', .13, 'var(--outline)'], ['TLS', .17, 'var(--warn)'], ['Waiting (TTFB)', .45, 'var(--good)'], ['Download', .25, 'var(--primary)']].map(([n, f, c]) => [n, Math.round(b * f), c]); if (r.added) parts.splice(2, 0, [r.cond || 'Added delay', r.added, 'var(--error)']); const all = b + (r.added || 0); let at = 0;
         return pane(parts.map(([n, ms, c]) => { const i = el('i', {style: {left: at / all * 100 + '%', width: Math.max(1, ms / all * 100) + '%', background: c}}); at += ms; anim(i, {transform: ['scaleX(0)', 'none']}, 420); return el('div', {class: 'tm'}, el('span', null, n), el('span', {class: 'bar'}, i), el('span', {class: 'mono', style: {textAlign: 'right'}}, ms + ' ms')); }), el('div', {class: 'tm'}, el('b', null, 'Total'), el('span'), el('b', {class: 'mono', style: {textAlign: 'right'}}, all + ' ms'))); },
     };
     const show = d => swap(body, views[tab](), 'x', d);
@@ -2141,7 +2141,7 @@ tabs.send = {label: 'Send', icon: 'send', hint: 'Open a link, post a notificatio
   async function send() {
     if (busy) return; busy = true; go1.disabled = true; const was = go1.textContent; go1.textContent = kind === 'link' ? 'Opening…' : 'Sending…'; await sleep(450);
     let good = true, head, sub, ms = 180 + Math.floor(Math.random() * 260);
-    if (kind === 'link') { if (v.before !== 'Nothing') ph.stopApp('shop'); const id = ph.openLink(v.link.trim()); good = !!id; head = good ? `Opened in ${APPS[id].label} · ${v.before === 'Nothing' ? 'warm' : 'cold'} start ${ms} ms` : 'No app can open this'; sub = good ? `Status: ok · TotalTime: ${ms} · WaitTime: ${ms + 8}` : 'Error: Activity not started, unable to resolve Intent. Try a shop or notes link above.'; past.unshift({t: v.link, by: good ? APPS[id].label : 'No app found', at: 'just now', ok: good}); }
+    if (kind === 'link') { if (v.before !== 'Nothing') ph.stopApp('shop'); const only = v.with === 'Let Android choose' ? null : v.with, id = ph.openLink(v.link.trim(), only?.toLowerCase()); good = !!id; head = good ? `Opened in ${APPS[id].label} · ${v.before === 'Nothing' ? 'warm' : 'cold'} start ${ms} ms` : only ? `${only} can't open this` : 'No app can open this'; sub = good ? `Status: ok · TotalTime: ${ms} · WaitTime: ${ms + 8}` : 'Error: Activity not started, unable to resolve Intent. Try a shop or notes link above.'; past.unshift({t: v.link, by: good ? APPS[id].label : 'No app found', at: 'just now', ok: good}); }
     else if (kind === 'note') { ph.notify({title: v.title || 'Untitled', text: v.text}); head = 'Posted'; sub = `“${v.title}”`; past.unshift({t: v.title || 'Untitled', by: 'Notification', at: 'just now', ok: true}); }
     else if (kind === 'cast') { ph.log('D', 'BroadcastQueue', 'system_server', `Delivering ${v.action} to ${v.comp}`); head = 'Sent'; sub = 'Broadcast completed: result=0'; past.unshift({t: v.action, by: 'Broadcast', at: 'just now', ok: true}); }
     else { const id = Object.keys(APPS).find(k => v.act.startsWith(APPS[k].pkg)); good = !!id; if (id) ph.openApp(id, 'shell'); head = good ? `Opened ${APPS[id].label}` : 'Not opened'; sub = good ? `Status: ok · TotalTime: ${ms}` : `Error: Activity class {${v.act}} does not exist.`; past.unshift({t: v.act, by: 'Activity', at: 'just now', ok: good}); }
@@ -2184,16 +2184,18 @@ function playMacro(ph, macro, onStep = () => {}, on = null) {
   return {stop() { stopped = true; }, done};
 }
 demo.playMacro = playMacro; demo.MACROS = MACROS;
+/** Every list of macros redraws when one is added, changed or deleted. */
+const macrosChanged = new Set(), toldMacros = () => macrosChanged.forEach(f => f());
 tabs.macros = {label: 'Macros', icon: 'touch_app@o', hint: 'Record taps and play them back', width: 400, build(ph, ctx) {
-  let rec = null, play = null, chipN = null; const off = [], host = el('div', {class: 'host', style: {flex: 1, minHeight: 0, overflow: 'hidden'}}), node = el('div', null, host);
+  let rec = null, play = null, chipN = null, redraw = null; const onMacros = () => redraw?.(); macrosChanged.add(onMacros); const off = [() => macrosChanged.delete(onMacros)], host = el('div', {class: 'host', style: {flex: 1, minHeight: 0, overflow: 'hidden'}}), node = el('div', null, host);
   const page = (...k) => el('div', {class: 'pane scroll'}, el('div', {class: 'form'}, k));
   const over = (text, label, on, dot) => { chipN?.remove(); chipN = el('div', {class: 'over-chip'}, dot && el('span', {class: 'r'}), el('span', {class: 'cut'}, text), el('button', {type: 'button', onclick: on}, label)); ctx.overlay.append(chipN); anim(chipN, {opacity: [0, 1]}, 250); };
   const unchip = () => { chipN?.remove(); chipN = null; };
   function home(d = -1) {
     const list = el('div', {class: 'col g8'}); let q = '';
     const draw = () => keyed(list, MACROS.filter(m => m.name.toLowerCase().includes(q.toLowerCase())), m => m.id, m => el('div', {class: 'macro'}, el('div', {class: 'col grow', style: {minWidth: 0}}, el('b', {style: {fontWeight: 500}, class: 'cut'}), el('span', {class: 'b-s dim'})), btn('Play', {kind: 'tonal sm', icon: 'play_arrow', on: () => start(m)}),
-      ib('more_vert', `More for ${m.name}`, e => menu(e.currentTarget, [{label: 'Edit', icon: 'edit', on: () => review(structuredClone(m.steps), m)}, {label: 'Play on many…', icon: 'library_add', on: () => { wm.front('main'); go(screens.many ? 'many' : 'devices'); }}, {label: 'Export…', icon: 'upload'}, {label: 'Delete', icon: 'delete', danger: true, on: () => { const i = MACROS.indexOf(m); if (i < 0) return draw(); MACROS.splice(i, 1); draw(); snack(`Deleted ${m.name}`, {action: 'Undo', onAction: () => { MACROS.splice(i, 0, m); draw(); }}); }}]))), (n, m) => { n.firstChild.children[0].textContent = m.name; n.firstChild.children[1].textContent = count(m.steps.length, 'step'); });
-    draw();
+      ib('more_vert', `More for ${m.name}`, e => menu(e.currentTarget, [{label: 'Edit', icon: 'edit', on: () => review(structuredClone(m.steps), m)}, {label: 'Play on many…', icon: 'library_add', on: () => { wm.front('main'); go(screens.many ? 'many' : 'devices'); }}, {label: 'Export…', icon: 'upload'}, {label: 'Delete', icon: 'delete', danger: true, on: () => { const i = MACROS.indexOf(m); if (i < 0) return draw(); MACROS.splice(i, 1); toldMacros(); snack(`Deleted ${m.name}`, {action: 'Undo', onAction: () => { MACROS.splice(i, 0, m); toldMacros(); }}); }}]))), (n, m) => { n.firstChild.children[0].textContent = m.name; n.firstChild.children[1].textContent = count(m.steps.length, 'step'); });
+    draw(); redraw = draw;
     swap(host, page(el('div', {class: 'b-s dim'}, "Turn taps and typing into one button. Good for logging in, filling forms, or getting an app back to the screen you're testing."), el('div', {class: 'rowx g8'}, btn('Record', {icon: 'fiber_manual_record', on: record}), el('span', {class: 'grow'}), btn('Import…', {kind: 'text sm', on: notice})), field({icon: 'search', placeholder: 'Search macros', cls: 'pill', clear: true, on: v => { q = v; draw(); }}), list), 'x', d, 40);
   }
   function record() {
@@ -2212,13 +2214,13 @@ tabs.macros = {label: 'Macros', icon: 'touch_app@o', hint: 'Record taps and play
     let wait = old ? !!old.wait : true; const list = el('div', {class: 'col'}), name = field({value: old?.name || '', placeholder: 'Open the shop', label: 'Name', maxlength: 60, on: () => name.classList.remove('bad')}), err = el('div', {class: 'b-s err'});
     const draw = () => { keyed(list, steps, s => s, s => el('div', {class: 'stp'}, stepPill(s), s.type === 'text' ? field({value: s.text, label: 'Text', cls: 'sm grow', on: v => { s.text = v; }}) : s.type === 'wait' ? field({value: s.ms / 1000, label: 'Seconds', cls: 'sm grow', type: 'number', min: 0, max: 10, step: .5, on: v => { s.ms = clamp(+v || 0, 0, 10) * 1000; }}) : el('span', {class: 'grow brk'}, stepText(s)), ib('more_vert', 'Step options', e => menu(e.currentTarget, [{label: 'Add a wait after', icon: 'schedule', on: () => { steps.splice(steps.indexOf(s) + 1, 0, {type: 'wait', ms: 1000}); draw(); }}, {label: 'Delete', icon: 'delete', danger: true, on: () => { steps.splice(steps.indexOf(s), 1); draw(); }}]), {cls: 'sm'}))); };
     draw();
-    const save = () => { const n = name.input.value.trim(); if (!n || !steps.length) { name.classList.toggle('bad', !n); err.textContent = n ? 'Record at least one step.' : 'Give it a name.'; return; } if (old) Object.assign(old, {name: n, steps, wait}); else MACROS.unshift({id: 'm' + Date.now(), name: n, steps, wait}); home(); snack(`Saved ${n}`, {ms: 2000}); };
+    const save = () => { const n = name.input.value.trim(); if (!n || !steps.length) { name.classList.toggle('bad', !n); err.textContent = n ? 'Record at least one step.' : 'Give it a name.'; return; } if (old) Object.assign(old, {name: n, steps, wait}); else MACROS.unshift({id: 'm' + Date.now(), name: n, steps, wait}); toldMacros(); home(); snack(`Saved ${n}`, {ms: 2000}); };
     swap(host, page(el('b', {class: 't-m'}, old ? 'Edit macro' : 'Review your macro'), el('div', {class: 'b-s dim'}, 'Check each step before saving. You can change any of this later.'), labelled('Name', name), err, el('div', {class: 'over'}, 'Steps'), list, el('div', {class: 'over'}, 'When playing'), seg([{id: true, label: 'Wait for the screen'}, {id: false, label: 'Keep my timing'}], wait, v => { wait = v; }, {label: 'When playing'}),
       el('div', {class: 'rowx wrapx g8'}, btn('Save macro', {on: save}), !old && btn('Record again', {kind: 'text', on: record}), btn('Cancel', {kind: 'text', on: () => home()}))), 'x', 1, 40);
   }
   function start(m) {
     const rows = m.steps.map(s => el('div', {class: 'stp wait'}, stepPill(s), el('span', {class: 'grow brk'}, stepText(s)), el('span', {class: 'pri'}))), bar = el('i', {style: {width: 0}}), sub = el('div', {class: 'b-s dim'}, `Playing on ${ph.device.name}. Esc stops.`), stopB = btn('Stop', {kind: 'tonal', icon: 'stop', on: () => finish(true)});
-    let over1 = false;
+
     const finish = quit => { if (!play) return; const p = play; play = null; p.stop(); unchip(); document.removeEventListener('keydown', esc, true); if (quit) { home(); } };
     const esc = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(true); } };
     document.addEventListener('keydown', esc, true);
@@ -2246,12 +2248,19 @@ tabs.inspect = {label: 'Inspect', icon: 'layers@o', hint: "Look at this screen's
   const pane = (...k) => el('div', {class: 'pane scroll'}, el('div', {class: 'form'}, k));
   const intro = () => { const [t, s, l] = INTRO[part]; return pane(el('div', {class: 'card2'}, el('b', {class: 't-m'}, t), el('div', {class: 'dim'}, s), el('div', {class: 'over'}, 'On the phone, while on'), el('ul', null, l.map(x => el('li', null, x))), el('div', null, btn('Turn on', {icon: 'power_settings_new', on: () => { on[part] = true; ctx.live('inspect', true); show('y', 1); }})))); };
   const header = () => { const s = sw(true, INTRO[part][0], () => { on[part] = false; ctx.live('inspect', Object.values(on).some(Boolean)); clear(); show('y', -1); }); return el('div', {class: 'rowx g8'}, el('b', {class: 't-m grow'}, INTRO[part][0]), s); };
-  let refresh = null, stopPerf = null, frozen = false, chosen = null;
-  function clear() { refresh = null; pick.hidden = hov.hidden = true; ctx.overlay.style.pointerEvents = ''; if (!on.perf) { hud.hidden = true; } stopPerf?.(); stopPerf = null; }
+  let refresh = null, frozen = false, chosen = null;
+  function clear() { refresh = null; pick.hidden = hov.hidden = true; ctx.overlay.style.pointerEvents = ''; if (!on.perf) hud.hidden = true; pickChip?.remove(); pickChip = null; }
+  /** With the panel closed on a small window: tap a view on the phone to outline it. */
+  let pickChip = null;
+  function pickOnPhone() {
+    const turnOff = () => { on.layout = false; ctx.live('inspect', Object.values(on).some(Boolean)); clear(); };
+    pickChip = el('div', {class: 'over-chip', onclick: e => e.stopPropagation()}, el('span', {class: 'cut'}, chosen ? `${cls(chosen)} “${chosen.dataset.ui}”` : 'Tap a view to pick it'), el('button', {type: 'button', onclick: () => ctx.showTab('inspect')}, 'Details'), el('button', {type: 'button', onclick: turnOff}, 'Turn off'));
+    ctx.overlay.append(pickChip); anim(pickChip, {opacity: [0, 1]}, 250);
+  }
 
   function layoutView() {
     const list = el('div', {class: 'nodes scroll', role: 'tree', 'aria-label': 'Views on the screen', onpointerleave: () => { hov.hidden = true; }}), props = el('div', {class: 'card2'}); let rows = new Map();
-    const choose = n => { chosen = n; outline(pick, n); hov.hidden = true; rows.forEach((r, k) => { r.classList.toggle('sel', k === n); r.setAttribute('aria-selected', String(k === n)); }); const sel = rows.get(n); if (sel) { const t = sel.offsetTop; if (t < list.scrollTop || t > list.scrollTop + list.clientHeight - 30) list.scrollTo({top: t - 60, behavior: REDUCE ? 'auto' : 'smooth'}); } drawProps(); };
+    const choose = n => { chosen = n; outline(pick, n); hov.hidden = true; rows.forEach((r, k) => { r.classList.toggle('sel', k === n); r.setAttribute('aria-selected', String(k === n)); }); if (pickChip && n) setText(pickChip.firstChild, `${cls(n)} “${n.dataset.ui}”`); const sel = rows.get(n); if (sel) { const t = sel.offsetTop; if (t < list.scrollTop || t > list.scrollTop + list.clientHeight - 30) list.scrollTo({top: t - 60, behavior: REDUCE ? 'auto' : 'smooth'}); } drawProps(); };
     const drawProps = () => {
       if (!chosen?.isConnected) return fill(props, el('div', {class: 'dim'}, 'Pick something on the phone or in the tree.'));
       const n = chosen, r = rect(n), kd = ph.device.size[0] / ctx.view.size()[ph.state.landscape ? 1 : 0], px = v => Math.round(v * kd);
@@ -2268,7 +2277,7 @@ tabs.inspect = {label: 'Inspect', icon: 'layers@o', hint: "Look at this screen's
     ctx.overlay.style.pointerEvents = 'auto';
     ctx.overlay.onpointermove = e => { const n = at(e); outline(hov, n === chosen ? null : n); rows.forEach((r, k) => r.classList.toggle('hv', k === n)); }; ctx.overlay.onpointerleave = () => { hov.hidden = true; }; ctx.overlay.onclick = e => { const n = at(e); if (n) choose(n); };
     setTimeout(() => refresh?.(), 0);
-    return pane(header(), el('div', {class: 'rowx g8'}, cb(frozen, 'Freeze screen', v => { frozen = v; refresh?.(); }), 'Freeze screen'), el('div', {class: 'b-s dim'}, "Hover the phone to see what's under the pointer. Click to pick. Turn this off to use the phone again."), list, props);
+    return pane(header(), el('div', {class: 'rowx g8'}, cb(frozen, 'Freeze screen', v => { frozen = v; refresh?.(); }), 'Freeze screen'), ctx.floats() ? el('div', {class: 'rowx wrapx g8'}, btn('Pick on the phone', {kind: 'tonal sm', icon: 'touch_app', on: () => ctx.reveal()}), el('span', {class: 'b-s dim grow'}, 'Turn this off to use the phone again.')) : el('div', {class: 'b-s dim'}, "Hover the phone to see what's under the pointer. Click to pick. Turn this off to use the phone again."), list, props);
   }
   function a11yView() {
     const out = el('div', {class: 'col g8'}), go2 = btn('Check screen', {icon: 'accessibility_new', on: async () => {
@@ -2306,7 +2315,7 @@ tabs.inspect = {label: 'Inspect', icon: 'layers@o', hint: "Look at this screen's
   let t = 0; const again = () => { perf.busy = Math.min(1, perf.busy + .5); clearTimeout(t); t = setTimeout(() => refresh?.(), REDUCE ? 30 : 420); }; off.push(ph.on('state', again), () => clearTimeout(t));
   const ro = new ResizeObserver(() => { if (chosen && !pick.hidden) outline(pick, chosen); }); ro.observe(ctx.view.node); off.push(() => ro.disconnect());
   const node = el('div', null, el('div', {style: {padding: '0 14px 8px'}}, segs), host);
-  return {node, hidden() { shown = false; clear(); }, shown() { if (shown) return; shown = true; show(); }, destroy() { runAll(off); clear(); }};
+  return {node, hidden() { shown = false; if (on.layout && part === 'layout' && ctx.closed()) { hov.hidden = true; pickChip?.remove(); pickOnPhone(); } else clear(); }, shown() { if (shown) return; shown = true; show(); }, destroy() { runAll(off); clear(); }};
 }};
 </script>
 
@@ -2357,6 +2366,7 @@ screens.presets = {label: 'Presets', icon: 'tune', build() {
     row: p => two(p.name, count(Object.keys(p.options).length, 'option') + (p.isDefault ? ' · default for new devices' : ''), el('span', {class: p.isDefault ? 'pri' : 'dim'}, icon(p.isDefault ? 'bookmark' : 'bookmark_border'))),
     detail: p => [title(p.name, p.isDefault && el('span', {class: 'badge pri'}, icon('check', 's12'), 'Default')), el('div', {class: 'acts-r'}, btn('Apply', {kind: 'sm', on: () => { const d = device('pixel'); d.preset = p.id; d.options = {...p.options}; demo.redrawDevices?.(); snack(`Applied ${p.name} to ${d.name}`, {action: 'Show', onAction: () => go('devices')}); }}), btn('Edit', {kind: 'text sm', on: () => edit(p)}), btn('Duplicate', {kind: 'text sm', on: () => make(p, p.name + ' copy')}), !p.isDefault && btn('Make default', {kind: 'text sm', on: () => { PRESETS.forEach(x => { x.isDefault = x === p; }); b.redo(); }}), btn('Export', {kind: 'text sm', on: notice}), btn('Delete', {kind: 'text sm danger-text', on: () => removeUndo(PRESETS, p, `Deleted ${p.name}`, x => { b.after(x); demo.redrawDevices?.(); })})),
       el('div', {class: 'dim'}, p.about), el('div', {class: 'opt2'}, Object.entries(p.options).map(([k, v]) => el('div', null, el('span', null, OPTIONS.find(o => o.id === k)?.label || k), el('span', {class: 'mono'}, `--${k}${v === true ? '' : '=' + v}`)))), el('div', {class: 'over'}, 'Exported file'), (j => el('div', {class: 'codebox'}, j, btn('Copy JSON', {kind: 'text sm', icon: 'content_copy', on: () => copy(j)})))(JSON.stringify({format: 'scrcpyviewer-presets', version: 1, presets: [{name: p.name, description: p.about, options: p.options}]}, null, 2))]});
+  demo.redrawPresets = b.redo;
   return b.node;
 }};
 
@@ -2426,7 +2436,7 @@ screens.many = {label: 'Many', icon: 'library_add@o', build() {
   function form(d) { const n = el('div', {class: 'col g12'}, forms[mode]()); if (d) glideHeight(body, () => { swap(body, n, 'x', d, 40); body.querySelector('.leaving')?.remove(); }); else { body._cur = n; body.replaceChildren(n); } drawRun(); }
   add(foot, [seg([{id: 'all', label: 'All at once'}, {id: 'one', label: 'One by one'}], order, v => { order = v; }, {label: 'Order', cls: 'fit'}), el('span', {class: 'grow'}), runB]);
   const node = el('div', {class: 'many'}, el('div', {class: 'many-l scroll'}, head, lst), el('div', {class: 'many-r'}, con, el('div', {class: 'runcard'}, utabs(MODES.map(([id, label, ic]) => ({id, label: el('span', {class: 'rowx g8'}, icon(ic, 's16'), label)})), mode, (id, d) => { mode = id; cmd = ''; form(d); }), el('div', {class: 'pad2'}, body, foot))));
-  devicesChanged.add(() => drawList()); actionsChanged.add(() => { if (mode === 'act') form(0); });
+  devicesChanged.add(() => drawList()); for (const s of [actionsChanged, macrosChanged]) s.add(() => { if (mode === 'act') form(0); });
   form(0); drawList(); drawCon();
   return node;
 }};
@@ -2435,18 +2445,18 @@ screens.many = {label: 'Many', icon: 'library_add@o', build() {
 screens.agents = {label: 'Agents', icon: 'auto_awesome', build() {
   const S1 = {id: 's1', dev: 'galaxy', agent: 'Claude Code', last: 'opened Shop', at: Date.now() - 42e3}; const sessions = [S1];
   const SCRIPT = [['opened Shop', ph => ph.openApp('shop', 'agent')], ['read the screen', () => {}], ['tapped “Two-person tent”', (ph, v) => v.tap(75, 45, 'Two-person tent')], ['took a screenshot', () => {}], ['tapped “Add to cart”', (ph, v) => v.tap(50, 62, 'Add to cart')], ['read logcat', () => {}], ['went back', ph => ph.back()], ['went home', ph => ph.press('home')]];
-  let at = 0, view = null, lastN = null; const timeN = el('span');
+  let at = 0, view = null, lastN = null; const timeN = el('span'), runsN = el('span'), runs = s => wm.get('mirror-' + s.dev) ? 'In a mirror window' : 'In the background (no window)';
   const root = el('div', {style: {display: 'contents'}});
   const b = browse({icon: 'auto_awesome', pickText: 'No agent is controlling a phone', none: 'When an agent controls a phone, in a window or in the background, it shows here.', items: () => sessions, group: () => 'Controlling a phone', head: el('div', {style: {padding: '14px 16px 4px'}, class: 't-l'}, 'Agents'),
     row: s => two(device(s.dev).name, `${s.agent} · ${s.last}`, null).concat(el('span', {class: 'badge ' + (wm.get('mirror-' + s.dev) ? 'pri' : 'warn')}, wm.get('mirror-' + s.dev) ? 'Window' : 'Background')),
     foot: el('div', {style: {padding: '0 12px 14px'}}, el('div', {class: 'g-h'}, 'Connected'), ['Claude Code', 'Codex'].map((n, i) => el('div', {class: 'rowx', style: {padding: '10px 12px', borderRadius: 'var(--r-m)', background: 'var(--card-row)', marginTop: '6px'}}, el('span', {class: 'grow'}, n), el('span', {class: 'b-s dim'}, i ? 'since 08:12' : 'since 09:03')))),
     detail: s => {
-      view?.destroy(); view = phone(s.dev).view(); view.fit(170, 368); view.node.inert = true; view.node.style.borderRadius = '14px'; lastN = el('span', null, s.last);
-      return [title(device(s.dev).name), el('div', {class: 'bigpic'}, view.node, el('div', {class: 'col g12', style: {flex: '1 1 220px'}}, el('div', {class: 'hdrs', style: {fontFamily: 'inherit', fontSize: '14px', lineHeight: '22px'}}, [['Agent', s.agent], ['Runs', wm.get('mirror-' + s.dev) ? 'In a mirror window' : 'In the background (no window)'], ['Last action', lastN], ['Session', timeN]].map(([k, v]) => [el('span', {class: 'dim'}, k), el('span', null, v)])),
+      view?.destroy(); view = phone(s.dev).view(); view.fit(170, 368); view.node.inert = true; view.node.style.borderRadius = '14px'; lastN = el('span', null, s.last); runsN.textContent = runs(s);
+      return [title(device(s.dev).name), el('div', {class: 'bigpic'}, view.node, el('div', {class: 'col g12', style: {flex: '1 1 220px'}}, el('div', {class: 'hdrs', style: {fontFamily: 'inherit', fontSize: '14px', lineHeight: '22px'}}, [['Agent', s.agent], ['Runs', runsN], ['Last action', lastN], ['Session', timeN]].map(([k, v]) => [el('span', {class: 'dim'}, k), el('span', null, v)])),
         el('div', {class: 'acts-r'}, btn('Show window', {kind: 'outline', on: e => { openMirror(s.dev, e.currentTarget.getBoundingClientRect()); b.redo(); }}), btn('Take back', {on: () => end(s, `You control ${device(s.dev).name} again`)}), btn('End session', {kind: 'outline', on: () => end(s, `Ended ${s.agent}'s session`)}))))];
     }});
   const end = (s, said) => { view?.destroy(); view = null; removeUndo(sessions, s, said, x => b.after(x)); };
-  every(1000, () => { const s = sessions[0]; if (!s || !b.node.offsetParent) return; const t = Math.floor((Date.now() - s.at) / 1000); timeN.textContent = `${Math.floor(t / 60)}:${pad(t % 60)}`; });
+  every(1000, () => { const s = sessions[0]; if (!s || !b.node.offsetParent) return; const t = Math.floor((Date.now() - s.at) / 1000); timeN.textContent = `${Math.floor(t / 60)}:${pad(t % 60)}`; if (runsN.textContent !== runs(s)) { setText(runsN, runs(s)); b.draw(); } });
   every(2600, () => { const s = sessions[0]; if (!s || !b.node.offsetParent || !view) return; const [t, f] = SCRIPT[at++ % SCRIPT.length]; f(phone(s.dev), view); s.last = t; if (lastN) setText(lastN, t); b.draw(); });
   return b.node;
 }};
@@ -2503,7 +2513,7 @@ screens.settings = {label: 'Settings', icon: 'settings', build() {
       R('Style', 'How panes, buttons and switches are drawn. Works with any palette.', themed(() => tiles([...STYLES.map(s => ({label: s.label || s.id, on: theme.style === s.id, patch: {style: s.id}})), {label: 'Custom', go: notice}], 0, '')), true),
       R('Pure black', 'Black backgrounds with the dark theme. Easier on OLED screens.', themed(() => sw(theme.pureBlack, 'Pure black', (v, e) => setTheme({pureBlack: v}, e)))), R('Neon', 'Vivid colors with a glow on buttons, switches and the mirror frame. Works with any palette.', themed(() => sw(theme.neon, 'Neon', (v, e) => setTheme({neon: v}, e)))),
       R('Color palette', 'Colors used across the app. Custom lets you pick your own.', themed(() => tiles([...PALETTES.map(x => ({label: x.id, on: theme.palette === x.id, patch: {palette: x.id}})), {label: 'Custom…', go: notice}], 0, 'pal')), true), flip1('Show icon in menu bar', 'Lists your devices. Mirror one, bring its window forward, open Settings or quit from there.', true), pickS('Launch & quit animation', 'Plays when Scrcpy Vwr opens and quits.', ['Grow', 'Fade', 'None'], 'Grow')]],
-    Mirroring: ['cast', [R('Default preset', 'Applied to a device the first time it is selected.', () => select('Default preset', PRESETS.map(p => p.name), PRESETS.find(p => p.isDefault)?.name || 'None', n => PRESETS.forEach(p => { p.isDefault = p.name === n; }))), flip1('Animate mirror windows', 'The window grows out of the Mirror button and the screen switches on with the first frame. Plays in reverse on close.', true), R('Screenshots and recordings folder', 'Where screenshots and screen recordings are saved.', () => el('div', {class: 'rowx wrapx g8'}, el('code', {class: 'command'}, '~/Movies/ScrcpyViewer'), btn('Choose…', {kind: 'outline sm', on: notice})), true), pickS('After a screenshot', 'What happens once a screenshot is saved.', ['Show thumbnail', 'Copy', 'Open editor'], 'Show thumbnail')]],
+    Mirroring: ['cast', [R('Default preset', 'Applied to a device the first time it is selected.', themed(() => select('Default preset', PRESETS.map(p => p.name), PRESETS.find(p => p.isDefault)?.name || 'None', n => { PRESETS.forEach(p => { p.isDefault = p.name === n; }); demo.redrawPresets?.(); }))), flip1('Animate mirror windows', 'The window grows out of the Mirror button and the screen switches on with the first frame. Plays in reverse on close.', true), R('Screenshots and recordings folder', 'Where screenshots and screen recordings are saved.', () => el('div', {class: 'rowx wrapx g8'}, el('code', {class: 'command'}, '~/Movies/ScrcpyViewer'), btn('Choose…', {kind: 'outline sm', on: notice})), true), pickS('After a screenshot', 'What happens once a screenshot is saved.', ['Show thumbnail', 'Copy', 'Open editor'], 'Show thumbnail')]],
     adb: ['terminal', [pickS('adb executable', 'Use the bundled adb or point to your own.', ['Bundled', 'Custom path'], 'Bundled'), act('Version', 'Android Debug Bridge 1.0.41', 'Restart adb')]],
     'Network capture': ['network_check', [flip1('Block QUIC', 'Apps fall back to HTTPS, which Scrcpy Vwr can read.', true), flip1('Let emulator apps reach this computer', 'Emulator apps can open 10.0.2.2 to reach servers on this computer. Turn on only for your own test servers.', false)]],
     AI: ['auto_awesome', [flip1('Let AI agents use Scrcpy Vwr', 'Listening on 127.0.0.1:8765 · 2 tools connected. Only this computer can connect.', true), pickS('Where an agent runs a phone', 'When an agent needs to tap, type or record on a phone that has no mirror window open.', ['Ask in chat', 'Mirror window', 'Background'], 'Ask in chat', true), ...TOOLS.map(([t, s, v]) => pickS(t, s, ['Off', 'Ask', 'Allow'], v)), flip1('Notify me when an agent takes or gives back a phone', 'A system notification, skipped when it would only repeat what you just did in the mirror window.', true), flip1('Hide secrets from agents', 'Tokens and cookies are masked. MQTT passwords are always hidden.', true), act('AI tools', "Adds the server to the tool's settings with this computer's address and key.", 'Add to an AI tool…'), act('AI skill for custom actions', 'Teach an AI tool on this computer to write quick actions.', 'Install skill…')]],
@@ -2522,7 +2532,8 @@ screens.settings = {label: 'Settings', icon: 'settings', build() {
   const find = field({icon: 'search', placeholder: 'Search', cls: 'sm', clear: true, on: q => { q = q.trim().toLowerCase(); if (!q) { host._name = null; return open(cur); } host._name = null; place(); const n = page('Search results', names.flatMap(k => SECT[k][1]).filter(r => (r.t + ' ' + r.sub).toLowerCase().includes(q))); host.querySelectorAll('.leaving').forEach(x => x.remove()); host._cur?.remove(); host._cur = n; host.append(n); anim(n, {opacity: [.4, 1]}, 200); }});
   add(nav, [find, nvi, btns]); new ResizeObserver(place).observe(nav);
   open('Appearance');
-  return el('div', {class: 'set'}, nav, host);
+  // Presets and the theme can change elsewhere, so a settings page redraws when it comes back.
+  return el('div', {class: 'set', onshown: () => live.forEach(f => f())}, nav, host);
 }};
 </script>
 
