@@ -72,11 +72,13 @@ export function typedMessages(string) {
 export function attachInput(stage, textarea, phone, { onLeave }) {
   const pointer = new PointerInput(() => phone.size());
   const send = messages => { for (const bytes of messages) phone.send(bytes); };
+  textarea.value = '';
   const off = new AbortController();
   const on = (target, type, listener, options) => target.addEventListener(type, listener, { signal: off.signal, ...options });
 
   const place = event => {
-    const box = stage.getBoundingClientRect();
+    // The picture, not the stage: the stage has a frame around it.
+    const box = phone.element.getBoundingClientRect();
     return { x: event.clientX - box.left, y: event.clientY - box.top, viewW: box.width, viewH: box.height };
   };
   on(stage, 'pointerdown', event => {
@@ -120,5 +122,11 @@ export function attachInput(stage, textarea, phone, { onLeave }) {
     const pasted = event.clipboardData.getData('text/plain');
     if (pasted) send([setClipboard(pasted, true)]);
   });
-  return () => { send(pointer.release()); off.abort(); };
+  return () => {
+    send(pointer.release());
+    off.abort();
+    // Nothing typed from here on may wait in the field for the next phone.
+    textarea.value = '';
+    textarea.blur();
+  };
 }

@@ -90,6 +90,7 @@ async function connect() {
     if (signal.aborted) return;
     view.connecting(STEPS.allow, cancel);
     const { connectUsbPhone } = await import('./usb-phone.js');
+    if (signal.aborted) return;
     const real = await connectUsbPhone({ raw, socket, signal, onStep: step => { if (!signal.aborted) view.connecting(STEPS[step], cancel); } });
     if (signal.aborted) { real.close(); return; }
     attempt = null;

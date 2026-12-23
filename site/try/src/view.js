@@ -9,6 +9,8 @@ const AGENT = navigator.userAgent;
 const OS = /iPhone|iPad|Android/.test(AGENT) ? 'other' : /Windows/.test(AGENT) ? 'win' : /Mac/.test(AGENT) ? 'mac' : /Linux|X11/.test(AGENT) ? 'linux' : 'other';
 const EMPH = 'cubic-bezier(.2, 0, 0, 1)';
 const CARD_MS = 7000;
+/** Longer when there is something to press. */
+const ACTION_MS = 15_000;
 const REMEMBER = 'tryTools';
 
 const TOOLS = [
@@ -68,6 +70,9 @@ export function createView({ onConnect, onSample, onTool, onDisconnect, onFile }
   let onCancel = null;
   let timer;
 
+  /** After a click with the mouse, typing goes to the phone again. Pressed with the keyboard, a button keeps the focus. */
+  const typeOnPhone = event => { if (event.detail > 0) $('keys').focus({ preventScroll: true }); };
+
   const back = document.createElement('span');
   back.className = 'toolsBack';
   $('tools').append(back, ...TOOLS.map(([id, name, path]) => {
@@ -77,7 +82,7 @@ export function createView({ onConnect, onSample, onTool, onDisconnect, onFile }
     tool.dataset.tool = id;
     tool.setAttribute('aria-label', name);
     tool.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg><span>${name}</span>`;
-    tool.addEventListener('click', () => onTool(id));
+    tool.addEventListener('click', event => { typeOnPhone(event); onTool(id); });
     return tool;
   }));
 
@@ -90,7 +95,8 @@ export function createView({ onConnect, onSample, onTool, onDisconnect, onFile }
     $('toggle').hidden = body.dataset.screen !== 'mirroring' || !wide.matches;
     $('toggle').lastElementChild.textContent = chosen === 'panel' ? 'Just the phone' : 'Show tools';
   };
-  $('toggle').addEventListener('click', () => {
+  $('toggle').addEventListener('click', event => {
+    typeOnPhone(event);
     chosen = chosen === 'panel' ? 'bar' : 'panel';
     try { localStorage.setItem(REMEMBER, chosen); } catch { /* not remembered */ }
     hideMessage();
@@ -135,6 +141,13 @@ export function createView({ onConnect, onSample, onTool, onDisconnect, onFile }
   };
   const rest = () => { clearTimeout(timer); hideMessage(); setCard(HINT); };
 
+  const closeMessage = document.createElement('button');
+  closeMessage.type = 'button';
+  closeMessage.className = 'close';
+  closeMessage.setAttribute('aria-label', 'Close');
+  closeMessage.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  closeMessage.addEventListener('click', event => { typeOnPhone(event); rest(); });
+
   // ---- Buttons
 
   $('connect').addEventListener('click', () => onConnect());
@@ -168,6 +181,7 @@ export function createView({ onConnect, onSample, onTool, onDisconnect, onFile }
     /** [error] is why the last connection ended, if it needs saying. */
     start(error = '') {
       show('start', () => { $('error').textContent = error; $('error').hidden = !error; });
+      if (document.activeElement === document.body) ($('connect').hidden ? $('sample') : $('connect')).focus({ preventScroll: true });
       rest();
     },
     connecting(text, cancel) {
@@ -178,6 +192,7 @@ export function createView({ onConnect, onSample, onTool, onDisconnect, onFile }
     },
     mirroring(phone) {
       show('mirroring', () => { $('name').textContent = phone.name; });
+      $('keys').focus({ preventScroll: true });
     },
     /** Puts the phone's picture on the stage. */
     setPhone(phone) {
@@ -190,20 +205,23 @@ export function createView({ onConnect, onSample, onTool, onDisconnect, onFile }
       if (!w || !h) return;
       glide(() => $('phone').style.setProperty('--ar', w / h));
     },
-    /** [action] is {label, run} or {label, href}. Words with something to run stay until something else is said. */
+    /** [action] is {label, run} or {label, href}. In the card, words with something to run stay until something else is said. */
     say(title, detail, action, progress = false) {
       clearTimeout(timer);
       const what = [title, detail, action, progress];
       $('live').textContent = detail ? `${title}. ${detail}` : title;
-      if (body.dataset.tools === 'panel' && body.dataset.screen === 'mirroring') setCard(what);
+      const card = body.dataset.tools === 'panel' && body.dataset.screen === 'mirroring';
+      if (card) setCard(what);
       else {
         const message = $('message');
         for (const a of message.getAnimations()) a.cancel();
         message.replaceChildren(...words(what));
+        // It covers the bottom of the phone.
+        if (action?.run) message.append(closeMessage);
         message.hidden = false;
         play(message, [{ opacity: 0, transform: 'translateY(24px)' }, { opacity: 1, transform: 'none' }], 450, SPRING);
       }
-      if (!action?.run && !progress) timer = setTimeout(rest, CARD_MS);
+      if (!progress && !(card && action?.run)) timer = setTimeout(rest, action?.run ? ACTION_MS : CARD_MS);
     },
     rest,
     /** Shows a bar under [title], until something else is said. Returns a function that moves it, from 0 to 1. */

@@ -28,7 +28,8 @@ export async function openDevSocket(url) {
     cancel() { ws.close(); },
   }, { highWaterMark: 0 });
   const writable = pipeFrom(new MaybeConsumable.WritableStream({
-    write(chunk) { ws.send(chunk.slice()); },
+    // Tango's USB connection drops what is written after it closed, too.
+    write(chunk) { if (ws.readyState === WebSocket.OPEN) ws.send(chunk.slice()); },
     close() { ws.close(); },
   }), new AdbPacketSerializeStream());
   return { serial: 'dev-socket', connection: { readable, writable }, close: () => ws.close() };

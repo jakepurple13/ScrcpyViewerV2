@@ -317,14 +317,15 @@ check('site: privacy and credits', async p => {
 
 /** A phone on USB that never answers. [open] can make opening it fail. */
 const fakeUsb = open => `(() => {
-  window.usb = { asked: 0, closed: 0 };
+  window.usb = { asked: 0, opened: 0, closed: 0, unplug() { const e = new Event('disconnect'); e.device = fakePhone; navigator.usb.dispatchEvent(e); }, fail: name => failRead(new DOMException(name, name)) };
+  let failRead;
   const alternate = { alternateSetting: 0, interfaceClass: 255, interfaceSubclass: 66, interfaceProtocol: 1,
     endpoints: [{ direction: 'in', endpointNumber: 1, packetSize: 512 }, { direction: 'out', endpointNumber: 1, packetSize: 512 }] };
   const configuration = { configurationValue: 1, interfaces: [{ interfaceNumber: 0, alternate, alternates: [alternate], claimed: true }] };
   let hangUp;
   window.fakePhone = { serialNumber: 'fake', opened: false, configuration, configurations: [configuration],
-    async open() { ${open ?? ''}; this.opened = true; }, async close() { usb.closed++; hangUp?.(new DOMException('closed', 'AbortError')); },
-    transferIn: () => new Promise((_, no) => { hangUp = no; usb.waiting = true; }), transferOut: async () => ({ status: 'ok' }) };
+    async open() { usb.opened++; ${open ?? ''}; this.opened = true; }, async close() { usb.closed++; hangUp?.(new DOMException('closed', 'AbortError')); },
+    transferIn: () => new Promise((_, no) => { hangUp = failRead = no; usb.waiting = true; }), transferOut: async () => ({ status: 'ok' }) };
   navigator.usb.requestDevice = () => { usb.asked++; return new Promise((ok, no) => { usb.pick = () => ok(fakePhone); usb.cancel = () => no(new DOMException('No device selected.', 'NotFoundError')); }); };
 })()`;
 const connect = p => button(p, 'Connect phone').click();
@@ -371,6 +372,72 @@ check('connect: a phone another program holds', async p => {
   await p.getByRole('alert').getByText('adb kill-server').waitFor();
   await settled(p); await connect(p); eq(await p.evaluate(() => usb.asked), 2);
 }, { init: fakeUsb("throw new DOMException('Unable to claim interface.', 'NetworkError')") });
+
+const cutOff = p => p.getByRole('alert').getByText('The phone was disconnected').waitFor();
+for (const [how, pull] of [['the browser says so', () => usb.unplug()], ['reading fails first', () => usb.fail('NetworkError')]]) check(`connect: the cable comes out while the phone asks, ${how}`, async p => {
+  await connect(p); await p.evaluate(() => usb.pick()); await until(p, () => usb.waiting, null, 'the page waits for the phone');
+  await p.evaluate(pull); await cutOff(p);
+}, { init: fakeUsb() });
+
+check('connect: the cable comes out before the phone opens', async p => {
+  await connect(p); await p.evaluate(() => usb.pick()); await cutOff(p);
+}, { init: fakeUsb("throw new DOMException('The device was disconnected.', 'NotFoundError')") });
+
+check('connect: a cancelled attempt never touches the next one', async p => {
+  let load; const loading = new Promise(ok => { load = ok; });
+  await p.route('**/usb-phone*', async route => { await loading; await route.continue(); });
+  await connect(p); await p.evaluate(() => usb.pick()); await step(p, 'Tap Allow on the phone');
+  await button(p, 'Cancel').click(); await started(p); await settled(p);
+  await connect(p); await p.evaluate(() => usb.pick()); load();
+  await until(p, () => usb.waiting, null, 'the page waits for the phone'); await wait(1200);
+  eq(await p.evaluate(() => [usb.opened, usb.closed]), [1, 0]); await step(p, 'Tap Allow on the phone');
+}, { init: fakeUsb() });
+
+check('typing: works at once, and after a tool was clicked', async p => {
+  await sample(p);
+  eq(await p.evaluate(() => document.activeElement.id), 'keys');
+  await tapApp(p, 'Chat');
+  let saved = 0; p.on('download', () => saved++);
+  await button(p, 'Screenshot').click(); await p.keyboard.type('hi a b');
+  eq(await p.evaluate(() => tryPage.phone.draft), 'hi a b');
+  await button(p, 'Just the phone').click(); await p.keyboard.type(' c');
+  eq(await p.evaluate(() => tryPage.phone.draft), 'hi a b c');
+  await wait(300); eq(saved, 1, 'screenshots');
+});
+
+check('typing: a tool pressed with the keyboard keeps the focus', async p => {
+  await sample(p);
+  await p.keyboard.press('Control+Shift+X'); await p.keyboard.press('Tab'); await p.keyboard.press('Enter');
+  eq(await p.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Home');
+});
+
+check('typing: what is typed as the phone goes away never reaches the next one', async p => {
+  await sample(p); await tapApp(p, 'Chat');
+  await p.evaluate(() => tryPage.phone.on.ended('The phone was disconnected.')); await started(p);
+  await p.keyboard.type('secret'); await settled(p);
+  eq(await p.evaluate(() => document.getElementById('keys').value), '');
+  await sample(p); await tapApp(p, 'Chat'); await p.keyboard.type('x');
+  eq(await p.evaluate(() => tryPage.phone.draft), 'x');
+});
+
+check('typing: a click lands where the picture shows it, also at the edge', async p => {
+  await sample(p);
+  await p.evaluate(() => { window.sent = []; const { phone } = tryPage, send = phone.send.bind(phone); phone.send = bytes => { if (bytes[0] === 2) sent.push([new DataView(bytes.buffer).getInt32(10), new DataView(bytes.buffer).getInt32(14)]); send(bytes); }; });
+  const b = await p.locator('#stage canvas').boundingBox();
+  await p.mouse.click(b.x + b.width * .1, b.y + b.height * .03);
+  const [x, y] = await p.evaluate(() => sent[0]);
+  ok(Math.abs(x - 108) <= 3 && Math.abs(y - 70) <= 3, `aimed at 108, 70 and hit ${x}, ${y}`);
+});
+
+for (const how of ['closed', 'left alone']) check(`copied: beside the bar the message can be ${how}`, async p => {
+  await sample(p);
+  if (how !== 'closed') await p.clock.install();
+  await p.evaluate(() => tryPage.phone.on.copied('code 1234'));
+  await button(p, 'Copy here').waitFor();
+  if (how === 'closed') await button(p, 'Close').click();
+  else { await p.clock.fastForward(10_000); ok(await button(p, 'Copy here').isVisible(), 'time enough to press it'); await p.clock.fastForward(6_000); }
+  await p.locator('#message').waitFor({ state: 'hidden' });
+}, { width: 360 });
 
 check('ended: says why, and Connect works again', async p => {
   await sample(p);
@@ -465,6 +532,12 @@ emulator('installing an app, and a broken one', async p => {
   eq(shell('ls /data/local/tmp').match(/scrcpy-vwr-web-\w+\.apk/g), null, 'no copy is left');
 });
 
+for (const service of ['sync:', 'exec:', 'localabstract:']) emulator(`the cable comes out at ${service}`, async p => {
+  await p.goto(p.url().replace(':8099', `:8099/?cut=${service}`)); await p.waitForFunction(() => window.tryPage);
+  await connect(p); await cutOff(p);
+  await eventually(() => !serverRuns(), 'the server ends');
+});
+
 emulator('closing the tab ends the server', async p => {
   await real(p); ok(serverRuns(), 'the server runs');
   await p.close();
@@ -477,13 +550,15 @@ emulator('closing the tab ends the server', async p => {
 function openBridge() {
   const { WebSocketServer } = require('ws');
   const server = new WebSocketServer({ host: '127.0.0.1', port: 8099 });
-  server.on('connection', ws => {
+  // ?cut=<service> pulls the pretend cable when the page opens that adb service.
+  server.on('connection', (ws, request) => {
+    const cut = new URL(request.url, 'http://x').searchParams.get('cut');
     const tcp = net.connect(ADBD_PORT, '127.0.0.1');
     tcp.setNoDelay(true);
     tcp.on('data', d => ws.send(d));
     tcp.on('close', () => ws.close());
     tcp.on('error', e => { console.error('adbd:', e.message); ws.close(); });
-    ws.on('message', d => tcp.write(d));
+    ws.on('message', d => { if (cut && d.includes(cut)) { ws.terminate(); tcp.destroy(); } else tcp.write(d); });
     ws.on('close', () => tcp.destroy());
   });
   return server;

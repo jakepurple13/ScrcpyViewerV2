@@ -69,11 +69,12 @@ export async function connectUsbPhone({ raw, socket, onStep, signal }) {
     if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true });
   });
   try {
-    await Promise.race([phone.open({ raw, socket, onStep }), aborted]);
+    await Promise.race([phone.open({ raw, socket, onStep }), aborted, phone.broken]);
     return phone;
   } catch (error) {
+    const reason = await phone.reason(error);
     phone.close();
-    throw error;
+    throw reason;
   }
 }
 
@@ -93,12 +94,15 @@ class UsbPhone {
   #closed = false;
   #gone = false;
   #shown;
-  #failed;
-  #firstPicture = new Promise((ok, no) => { this.#shown = ok; this.#failed = no; });
+  #break;
+  #unwatch = () => {};
+  #firstPicture = new Promise(ok => { this.#shown = ok; });
+  /** Rejects when the connection ends by itself. Tango leaves what it was waiting for hanging when the cable comes out. */
+  broken = new Promise((_, no) => { this.#break = no; });
 
   constructor() {
     this.element.setAttribute('role', 'img');
-    this.#firstPicture.catch(() => {});
+    this.broken.catch(() => {});
   }
 
   size() { return this.#size; }
@@ -109,6 +113,11 @@ class UsbPhone {
       return new Uint8Array(await response.arrayBuffer());
     });
     server.catch(() => {});
+    if (raw) {
+      const unplugged = event => { if (event.device === raw) { this.#gone = true; this.#end('gone'); } };
+      navigator.usb.addEventListener('disconnect', unplugged);
+      this.#unwatch = () => navigator.usb.removeEventListener('disconnect', unplugged);
+    }
     onStep('allow');
     const link = await openLink(raw, socket);
     // Cancel may have come while the phone was being opened.
@@ -125,6 +134,18 @@ class UsbPhone {
     this.#check();
     await this.#start();
     await within(this.#firstPicture, PICTURE_MS, 'server');
+  }
+
+  /** Why open() failed: an unplugged phone shows up as many different errors, often before it is reported gone. */
+  async reason(error) {
+    if (error instanceof LinkError && error.code !== 'server') return error;
+    // The browser says NotFoundError for a phone that was picked and is no longer there.
+    if (!this.#link) return error?.name === 'NotFoundError' ? new LinkError('gone') : error;
+    // Until the phone lets us in, nothing but a lost connection fails.
+    if (!this.#adb) return new LinkError('gone');
+    await Promise.race([this.broken.catch(() => {}), wait(300)]);
+    if (this.#gone) return new LinkError('gone');
+    return error instanceof LinkError ? error : new LinkError('server', String(error));
   }
 
   /** Stops open() between its steps once the phone was closed. */
@@ -227,7 +248,7 @@ class UsbPhone {
   #end(code) {
     if (this.#closed) return;
     this.close();
-    this.#failed(new LinkError(code, this.#log || code));
+    this.#break(new LinkError(code, this.#log || code));
     this.on.ended?.(code === 'server' ? 'The mirror stopped. Connect again to go on.' : linkMessage(code));
   }
 
@@ -248,6 +269,7 @@ class UsbPhone {
   close() {
     if (this.#closed) return;
     this.#closed = true;
+    this.#unwatch();
     if (this.#decoder && this.#decoder.state !== 'closed') this.#decoder.close();
     const all = async () => {
       for (const socket of this.#sockets) quietly(() => socket.close());
