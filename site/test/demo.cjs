@@ -297,6 +297,93 @@ check('the sheet covers the phone in a narrow window', async p => {
   eq(await p.locator('.sheet.open').count(), 0);
 }, { width: 390, height: 800 });
 
+// ---- Network, Logcat, Files and Data
+
+check('watching shows new requests', async p => {
+  await mirror(p);
+  const s = await sheet(p, 'Network');
+  await s.getByRole('button', { name: 'Start watching' }).click();
+  await p.evaluate(() => demo.phone('pixel').openApp('shop'));
+  const row = s.locator('.net-row', { hasText: '/v1/products' }).first();
+  await row.waitFor(); await row.getByText('200').waitFor(); await row.click();
+  const d = s.locator('.net-detail');
+  await d.getByText('https://api.shop.example.com/v1/products').first().waitFor();
+  await d.getByRole('tab', { name: 'Response' }).click(); await wait(400); has(await d.innerText(), 'Trail backpack');
+  await d.getByRole('tab', { name: 'Timing' }).click(); await wait(400); has(await d.innerText(), 'Waiting (TTFB)');
+});
+
+check('conditions slow new requests', async p => {
+  await mirror(p);
+  const s = await sheet(p, 'Network');
+  await s.getByRole('button', { name: 'Start watching' }).click();
+  await s.getByRole('button', { name: 'Conditions' }).click();
+  await s.getByRole('button', { name: /Slow 3G/ }).click();
+  await s.getByRole('button', { name: 'Done' }).click();
+  await p.evaluate(() => { demo.phone('pixel').request({ url: 'https://api.shop.example.com/v1/slow', ms: 50 }); });
+  const row = s.locator('.net-row', { hasText: '/v1/slow' }); await row.getByText('200').waitFor();
+  ok(/\+\d+ ms/.test(await row.innerText()), 'added time: ' + await row.innerText());
+  await s.getByRole('button', { name: 'Change' }).click();
+  await s.getByRole('button', { name: /Offline/ }).click();
+  await s.getByRole('button', { name: 'Done' }).click();
+  await p.evaluate(() => { demo.phone('pixel').request({ url: 'https://api.shop.example.com/v1/off', ms: 50 }); });
+  await s.locator('.net-row', { hasText: '/v1/off' }).getByText('Failed').waitFor();
+});
+
+check('log filter', async p => {
+  const r = await p.evaluate(() => {
+    const logs = ['V', 'D', 'I', 'W', 'E'].flatMap(level => ['OkHttp', 'Other'].map(tag => ({ level, tag, pkg: 'com.example.shop', text: 'hello world', pid: 1 })));
+    const run = (t, mine) => logs.filter(demo.parseLogFilter(t, mine)).map(l => l.level + l.tag).join();
+    return [run('level:warn tag:OkHttp'), run('tag:'), run('level:nope'), run('-tag:Other level:e'), run('hello package:mine', 'com.example.notes'), run('"hello wor" level:e')];
+  });
+  eq(r[0], 'WOkHttp,EOkHttp'); eq(r[1].split(',').length, 10); eq(r[2].split(',').length, 10); eq(r[3], 'EOkHttp'); eq(r[4], ''); eq(r[5], 'EOkHttp,EOther');
+});
+
+check('pause holds the list', async p => {
+  await mirror(p);
+  const s = await sheet(p, 'Logcat');
+  await s.getByPlaceholder(/^Filter/).fill('tag:Held');
+  await p.evaluate(() => demo.phone('pixel').log('I', 'Held', 'com.example.notes', 'first'));
+  await s.locator('.log', { hasText: 'first' }).waitFor();
+  await s.getByRole('button', { name: 'Pause' }).click();
+  await p.evaluate(() => { for (let i = 0; i < 10; i++) demo.phone('pixel').log('I', 'Held', 'com.example.notes', 'more ' + i); });
+  await wait(400); eq(await s.locator('.log').count(), 1);
+  await s.getByRole('button', { name: 'Resume' }).click(); await wait(400);
+  eq(await s.locator('.log').count(), 11);
+});
+
+check('rename keeps text plain and refuses clashes', async p => {
+  await mirror(p);
+  const s = await sheet(p, 'Files');
+  await s.locator('.file', { hasText: 'Download' }).dblclick(); await wait(500);
+  const rename = async to => { await p.getByRole('button', { name: 'Rename' }).click(); await p.getByRole('dialog').getByRole('textbox').fill(to); await p.getByRole('dialog').getByRole('button', { name: 'Rename' }).click(); await wait(400); };
+  await s.locator('.file', { hasText: 'notes.txt' }).click();
+  await rename('trip.mp4');
+  await p.getByRole('dialog').getByText(/already/).waitFor();
+  await p.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click(); await wait(300);
+  eq(await s.locator('.file', { hasText: 'notes.txt' }).count(), 1);
+  await rename('<img src=x>');
+  await s.locator('.file', { hasText: '<img src=x>' }).waitFor();
+});
+
+check('pulling a file fills the tray', async p => {
+  await mirror(p);
+  const s = await sheet(p, 'Files');
+  await s.locator('.file', { hasText: 'Documents' }).dblclick(); await wait(500);
+  await s.locator('.file', { hasText: 'invoice' }).click();
+  await s.getByRole('button', { name: 'Pull' }).click();
+  await s.locator('.tray').getByText('Saved to Downloads').waitFor();
+});
+
+check('typed notes reach the table after Pull again', async p => {
+  await mirror(p);
+  const s = await sheet(p, 'Data');
+  await s.locator('.grid').getByText('Packing list').waitFor();
+  await p.evaluate(() => { const ph = demo.phone('pixel'); ph.set({ notes: [...ph.state.notes, { id: 9, title: 'Fresh <i>one</i>', body: '', updated: Date.now() }] }); });
+  await wait(300); eq(await s.locator('.grid').getByText('Fresh').count(), 0);
+  await s.getByRole('button', { name: 'Pull again' }).click();
+  await s.locator('.grid').getByText('Fresh <i>one</i>').waitFor();
+});
+
 // ---- runner
 
 (async () => {
