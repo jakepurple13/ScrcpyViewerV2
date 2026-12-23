@@ -107,4 +107,21 @@ class MirrorWindowHandleTest {
         assertTrue(handle.sets.size > 3, "one setBounds per frame, got ${handle.sets.size}")
         assertEquals(Rectangle(100, 40, 880, 800), handle.sets.last())
     }
+
+    @Test
+    fun sheetGrowth_byNothing_leavesTheWindowAlone() = runBlocking {
+        // A mirror opens with its sheet closed. An animation to the bounds it opened with would undo the size the first
+        // frame gives it meanwhile.
+        val handle = FakeMirrorWindowHandle(Rectangle(1200, 40, 600, 800))
+        val nativeTargets = mutableListOf<Rectangle>()
+        val frames = mutableListOf<Pair<Int, Float>>()
+        withContext(Frames()) {
+            growForSheet(handle, Animatable(0f), Rectangle(1200, 40, 600, 800), 0f, tween(160), 1920, nativeFrame = { nativeTargets += it; true }) { shift, p ->
+                frames += shift to p
+            }
+        }
+        assertEquals(emptyList(), nativeTargets)
+        assertEquals(emptyList(), handle.sets)
+        assertEquals(listOf(0 to 1f), frames, "the stage's pin still ends")
+    }
 }

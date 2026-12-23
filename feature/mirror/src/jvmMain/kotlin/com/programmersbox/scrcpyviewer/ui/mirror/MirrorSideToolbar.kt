@@ -1,5 +1,13 @@
 package com.programmersbox.scrcpyviewer.ui.mirror
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
+import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import kotlin.math.floor
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
@@ -71,14 +79,27 @@ private val toolbarIcons: Map<MirrorAction, ImageVector> = mapOf(
 /** The side toolbar's width, between the stage and the quick actions sheet. */
 internal val SIDE_TOOLBAR_WIDTH = 64.dp
 
+/** The Rotate button's icon spins once over this long when pressed. */
+private const val ROTATE_SPIN_MILLIS = 500
+
 @Composable
 internal fun SideToolbar(
     state: MirrorUiState,
     onAction: (MirrorAction) -> Unit,
     screenshotButton: ScreenBoundsRef? = null,
     modifier: Modifier = Modifier,
+    /** How often Rotate was pressed: its icon spins once for each. */
+    rotatePresses: Int = 0,
 ) {
     val colors = MaterialTheme.colorScheme
+    val spin = remember { Animatable(0f) }
+    val reduceMotion = LocalReduceMotion.current
+    LaunchedEffect(rotatePresses) {
+        if (rotatePresses == 0 || reduceMotion) return@LaunchedEffect
+        // A press during a spin goes on from there to the next full turn.
+        spin.animateTo((floor(spin.value / 360f) + 1f) * 360f, tween(ROTATE_SPIN_MILLIS, easing = EmphasizedDecelerate))
+        spin.snapTo(0f)
+    }
     Column(
         modifier.width(SIDE_TOOLBAR_WIDTH).fillMaxHeight().background(colors.surfaceContainer).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -107,6 +128,7 @@ internal fun SideToolbar(
                     tint = if (recording) colors.error else null,
                     selected = action == MirrorAction.QuickActions && state.quickActions.open,
                     modifier = if (action == MirrorAction.Screenshot && screenshotButton != null) Modifier.screenBoundsOf(screenshotButton) else Modifier,
+                    iconModifier = if (action == MirrorAction.Rotate) Modifier.graphicsLayer { rotationZ = spin.value } else Modifier,
                 ) { onAction(action) }
             }
         }
@@ -122,6 +144,7 @@ private fun ToolbarButton(
     tint: Color?,
     selected: Boolean = false,
     modifier: Modifier = Modifier,
+    iconModifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     TooltipArea(
@@ -139,6 +162,7 @@ private fun ToolbarButton(
             Icon(
                 toolbarIcons.getValue(action),
                 contentDescription = label,
+                modifier = iconModifier,
                 tint = if (enabled && tint != null) tint else LocalContentColor.current,
             )
         }
