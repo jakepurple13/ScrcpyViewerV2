@@ -120,9 +120,10 @@ class StageScreenshotTest {
     @Test
     fun `rotation turn`() = sequence("turn", base, frame(540, 1200)) { state, frame, shot ->
         shot(16)
-        frame.value = frame(1200, 540)
+        // The new size is announced before a frame of it is here.
         state.value = base.copy(frameSize = IntSize(1200, 540))
         shot(100)
+        frame.value = frame(1200, 540)
         shot(116)
         shot(150)
         shot(250)
