@@ -4,10 +4,11 @@ on:
   # Site changes on main.
   push:
     branches: ["main"]
-    paths: ["site/**", ".github/workflows/pages.yml", "core/common/src/jvmMain/resources/icon.png"]
+    paths: ["site/**", ".github/workflows/pages.yml", "core/common/src/jvmMain/resources/icon.png",
+            "gradle.properties", "composeApp/build.gradle.kts"]
   # Pull requests build the site to catch errors, without deploying.
   pull_request:
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", ".github/workflows/pages.yml", "gradle.properties", "composeApp/build.gradle.kts"]
   # New releases. The Build workflow publishes releases with GITHUB_TOKEN, which does not fire `release` events
   # for other workflows, so follow the Build run instead. Only tag runs (head_branch v*) are deployed.
   workflow_run:
@@ -37,6 +38,16 @@ jobs:
     steps:
       # workflow_run checks out main's HEAD, which is the site's current source.
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/try/package-lock.json
+
+      - name: Test the browser version
+        working-directory: site/try
+        run: npm ci --no-audit --no-fund && npm test
 
       - name: Fill in the latest release
         env:
