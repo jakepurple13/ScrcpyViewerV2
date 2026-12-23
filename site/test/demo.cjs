@@ -151,6 +151,78 @@ check('narrow list then detail', async p => {
   await until(p, () => !document.querySelector('.ld').classList.contains('pushed'));
 }, { width: 400, height: 800 });
 
+// ---- The phone
+
+const mirror = async (p, name) => {
+  if (name) await p.getByRole('button', { name }).first().click();
+  await p.getByRole('button', { name: 'Mirror', exact: true }).click();
+  await p.locator('.ph').first().waitFor();
+  await wait(800);
+};
+
+check('shop use makes logs and requests', async p => {
+  await mirror(p);
+  const before = await p.evaluate(() => demo.phone('pixel').logs.length);
+  await p.locator('.ph [data-ui="Shop"]').click();
+  await p.locator('.ph [data-ui="Trail backpack"]').click();
+  await p.locator('.ph [data-ui="Add to cart"]').waitFor();
+  const urls = await p.evaluate(() => demo.phone('pixel').requests.map(r => r.method + ' ' + r.url));
+  ok(urls.includes('GET https://api.shop.example.com/v1/products'), 'the list was asked for: ' + urls);
+  ok(urls.some(u => /GET https:\/\/api\.shop\.example\.com\/v1\/products\/\w+/.test(u)), 'the detail was asked for: ' + urls);
+  ok(await p.evaluate(() => demo.phone('pixel').logs.length) > before + 5, 'logs grew');
+});
+
+check('html in a note stays text', async p => {
+  await mirror(p);
+  await p.locator('.ph [data-ui="Notes"]').click();
+  await p.locator('.ph [data-ui="New note"]').click();
+  const evil = '<img src=x onerror=demo.bad=1>' + 'a'.repeat(500);
+  await p.locator('.ph [data-ui="Title"]').fill(evil);
+  await p.locator('.ph [data-ui="Back"]').click();
+  await p.locator('.ph .n-card', { hasText: '<img src=x' }).waitFor();
+  eq(await p.evaluate(() => demo.bad ?? null), null);
+  ok(await p.evaluate(() => { const s = document.querySelector('.ph .ph-app'); return s.scrollWidth <= s.clientWidth; }), 'no sideways overflow');
+});
+
+check('history is capped', async p => {
+  eq(await p.evaluate(() => { const ph = demo.phone('pixel'); for (let i = 0; i < 5000; i++) ph.log('D', 'Test', 'com.example.notes', 'line ' + i); return ph.logs.length; }), 2000);
+  eq(await p.evaluate(async () => { const ph = demo.phone('pixel'); for (let i = 0; i < 400; i++) ph.request({ url: 'https://api.shop.example.com/v1/x' + i, ms: 1 }); return ph.requests.length; }), 300);
+});
+
+check('a hidden tab rests', async p => {
+  const n = () => p.evaluate(() => demo.phone('pixel').logs.length);
+  await n(); await wait(2500);
+  const a = await n();
+  ok(a > 0, 'logs arrive while shown');
+  await p.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+  const b = await n(); await wait(2500);
+  eq(await n(), b);
+});
+
+check('nav buttons', async p => {
+  await mirror(p);
+  const st = k => p.evaluate(k => demo.phone('pixel').state[k], k);
+  const press = k => p.evaluate(k => demo.phone('pixel').press(k), k);
+  await p.locator('.ph [data-ui="Shop"]').click();
+  await press('home'); eq(await st('app'), null);
+  await press('recents'); await p.locator('.ph .recent', { hasText: 'Shop' }).click(); eq(await st('app'), 'shop');
+  const a = await p.locator('.ph').boundingBox(); await press('rotate'); await wait(800);
+  const b = await p.locator('.ph').boundingBox();
+  ok(a.height > a.width && b.width > b.height, 'rotated');
+  await press('power'); eq(await st('on'), false); await p.locator('.ph .ph-off').waitFor();
+  await press('power'); eq(await st('on'), true);
+});
+
+check('no network, no shop', async p => {
+  await mirror(p);
+  await p.evaluate(() => demo.phone('pixel').set({ airplane: true }));
+  await p.locator('.ph [data-ui="Shop"]').click();
+  await p.locator('.ph').getByText("You're offline").waitFor();
+  await p.evaluate(() => demo.phone('pixel').set({ airplane: false }));
+  await p.locator('.ph [data-ui="Try again"]').click();
+  await p.locator('.ph [data-ui="Trail backpack"]').waitFor();
+});
+
 // ---- runner
 
 (async () => {
