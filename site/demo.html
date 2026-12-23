@@ -240,7 +240,8 @@ input[type=range]::-moz-range-thumb{border:0; width:18px; height:18px; backgroun
 
 
 /* The phone. It has its own colors: they follow the phone's dark mode, not the app's theme. */
-.ph{position:relative; flex:none; overflow:hidden; background:#000; border-radius:2px; touch-action:manipulation; transition:width .5s var(--spring), height .5s var(--spring)}
+.ph{position:relative; flex:none; overflow:hidden; background:#000; border-radius:2px; touch-action:manipulation}
+.ph.glide,.ph.glide>.ph-in{transition:width .45s var(--emph), height .45s var(--emph), transform .45s var(--emph)}
 .ph-in{position:absolute; left:0; top:0; transform-origin:0 0; font:400 14px/20px Roboto, system-ui, sans-serif; letter-spacing:.01em; overflow:hidden; color:var(--pt); background:var(--pb);
   --pb:#F6FAF9; --pt:#171D1C; --pd:#4A5554; --pc:#E6EEEC; --pp:#00696A; --pop:#fff; --ppc:#BCEBE9; --popc:#002020}
 .ph-in.dark{--pb:#101514; --pt:#DEE4E2; --pd:#A8B3B1; --pc:#1F2726; --pp:#6BD8D7; --pop:#003737; --ppc:#0C4F4F; --popc:#B5F0EE}
@@ -272,6 +273,51 @@ input[type=range]::-moz-range-thumb{border:0; width:18px; height:18px; backgroun
 .recents{display:flex; gap:16px; align-items:center; overflow-x:auto; padding:60px 40px; flex:1; scrollbar-width:none} .recent{flex:0 0 74%; max-width:270px; height:80%; border-radius:26px; overflow:hidden; background:var(--pc); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; font-size:16px}
 .ph-ripple{position:absolute; z-index:30; width:44px; height:44px; margin:-22px; border-radius:50%; background:rgb(255 255 255/.55); box-shadow:0 0 0 2px rgb(0 0 0/.3); pointer-events:none}
 .ph-over{position:absolute; inset:0; z-index:40; pointer-events:none}
+
+/* Mirror window */
+.mir{flex:1; min-width:0; display:flex; flex-direction:column; position:relative} .mir-row{flex:1; min-height:0; display:flex; position:relative; overflow:hidden}
+.stage{flex:1; min-width:0; position:relative; overflow:auto; display:flex; background:var(--sc-highest); scrollbar-width:thin} .stage>.ph{margin:auto}
+.tools{width:56px; flex:none; display:flex; flex-direction:column; align-items:center; gap:2px; padding:8px 0; overflow:hidden auto; scrollbar-width:none; background:var(--sc-low); border-left:1px solid var(--outline-variant)}
+.tools .hr{width:28px; margin:5px 0; flex:none; height:1px; background:var(--outline-variant)} .tools .ib{flex:none} .tools .ib.act{background:var(--primary-container); color:var(--on-primary-container)}
+.tools .rec{color:var(--error)} .tools .rec .i{animation:pulse 1.2s ease-in-out infinite alternate} @keyframes pulse{to{opacity:.35; transform:scale(.8)}}
+.mir-foot{height:26px; flex:none; display:flex; align-items:center; gap:18px; padding:0 14px; font-size:11px; background:var(--sc-low); border-top:1px solid var(--outline-variant); white-space:nowrap; overflow:hidden; color:var(--on-surface-variant)}
+.strip{display:flex; align-items:center; gap:4px; flex:none} .strip .ib{width:30px; height:30px; color:inherit} .strip .ib .i{width:18px; height:18px} .strip .pct{min-width:40px; text-align:center; font-size:12px; font-weight:600} .strip .chip{min-height:26px; font-size:12px; color:inherit; padding:0 10px}
+.titlebar .facts{font-size:11px; opacity:.8; white-space:nowrap}
+.strip .timer{display:inline-flex; align-items:center; gap:6px; height:24px; padding:0 9px; border-radius:12px; background:var(--error); color:var(--on-error); font-size:12px; font-weight:600; font-variant-numeric:tabular-nums} .timer i{width:7px; height:7px; border-radius:50%; background:currentColor; animation:pulse 1s infinite alternate}
+@container winbox (max-width:839px){ .strip .w3{display:none} } @container winbox (max-width:619px){ .strip .w2,.titlebar .facts{display:none} } @container winbox (max-width:380px){ .strip .w1{display:none} }
+.flash{position:absolute; inset:0; background:#fff; z-index:50; pointer-events:none; opacity:0}
+.thumb{position:absolute; z-index:20; right:68px; bottom:14px; padding:8px 8px 4px; border-radius:var(--r-m); background:var(--menu-bg); box-shadow:var(--menu-shadow); display:flex; flex-direction:column; align-items:center; gap:2px}
+.thumb .x{position:absolute; right:-10px; top:-10px; width:28px; height:28px; background:var(--menu-bg); box-shadow:var(--menu-shadow); border-radius:50%} .thumb .x svg.ring2{position:absolute; inset:0; width:28px; height:28px; transform:rotate(-90deg); fill:none; stroke:var(--primary); stroke-width:2; stroke-dasharray:76} .thumb .x .i{width:14px; height:14px}
+.ph-shot{position:relative; overflow:hidden; border-radius:6px; flex:none} .play{position:absolute; inset:0; display:grid; place-items:center; color:#fff; background:rgb(0 0 0/.3); border-radius:6px; font-weight:600}
+.cover{position:absolute; inset:0; z-index:15; display:flex; flex-direction:column; gap:14px; align-items:center; justify-content:center; background:color-mix(in srgb, var(--sc-highest) 92%, transparent)}
+.bolt-hint{position:absolute; right:62px; z-index:12; padding:7px 12px; border-radius:var(--r-s); background:var(--tertiary-container); color:var(--on-tertiary-container); font-size:13px; font-weight:500; white-space:nowrap; animation:nudge 1.4s var(--emph) infinite alternate} @keyframes nudge{to{transform:translateX(4px)}}
+.sheet{position:relative; flex:none; width:0; overflow:hidden; background:var(--sc-low); visibility:hidden; transition:width .5s var(--spring), visibility 0s .5s} .sheet.open{width:var(--sw); visibility:visible; transition-delay:0s} .sheet.drag{transition:none}
+.sheet-in{position:absolute; left:0; top:0; bottom:0; width:var(--sw); display:flex; flex-direction:column; border-left:1px solid var(--outline-variant); container:sheet / inline-size}
+.sheet.float{position:absolute; inset:0 0 0 auto; width:min(100%, var(--sw)); transform:translateX(102%); z-index:30; box-shadow:0 0 24px rgb(0 0 0/.25); background:var(--wallpaper), var(--backdrop); transition:transform .5s var(--spring), visibility 0s .5s} .sheet.float .sheet-in{width:100%; background:var(--sc-low)} .sheet.float.open{transform:none; transition-delay:0s}
+.sheet-drag{position:absolute; left:0; top:0; bottom:0; width:9px; cursor:ew-resize; touch-action:none; z-index:3; display:grid; place-items:center} .sheet-drag::after{content:""; width:4px; height:40px; border-radius:2px; background:var(--outline-variant); transition:background .2s, height .3s var(--spring)} .sheet-drag:hover::after,.sheet-drag:focus-visible::after{background:var(--primary); height:64px} .sheet.float .sheet-drag{display:none}
+.sheet-head{display:flex; align-items:center; padding:8px 6px 4px 16px} .sheet-head .ttl{font-size:15px; line-height:20px; font-weight:600}
+.tabs{position:relative; display:flex; margin:2px 12px 8px 14px; padding:3px; border-radius:var(--r-m); background:var(--sc-high); flex:none}
+.tabs button{position:relative; z-index:1; flex:1 1 0; min-width:0; height:30px; display:flex; align-items:center; justify-content:center; gap:6px; font-size:12px; font-weight:500; color:var(--on-surface-variant); white-space:nowrap; transition:color .2s} .tabs .i{width:16px; height:16px} .tabs .lb{display:none}
+.tabs button[aria-selected="true"]{color:var(--on-surface)} .tabs .ind{position:absolute; top:3px; bottom:3px; left:0; border-radius:calc(var(--r-m) - 3px); background:var(--surface); box-shadow:var(--sel-line); transition:transform .5s var(--spring), width .5s var(--spring)}
+.tabs .live{position:absolute; top:4px; right:calc(50% - 13px); width:6px; height:6px; border-radius:50%; background:var(--error)}
+@container sheet (min-width:390px){ .tabs button[aria-selected="true"]{flex:2.6 1 0} .tabs button[aria-selected="true"] .lb{display:inline} .tabs button[aria-selected="true"] .live{right:6px} } @container sheet (min-width:860px){ .tabs .lb{display:inline} .tabs button,.tabs button[aria-selected="true"]{flex:1 1 0} }
+.tab-host{flex:1; min-height:0; overflow:hidden} .tab{position:absolute; inset:0; display:flex; flex-direction:column; min-height:0; min-width:0} .tab.pad{padding:4px 14px 14px; gap:10px}
+
+/* Actions */
+.tiles{display:grid; grid-template-columns:repeat(auto-fill,minmax(104px,1fr)); gap:8px} .tiles-h{display:flex; align-items:center; gap:10px; font-size:12px; font-weight:500; color:var(--on-surface-variant); padding:6px 4px} .tiles-h::after{content:""; flex:1; height:1px; background:var(--outline-variant)}
+.tile{position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:3px; min-height:84px; padding:10px 12px; border-radius:var(--r-m); background:var(--sc-high); text-align:left; font-size:13px; line-height:17px; font-weight:500; overflow:hidden; transition:color .25s; isolation:isolate} .tile small{font-size:11px; line-height:14px; font-weight:500; opacity:.8} .tile .i{width:18px; height:18px; margin-bottom:3px}
+.tile::before{content:""; position:absolute; z-index:-1; left:20px; top:18px; width:300px; height:300px; margin:-150px; border-radius:50%; background:var(--primary); transform:scale(0); transition:transform .45s var(--emph)} .tile[aria-pressed="true"]{color:var(--on-primary)} .tile[aria-pressed="true"]::before{transform:scale(1.4)}
+[data-style="retro"] .tile{box-shadow:var(--raise)} [data-style="soft"] .tile{box-shadow:var(--raise)} .tile.red{color:var(--error)} .tile.new{background:none; box-shadow:none; border:1.5px dashed var(--outline-variant); align-items:center; justify-content:center} .tile .mk{position:absolute; right:8px; top:10px; width:14px; height:14px}
+
+/* Apps */
+.app-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(118px,1fr)); gap:8px; padding-bottom:10px} .app-card{position:relative; display:flex; flex-direction:column; align-items:center; gap:3px; padding:12px 8px 10px; border-radius:var(--r-m); background:var(--sc-high); min-width:0; text-align:center; font-weight:500; transition:background .2s, box-shadow .2s} .app-card>span:not(.app-ic,.badge){max-width:100%} .app-card .mono{font-size:10px; line-height:14px} .app-card.sel{box-shadow:inset 0 0 0 2px var(--primary)} .app-card .badge{position:absolute; right:6px; top:6px; font-size:9px; padding:0 5px}
+.app-ic{width:44px; height:44px; border-radius:13px; display:grid; place-items:center; color:#fff; flex:none; margin-bottom:5px}
+.app-det{position:relative; flex:none; background:var(--menu-bg); border-radius:var(--r-l) var(--r-l) 0 0; box-shadow:0 -4px 20px rgb(0 0 0/.18); padding:14px 16px 16px; margin:0 -14px -14px; display:flex; flex-direction:column; gap:12px; max-height:80%}
+.infos{display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px} .infos>div{padding:8px 12px; border-radius:var(--r-s); background:var(--sc-high); font-size:13px; min-width:0; overflow-wrap:anywhere} .infos small{display:block; font-size:11px; color:var(--on-surface-variant)}
+.acts4{display:grid; grid-template-columns:repeat(auto-fit,minmax(118px,1fr)); gap:8px} .acts4 .btn{padding:8px 10px; white-space:nowrap}
+
+/* Shell */
+.sh-out{flex:1; min-height:80px; padding:12px; border-radius:var(--r-s); background:var(--surface); box-shadow:var(--field-line); font:400 12px/18px var(--mono); white-space:pre-wrap; overflow-wrap:anywhere} .sh-out .cmd{color:var(--primary); font-weight:600} .sh-out .bad{color:var(--error)}
 /*CSS-END*/
 </style>
 </head>
@@ -289,7 +335,7 @@ input[type=range]::-moz-range-thumb{border:0; width:18px; height:18px; backgroun
 
 <script>
 /* ===== Icons: Material Icons, Apache 2.0 ===== */
-const ICONS = {'ac_unit': '<path d="M22 11h-4.17l3.24-3.24-1.41-1.42L15 11h-2V9l4.66-4.66-1.42-1.41L13 6.17V2h-2v4.17L7.76 2.93 6.34 4.34 11 9v2H9L4.34 6.34 2.93 7.76 6.17 11H2v2h4.17l-3.24 3.24 1.41 1.42L9 13h2v2l-4.66 4.66 1.42 1.41L11 17.83V22h2v-4.17l3.24 3.24 1.42-1.41L13 15v-2h2l4.66 4.66 1.41-1.42L17.83 13H22z"/>', 'add': '<path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>', 'airplanemode_active': '<path d="M22 16v-2l-8.5-5V3.5c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5V9L2 14v2l8.5-2.5V19L8 20.5V22l4-1 4 1v-1.5L13.5 19v-5.5L22 16z"/>', 'android': '<path d="m17.6 9.48 1.84-3.18c.16-.31.04-.69-.26-.85a.637.637 0 0 0-.83.22l-1.88 3.24a11.463 11.463 0 0 0-8.94 0L5.65 5.67a.643.643 0 0 0-.87-.2c-.28.18-.37.54-.22.83L6.4 9.48A10.78 10.78 0 0 0 1 18h22a10.78 10.78 0 0 0-5.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/>', 'arrow_back': '<path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>', 'arrow_drop_down': '<path d="m7 10 5 5 5-5z"/>', 'backpack': '<path d="M20 8v12c0 1.1-.9 2-2 2H6c-1.1 0-2-.9-2-2V8c0-1.86 1.28-3.41 3-3.86V2h3v2h4V2h3v2.14c1.72.45 3 2 3 3.86zM6 12v2h10v2h2v-4H6z"/>', 'badge': '<path d="M20 7h-5V4c0-1.1-.9-2-2-2h-2c-1.1 0-2 .9-2 2v3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zM9 12c.83 0 1.5.67 1.5 1.5S9.83 15 9 15s-1.5-.67-1.5-1.5S8.17 12 9 12zm3 6H6v-.75c0-1 2-1.5 3-1.5s3 .5 3 1.5V18zm1-9h-2V4h2v5zm5 7.5h-4V15h4v1.5zm0-3h-4V12h4v1.5z"/>', 'battery_full': '<path d="M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4z"/>', 'block': '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9A7.902 7.902 0 0 1 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1A7.902 7.902 0 0 1 20 12c0 4.42-3.58 8-8 8z"/>', 'bug_report': '<path d="M20 8h-2.81a5.985 5.985 0 0 0-1.82-1.96L17 4.41 15.59 3l-2.17 2.17C12.96 5.06 12.49 5 12 5c-.49 0-.96.06-1.41.17L8.41 3 7 4.41l1.62 1.63C7.88 6.55 7.26 7.22 6.81 8H4v2h2.09c-.05.33-.09.66-.09 1v1H4v2h2v1c0 .34.04.67.09 1H4v2h2.81c1.04 1.79 2.97 3 5.19 3s4.15-1.21 5.19-3H20v-2h-2.09c.05-.33.09-.66.09-1v-1h2v-2h-2v-1c0-.34-.04-.67-.09-1H20V8zm-6 8h-4v-2h4v2zm0-4h-4v-2h4v2z"/>', 'cabin': '<path d="M10 1c0 1.66-1.34 3-3 3-.55 0-1 .45-1 1H4c0-1.66 1.34-3 3-3 .55 0 1-.45 1-1h2zm2 2L6 7.58V6H4v3.11L1 11.4l1.21 1.59L4 11.62V21h16v-9.38l1.79 1.36L23 11.4 12 3zm1.94 4h-3.89L12 5.52 13.94 7zm-6.5 2h9.12L18 10.1v.9H6v-.9L7.44 9zM18 13v2H6v-2h12zM6 19v-2h12v2H6z"/>', 'check': '<path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>', 'checklist': '<path d="M22 7h-9v2h9V7zm0 8h-9v2h9v-2zM5.54 11 2 7.46l1.41-1.41 2.12 2.12 4.24-4.24 1.41 1.41L5.54 11zm0 8L2 15.46l1.41-1.41 2.12 2.12 4.24-4.24 1.41 1.41L5.54 19z"/>', 'chevron_left': '<path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/>', 'chevron_right': '<path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/>', 'class': '<path d="M18 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 4h5v8l-2.5-1.5L6 12V4z"/>', 'close': '<path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>', 'cloud_off': '<path d="M19.35 10.04A7.49 7.49 0 0 0 12 4c-1.48 0-2.85.43-4.01 1.17l1.46 1.46a5.497 5.497 0 0 1 8.05 4.87v.5H19c1.66 0 3 1.34 3 3 0 1.13-.64 2.11-1.56 2.62l1.45 1.45C23.16 18.16 24 16.68 24 15c0-2.64-2.05-4.78-4.65-4.96zM3 5.27l2.75 2.74C2.56 8.15 0 10.77 0 14c0 3.31 2.69 6 6 6h11.73l2 2L21 20.73 4.27 4 3 5.27zM7.73 10l8 8H6c-2.21 0-4-1.79-4-4s1.79-4 4-4h1.73z"/>', 'code': '<path d="M9.4 16.6 4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0 4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"/>', 'coffee': '<path d="M18.5 3H6c-1.1 0-2 .9-2 2v5.71c0 3.83 2.95 7.18 6.78 7.29 3.96.12 7.22-3.06 7.22-7v-1h.5c1.93 0 3.5-1.57 3.5-3.5S20.43 3 18.5 3zM16 5v3H6V5h10zm2.5 3H18V5h.5c.83 0 1.5.67 1.5 1.5S19.33 8 18.5 8zM4 19h16v2H4v-2z"/>', 'computer': '<path d="M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z"/>', 'content_copy': '<path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/>', 'crop': '<path d="M17 15h2V7c0-1.1-.9-2-2-2H9v2h8v8zM7 17V1H5v4H1v2h4v10c0 1.1.9 2 2 2h10v4h2v-4h4v-2H7z"/>', 'dark_mode': '<path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/>', 'delete': '<path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>', 'desk': '<path d="M2 6v12h2V8h10v10h2v-2h4v2h2V6H2zm18 2v2h-4V8h4zm-4 6v-2h4v2h-4z"/>', 'devices': '<path d="M4 6h18V4H4c-1.1 0-2 .9-2 2v11H0v3h14v-3H4V6zm19 2h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1zm-1 9h-4v-7h4v7z"/>', 'dns': '<path d="M20 13H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zM7 19c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM20 3H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1zM7 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/>', 'edit_note': '<path d="M3 10h11v2H3v-2zm0-2h11V6H3v2zm0 8h7v-2H3v2zm15.01-3.13.71-.71a.996.996 0 0 1 1.41 0l.71.71c.39.39.39 1.02 0 1.41l-.71.71-2.12-2.12zm-.71.71-5.3 5.3V21h2.12l5.3-5.3-2.12-2.12z"/>', 'expand_more': '<path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z"/>', 'flag': '<path d="M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6z"/>', 'folder': '<path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>', 'fullscreen': '<path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/>', 'group': '<path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/>', 'hiking': '<path d="M13.5 5.5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm4 5.28c-1.23-.37-2.22-1.17-2.8-2.18l-1-1.6c-.41-.65-1.11-1-1.84-1-.78 0-1.59.5-1.78 1.44S7 23 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3c1 1.15 2.41 2.01 4 2.34V23H19V9h-1.5v1.78zM7.43 13.13l-2.12-.41a.999.999 0 0 1-.79-1.17l.76-3.93a2 2 0 0 1 2.34-1.58l1.16.23-1.35 6.86z"/>', 'home': '<path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/>', 'image': '<path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/>', 'info': '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/>', 'keyboard': '<path d="M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z"/>', 'light': '<path d="M13 6.06V3h-2v3.06c-4.5.5-8 4.31-8 8.93C3 16.1 3.9 17 5.01 17H8c0 2.21 1.79 4 4 4s4-1.79 4-4h2.99c1.11 0 2.01-.9 2.01-2.01 0-4.62-3.5-8.43-8-8.93zM12 15H5c0-3.86 3.14-7 7-7s7 3.14 7 7h-7z"/>', 'light_mode': '<path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 0 0 0-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z"/>', 'lightbulb': '<path d="M9 21c0 .5.4 1 1 1h4c.6 0 1-.5 1-1v-1H9v1zm3-19C8.1 2 5 5.1 5 9c0 2.4 1.2 4.5 3 5.7V17c0 .5.4 1 1 1h6c.6 0 1-.5 1-1v-2.3c1.8-1.3 3-3.4 3-5.7 0-3.9-3.1-7-7-7z"/>', 'lock': '<path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/>', 'memory': '<path d="M15 9H9v6h6V9zm-2 4h-2v-2h2v2zm8-2V9h-2V7c0-1.1-.9-2-2-2h-2V3h-2v2h-2V3H9v2H7c-1.1 0-2 .9-2 2v2H3v2h2v2H3v2h2v2c0 1.1.9 2 2 2h2v2h2v-2h2v2h2v-2h2c1.1 0 2-.9 2-2v-2h2v-2h-2v-2h2zm-4 6H7V7h10v10z"/>', 'menu': '<path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/>', 'more_vert': '<path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/>', 'mouse': '<path d="M13 1.07V9h7c0-4.08-3.05-7.44-7-7.93zM4 15c0 4.42 3.58 8 8 8s8-3.58 8-8v-4H4v4zm7-13.93C7.05 1.56 4 4.92 4 9h7V1.07z"/>', 'notes': '<path d="M3 18h12v-2H3v2zM3 6v2h18V6H3zm0 7h18v-2H3v2z"/>', 'notifications': '<path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>', 'opacity': '<path d="M17.66 8 12 2.35 6.34 8A8.02 8.02 0 0 0 4 13.64c0 2 .78 4.11 2.34 5.67a7.99 7.99 0 0 0 11.32 0c1.56-1.56 2.34-3.67 2.34-5.67S19.22 9.56 17.66 8zM6 14c.01-2 .62-3.27 1.76-4.4L12 5.27l4.24 4.38C17.38 10.77 17.99 12 18 14H6z"/>', 'open_in_new': '<path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/>', 'phone_android': '<path d="M16 1H8C6.34 1 5 2.34 5 4v16c0 1.66 1.34 3 3 3h8c1.66 0 3-1.34 3-3V4c0-1.66-1.34-3-3-3zm-2 20h-4v-1h4v1zm3.25-3H6.75V4h10.5v14z"/>', 'photo_library': '<path d="M22 16V4c0-1.1-.9-2-2-2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2zm-11-4 2.03 2.71L16 11l4 5H8l3-4zM2 6v14c0 1.1.9 2 2 2h14v-2H4V6H2z"/>', 'play_arrow': '<path d="M8 5v14l11-7z"/>', 'power': '<path d="M16.01 7 16 3h-2v4h-4V3H8v4h-.01C7 6.99 6 7.99 6 8.99v5.49L9.5 18v3h5v-3l3.5-3.51v-5.5c0-1-1-2-1.99-1.99z"/>', 'power_settings_new': '<path d="M13 3h-2v10h2V3zm4.83 2.17-1.42 1.42A6.92 6.92 0 0 1 19 12c0 3.87-3.13 7-7 7A6.995 6.995 0 0 1 7.58 6.58L6.17 5.17A8.932 8.932 0 0 0 3 12a9 9 0 0 0 18 0c0-2.74-1.23-5.18-3.17-6.83z"/>', 'radio': '<path d="M3.24 6.15C2.51 6.43 2 7.17 2 8v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8c0-1.11-.89-2-2-2H8.3l8.26-3.34L15.88 1 3.24 6.15zM7 20c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm13-8h-2v-2h-2v2H4V8h16v4z"/>', 'refresh': '<path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>', 'search': '<path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>', 'settings': '<path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/>', 'shop': '<path d="M16 6V4c0-1.11-.89-2-2-2h-4c-1.11 0-2 .89-2 2v2H2v13c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V6h-6zm-6-2h4v2h-4V4zM9 18V9l7.5 4L9 18z"/>', 'shopping_bag': '<path d="M18 6h-2c0-2.21-1.79-4-4-4S8 3.79 8 6H6c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-8 4c0 .55-.45 1-1 1s-1-.45-1-1V8h2v2zm2-6c1.1 0 2 .9 2 2h-4c0-1.1.9-2 2-2zm4 6c0 .55-.45 1-1 1s-1-.45-1-1V8h2v2z"/>', 'signal_cellular_alt': '<path d="M17 4h3v16h-3zM5 14h3v6H5zm6-5h3v11h-3z"/>', 'smartphone': '<path d="M17 1.01 7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z"/>', 'stop': '<path d="M6 6h12v12H6z"/>', 'storage': '<path d="M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z"/>', 'style': '<path d="m2.53 19.65 1.34.56v-9.03l-2.43 5.86c-.41 1.02.08 2.19 1.09 2.61zm19.5-3.7L17.07 3.98a2.013 2.013 0 0 0-1.81-1.23c-.26 0-.53.04-.79.15L7.1 5.95a1.999 1.999 0 0 0-1.08 2.6l4.96 11.97a1.998 1.998 0 0 0 2.6 1.08l7.36-3.05a1.994 1.994 0 0 0 1.09-2.6zM7.88 8.75c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-2 11c0 1.1.9 2 2 2h1.45l-3.45-8.34v6.34z"/>', 'tablet_android': '<path d="M18 0H6C4.34 0 3 1.34 3 3v18c0 1.66 1.34 3 3 3h12c1.66 0 3-1.34 3-3V3c0-1.66-1.34-3-3-3zm-4 22h-4v-1h4v1zm5.25-3H4.75V3h14.5v16z"/>', 'timeline': '<path d="M23 8c0 1.1-.9 2-2 2a1.7 1.7 0 0 1-.51-.07l-3.56 3.55c.05.16.07.34.07.52 0 1.1-.9 2-2 2s-2-.9-2-2c0-.18.02-.36.07-.52l-2.55-2.55c-.16.05-.34.07-.52.07s-.36-.02-.52-.07l-4.55 4.56c.05.16.07.33.07.51 0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2c.18 0 .35.02.51.07l4.56-4.55C8.02 9.36 8 9.18 8 9c0-1.1.9-2 2-2s2 .9 2 2c0 .18-.02.36-.07.52l2.55 2.55c.16-.05.34-.07.52-.07s.36.02.52.07l3.55-3.56A1.7 1.7 0 0 1 19 8c0-1.1.9-2 2-2s2 .9 2 2z"/>', 'usb': '<path d="M15 7v4h1v2h-3V5h2l-3-4-3 4h2v8H8v-2.07c.7-.37 1.2-1.08 1.2-1.93 0-1.21-.99-2.2-2.2-2.2-1.21 0-2.2.99-2.2 2.2 0 .85.5 1.56 1.2 1.93V13c0 1.11.89 2 2 2h3v3.05c-.71.37-1.2 1.1-1.2 1.95a2.2 2.2 0 0 0 4.4 0c0-.85-.49-1.58-1.2-1.95V15h3c1.11 0 2-.89 2-2v-2h1V7h-4z"/>', 'water_drop': '<path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8zM7.83 14c.37 0 .67.26.74.62.41 2.22 2.28 2.98 3.64 2.87.43-.02.79.32.79.75 0 .4-.32.73-.72.75-2.13.13-4.62-1.09-5.19-4.12a.75.75 0 0 1 .74-.87z"/>', 'wifi': '<path d="m1 9 2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8 3 3 3-3a4.237 4.237 0 0 0-6 0zm-4-4 2 2a7.074 7.074 0 0 1 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/>'};
+const ICONS = {'ac_unit': '<path d="M22 11h-4.17l3.24-3.24-1.41-1.42L15 11h-2V9l4.66-4.66-1.42-1.41L13 6.17V2h-2v4.17L7.76 2.93 6.34 4.34 11 9v2H9L4.34 6.34 2.93 7.76 6.17 11H2v2h4.17l-3.24 3.24 1.41 1.42L9 13h2v2l-4.66 4.66 1.42 1.41L11 17.83V22h2v-4.17l3.24 3.24 1.42-1.41L13 15v-2h2l4.66 4.66 1.41-1.42L17.83 13H22z"/>', 'add': '<path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>', 'airplanemode_active': '<path d="M22 16v-2l-8.5-5V3.5c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5V9L2 14v2l8.5-2.5V19L8 20.5V22l4-1 4 1v-1.5L13.5 19v-5.5L22 16z"/>', 'android': '<path d="m17.6 9.48 1.84-3.18c.16-.31.04-.69-.26-.85a.637.637 0 0 0-.83.22l-1.88 3.24a11.463 11.463 0 0 0-8.94 0L5.65 5.67a.643.643 0 0 0-.87-.2c-.28.18-.37.54-.22.83L6.4 9.48A10.78 10.78 0 0 0 1 18h22a10.78 10.78 0 0 0-5.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/>', 'apps': '<path d="M4 8h4V4H4v4zm6 12h4v-4h-4v4zm-6 0h4v-4H4v4zm0-6h4v-4H4v4zm6 0h4v-4h-4v4zm6-10v4h4V4h-4zm-6 4h4V4h-4v4zm6 6h4v-4h-4v4zm0 6h4v-4h-4v4z"/>', 'arrow_back': '<path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>', 'arrow_drop_down': '<path d="m7 10 5 5 5-5z"/>', 'backpack': '<path d="M20 8v12c0 1.1-.9 2-2 2H6c-1.1 0-2-.9-2-2V8c0-1.86 1.28-3.41 3-3.86V2h3v2h4V2h3v2.14c1.72.45 3 2 3 3.86zM6 12v2h10v2h2v-4H6z"/>', 'badge': '<path d="M20 7h-5V4c0-1.1-.9-2-2-2h-2c-1.1 0-2 .9-2 2v3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zM9 12c.83 0 1.5.67 1.5 1.5S9.83 15 9 15s-1.5-.67-1.5-1.5S8.17 12 9 12zm3 6H6v-.75c0-1 2-1.5 3-1.5s3 .5 3 1.5V18zm1-9h-2V4h2v5zm5 7.5h-4V15h4v1.5zm0-3h-4V12h4v1.5z"/>', 'battery_full': '<path d="M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4z"/>', 'block': '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9A7.902 7.902 0 0 1 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1A7.902 7.902 0 0 1 20 12c0 4.42-3.58 8-8 8z"/>', 'bolt': '<path d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z"/>', 'bug_report': '<path d="M20 8h-2.81a5.985 5.985 0 0 0-1.82-1.96L17 4.41 15.59 3l-2.17 2.17C12.96 5.06 12.49 5 12 5c-.49 0-.96.06-1.41.17L8.41 3 7 4.41l1.62 1.63C7.88 6.55 7.26 7.22 6.81 8H4v2h2.09c-.05.33-.09.66-.09 1v1H4v2h2v1c0 .34.04.67.09 1H4v2h2.81c1.04 1.79 2.97 3 5.19 3s4.15-1.21 5.19-3H20v-2h-2.09c.05-.33.09-.66.09-1v-1h2v-2h-2v-1c0-.34-.04-.67-.09-1H20V8zm-6 8h-4v-2h4v2zm0-4h-4v-2h4v2z"/>', 'bug_report@o': '<path d="M20 8h-2.81a5.985 5.985 0 0 0-1.82-1.96L17 4.41 15.59 3l-2.17 2.17C12.96 5.06 12.49 5 12 5s-.96.06-1.41.17L8.41 3 7 4.41l1.62 1.63C7.88 6.55 7.26 7.22 6.81 8H4v2h2.09c-.05.33-.09.66-.09 1v1H4v2h2v1c0 .34.04.67.09 1H4v2h2.81c1.04 1.79 2.97 3 5.19 3s4.15-1.21 5.19-3H20v-2h-2.09c.05-.33.09-.66.09-1v-1h2v-2h-2v-1c0-.34-.04-.67-.09-1H20V8zm-4 4v3c0 .22-.03.47-.07.7l-.1.65-.37.65c-.72 1.24-2.04 2-3.46 2s-2.74-.77-3.46-2l-.37-.64-.1-.65A4.27 4.27 0 0 1 8 15v-4c0-.23.03-.48.07-.7l.1-.65.37-.65c.3-.52.72-.97 1.21-1.31l.57-.39.74-.18a3.787 3.787 0 0 1 1.89 0l.68.16.61.42c.5.34.91.78 1.21 1.31l.38.65.1.65c.04.22.07.47.07.69v1zm-6 2h4v2h-4zm0-4h4v2h-4z"/>', 'cabin': '<path d="M10 1c0 1.66-1.34 3-3 3-.55 0-1 .45-1 1H4c0-1.66 1.34-3 3-3 .55 0 1-.45 1-1h2zm2 2L6 7.58V6H4v3.11L1 11.4l1.21 1.59L4 11.62V21h16v-9.38l1.79 1.36L23 11.4 12 3zm1.94 4h-3.89L12 5.52 13.94 7zm-6.5 2h9.12L18 10.1v.9H6v-.9L7.44 9zM18 13v2H6v-2h12zM6 19v-2h12v2H6z"/>', 'check': '<path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>', 'checklist': '<path d="M22 7h-9v2h9V7zm0 8h-9v2h9v-2zM5.54 11 2 7.46l1.41-1.41 2.12 2.12 4.24-4.24 1.41 1.41L5.54 11zm0 8L2 15.46l1.41-1.41 2.12 2.12 4.24-4.24 1.41 1.41L5.54 19z"/>', 'chevron_left': '<path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/>', 'chevron_right': '<path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/>', 'circle': '<path d="M12 2C6.47 2 2 6.47 2 12s4.47 10 10 10 10-4.47 10-10S17.53 2 12 2z"/>', 'circle@o': '<path d="M12 2C6.47 2 2 6.47 2 12s4.47 10 10 10 10-4.47 10-10S17.53 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z"/>', 'class': '<path d="M18 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 4h5v8l-2.5-1.5L6 12V4z"/>', 'clear': '<path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>', 'close': '<path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>', 'cloud': '<path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/>', 'cloud_off': '<path d="M19.35 10.04A7.49 7.49 0 0 0 12 4c-1.48 0-2.85.43-4.01 1.17l1.46 1.46a5.497 5.497 0 0 1 8.05 4.87v.5H19c1.66 0 3 1.34 3 3 0 1.13-.64 2.11-1.56 2.62l1.45 1.45C23.16 18.16 24 16.68 24 15c0-2.64-2.05-4.78-4.65-4.96zM3 5.27l2.75 2.74C2.56 8.15 0 10.77 0 14c0 3.31 2.69 6 6 6h11.73l2 2L21 20.73 4.27 4 3 5.27zM7.73 10l8 8H6c-2.21 0-4-1.79-4-4s1.79-4 4-4h1.73z"/>', 'code': '<path d="M9.4 16.6 4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0 4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"/>', 'coffee': '<path d="M18.5 3H6c-1.1 0-2 .9-2 2v5.71c0 3.83 2.95 7.18 6.78 7.29 3.96.12 7.22-3.06 7.22-7v-1h.5c1.93 0 3.5-1.57 3.5-3.5S20.43 3 18.5 3zM16 5v3H6V5h10zm2.5 3H18V5h.5c.83 0 1.5.67 1.5 1.5S19.33 8 18.5 8zM4 19h16v2H4v-2z"/>', 'computer': '<path d="M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z"/>', 'content_copy': '<path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/>', 'crop': '<path d="M17 15h2V7c0-1.1-.9-2-2-2H9v2h8v8zM7 17V1H5v4H1v2h4v10c0 1.1.9 2 2 2h10v4h2v-4h4v-2H7z"/>', 'crop_free': '<path d="M3 5v4h2V5h4V3H5c-1.1 0-2 .9-2 2zm2 10H3v4c0 1.1.9 2 2 2h4v-2H5v-4zm14 4h-4v2h4c1.1 0 2-.9 2-2v-4h-2v4zm0-16h-4v2h4v4h2V5c0-1.1-.9-2-2-2z"/>', 'crop_square': '<path d="M18 4H6c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 14H6V6h12v12z"/>', 'dark_mode': '<path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/>', 'delete': '<path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>', 'delete_sweep': '<path d="M15 16h4v2h-4zm0-8h7v2h-7zm0 4h6v2h-6zM3 18c0 1.1.9 2 2 2h6c1.1 0 2-.9 2-2V8H3v10zM14 5h-3l-1-1H6L5 5H2v2h12z"/>', 'desk': '<path d="M2 6v12h2V8h10v10h2v-2h4v2h2V6H2zm18 2v2h-4V8h4zm-4 6v-2h4v2h-4z"/>', 'developer_mode': '<path d="M7 5h10v2h2V3c0-1.1-.9-1.99-2-1.99L7 1c-1.1 0-2 .9-2 2v4h2V5zm8.41 11.59L20 12l-4.59-4.59L14 8.83 17.17 12 14 15.17l1.41 1.42zM10 15.17 6.83 12 10 8.83 8.59 7.41 4 12l4.59 4.59L10 15.17zM17 19H7v-2H5v4c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2v-4h-2v2z"/>', 'devices': '<path d="M4 6h18V4H4c-1.1 0-2 .9-2 2v11H0v3h14v-3H4V6zm19 2h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1zm-1 9h-4v-7h4v7z"/>', 'dns': '<path d="M20 13H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zM7 19c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM20 3H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1zM7 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/>', 'download': '<path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/>', 'edit': '<path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 0 0 0-1.41l-2.34-2.34a.996.996 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>', 'edit_note': '<path d="M3 10h11v2H3v-2zm0-2h11V6H3v2zm0 8h7v-2H3v2zm15.01-3.13.71-.71a.996.996 0 0 1 1.41 0l.71.71c.39.39.39 1.02 0 1.41l-.71.71-2.12-2.12zm-.71.71-5.3 5.3V21h2.12l5.3-5.3-2.12-2.12z"/>', 'expand_more': '<path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z"/>', 'fiber_manual_record': '<circle cx="12" cy="12" r="8"/>', 'fit_screen': '<path d="M17 4h3c1.1 0 2 .9 2 2v2h-2V6h-3V4zM4 8V6h3V4H4c-1.1 0-2 .9-2 2v2h2zm16 8v2h-3v2h3c1.1 0 2-.9 2-2v-2h-2zM7 18H4v-2H2v2c0 1.1.9 2 2 2h3v-2zM18 8H6v8h12V8z"/>', 'flag': '<path d="M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6z"/>', 'folder': '<path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>', 'format_size': '<path d="M9 4v3h5v12h3V7h5V4H9zm-6 8h3v7h3v-7h3V9H3v3z"/>', 'fullscreen': '<path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/>', 'gif_box': '<path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM9.5 13v-1h1v1c0 .55-.45 1-1 1h-1c-.55 0-1-.45-1-1v-2c0-.55.45-1 1-1h1c.55 0 1 .45 1 1h-2v2h1zm3 1h-1v-4h1v4zm4-3h-2v.5H16v1h-1.5V14h-1v-4h3v1z"/>', 'grid_view': '<path fill-rule="evenodd" d="M3 3v8h8V3H3zm6 6H5V5h4v4zm-6 4v8h8v-8H3zm6 6H5v-4h4v4zm4-16v8h8V3h-8zm6 6h-4V5h4v4zm-6 4v8h8v-8h-8zm6 6h-4v-4h4v4z"/>', 'group': '<path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/>', 'help': '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm2.07-7.75-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z"/>', 'hiking': '<path d="M13.5 5.5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm4 5.28c-1.23-.37-2.22-1.17-2.8-2.18l-1-1.6c-.41-.65-1.11-1-1.84-1-.78 0-1.59.5-1.78 1.44S7 23 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3c1 1.15 2.41 2.01 4 2.34V23H19V9h-1.5v1.78zM7.43 13.13l-2.12-.41a.999.999 0 0 1-.79-1.17l.76-3.93a2 2 0 0 1 2.34-1.58l1.16.23-1.35 6.86z"/>', 'history': '<path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/>', 'home': '<path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/>', 'image': '<path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/>', 'info': '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/>', 'keyboard': '<path d="M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z"/>', 'light': '<path d="M13 6.06V3h-2v3.06c-4.5.5-8 4.31-8 8.93C3 16.1 3.9 17 5.01 17H8c0 2.21 1.79 4 4 4s4-1.79 4-4h2.99c1.11 0 2.01-.9 2.01-2.01 0-4.62-3.5-8.43-8-8.93zM12 15H5c0-3.86 3.14-7 7-7s7 3.14 7 7h-7z"/>', 'light_mode': '<path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 0 0 0-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z"/>', 'lightbulb': '<path d="M9 21c0 .5.4 1 1 1h4c.6 0 1-.5 1-1v-1H9v1zm3-19C8.1 2 5 5.1 5 9c0 2.4 1.2 4.5 3 5.7V17c0 .5.4 1 1 1h6c.6 0 1-.5 1-1v-2.3c1.8-1.3 3-3.4 3-5.7 0-3.9-3.1-7-7-7z"/>', 'list_alt': '<path d="M19 5v14H5V5h14m1.1-2H3.9c-.5 0-.9.4-.9.9v16.2c0 .4.4.9.9.9h16.2c.4 0 .9-.5.9-.9V3.9c0-.5-.5-.9-.9-.9zM11 7h6v2h-6V7zm0 4h6v2h-6v-2zm0 4h6v2h-6zM7 7h2v2H7zm0 4h2v2H7zm0 4h2v2H7z"/>', 'lock': '<path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/>', 'map': '<path d="m20.5 3-.16.03L15 5.1 9 3 3.36 4.9c-.21.07-.36.25-.36.48V20.5c0 .28.22.5.5.5l.16-.03L9 18.9l6 2.1 5.64-1.9c.21-.07.36-.25.36-.48V3.5c0-.28-.22-.5-.5-.5zM15 19l-6-2.11V5l6 2.11V19z"/>', 'memory': '<path d="M15 9H9v6h6V9zm-2 4h-2v-2h2v2zm8-2V9h-2V7c0-1.1-.9-2-2-2h-2V3h-2v2h-2V3H9v2H7c-1.1 0-2 .9-2 2v2H3v2h2v2H3v2h2v2c0 1.1.9 2 2 2h2v2h2v-2h2v2h2v-2h2c1.1 0 2-.9 2-2v-2h2v-2h-2v-2h2zm-4 6H7V7h10v10z"/>', 'menu': '<path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/>', 'more_vert': '<path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/>', 'mouse': '<path d="M13 1.07V9h7c0-4.08-3.05-7.44-7-7.93zM4 15c0 4.42 3.58 8 8 8s8-3.58 8-8v-4H4v4zm7-13.93C7.05 1.56 4 4.92 4 9h7V1.07z"/>', 'notes': '<path d="M3 18h12v-2H3v2zM3 6v2h18V6H3zm0 7h18v-2H3v2z"/>', 'notifications': '<path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>', 'opacity': '<path d="M17.66 8 12 2.35 6.34 8A8.02 8.02 0 0 0 4 13.64c0 2 .78 4.11 2.34 5.67a7.99 7.99 0 0 0 11.32 0c1.56-1.56 2.34-3.67 2.34-5.67S19.22 9.56 17.66 8zM6 14c.01-2 .62-3.27 1.76-4.4L12 5.27l4.24 4.38C17.38 10.77 17.99 12 18 14H6z"/>', 'open_in_new': '<path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/>', 'person': '<path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/>', 'phone_android': '<path d="M16 1H8C6.34 1 5 2.34 5 4v16c0 1.66 1.34 3 3 3h8c1.66 0 3-1.34 3-3V4c0-1.66-1.34-3-3-3zm-2 20h-4v-1h4v1zm3.25-3H6.75V4h10.5v14z"/>', 'photo_camera': '<circle cx="12" cy="12" r="3.2"/><path d="M9 2 7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/>', 'photo_library': '<path d="M22 16V4c0-1.1-.9-2-2-2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2zm-11-4 2.03 2.71L16 11l4 5H8l3-4zM2 6v14c0 1.1.9 2 2 2h14v-2H4V6H2z"/>', 'play_arrow': '<path d="M8 5v14l11-7z"/>', 'play_circle': '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM9.5 16.5v-9l7 4.5-7 4.5z"/>', 'podcasts': '<path d="M14 12c0 .74-.4 1.38-1 1.72V22h-2v-8.28c-.6-.35-1-.98-1-1.72 0-1.1.9-2 2-2s2 .9 2 2zm-2-6c-3.31 0-6 2.69-6 6 0 1.74.75 3.31 1.94 4.4l1.42-1.42A3.957 3.957 0 0 1 8 12c0-2.21 1.79-4 4-4s4 1.79 4 4c0 1.19-.53 2.25-1.36 2.98l1.42 1.42A5.957 5.957 0 0 0 18 12c0-3.31-2.69-6-6-6zm0-4C6.48 2 2 6.48 2 12c0 2.85 1.2 5.41 3.11 7.24l1.42-1.42A7.987 7.987 0 0 1 4 12c0-4.41 3.59-8 8-8s8 3.59 8 8c0 2.29-.98 4.36-2.53 5.82l1.42 1.42C20.8 17.41 22 14.85 22 12c0-5.52-4.48-10-10-10z"/>', 'power': '<path d="M16.01 7 16 3h-2v4h-4V3H8v4h-.01C7 6.99 6 7.99 6 8.99v5.49L9.5 18v3h5v-3l3.5-3.51v-5.5c0-1-1-2-1.99-1.99z"/>', 'power_settings_new': '<path d="M13 3h-2v10h2V3zm4.83 2.17-1.42 1.42A6.92 6.92 0 0 1 19 12c0 3.87-3.13 7-7 7A6.995 6.995 0 0 1 7.58 6.58L6.17 5.17A8.932 8.932 0 0 0 3 12a9 9 0 0 0 18 0c0-2.74-1.23-5.18-3.17-6.83z"/>', 'radio': '<path d="M3.24 6.15C2.51 6.43 2 7.17 2 8v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8c0-1.11-.89-2-2-2H8.3l8.26-3.34L15.88 1 3.24 6.15zM7 20c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm13-8h-2v-2h-2v2H4V8h16v4z"/>', 'refresh': '<path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>', 'remove': '<path d="M19 13H5v-2h14v2z"/>', 'restart_alt': '<path d="M12 5V2L8 6l4 4V7c3.31 0 6 2.69 6 6 0 2.97-2.17 5.43-5 5.91v2.02c3.95-.49 7-3.85 7-7.93 0-4.42-3.58-8-8-8zm-6 8c0-1.65.67-3.15 1.76-4.24L6.34 7.34A8.014 8.014 0 0 0 4 13c0 4.08 3.05 7.44 7 7.93v-2.02c-2.83-.48-5-2.94-5-5.91z"/>', 'schedule': '<path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z"/><path d="M12.5 7H11v6l5.25 3.15.75-1.23-4.5-2.67z"/>', 'screen_rotation': '<path d="M16.48 2.52c3.27 1.55 5.61 4.72 5.97 8.48h1.5C23.44 4.84 18.29 0 12 0l-.66.03 3.81 3.81 1.33-1.32zm-6.25-.77a1.49 1.49 0 0 0-2.12 0L1.75 8.11a1.49 1.49 0 0 0 0 2.12l12.02 12.02c.59.59 1.54.59 2.12 0l6.36-6.36c.59-.59.59-1.54 0-2.12L10.23 1.75zm4.6 19.44L2.81 9.17l6.36-6.36 12.02 12.02-6.36 6.36zm-7.31.29A10.487 10.487 0 0 1 1.55 13H.05C.56 19.16 5.71 24 12 24l.66-.03-3.81-3.81-1.33 1.32z"/>', 'search': '<path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>', 'search_off': '<path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 0 0 9.5 3C6.08 3 3.28 5.64 3.03 9h2.02C5.3 6.75 7.18 5 9.5 5 11.99 5 14 7.01 14 9.5S11.99 14 9.5 14c-.17 0-.33-.03-.5-.05v2.02c.17.02.33.03.5.03 1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5z"/><path d="M6.47 10.82 4 13.29l-2.47-2.47-.71.71L3.29 14 .82 16.47l.71.71L4 14.71l2.47 2.47.71-.71L4.71 14l2.47-2.47z"/>', 'send': '<path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z"/>', 'settings': '<path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/>', 'shop': '<path d="M16 6V4c0-1.11-.89-2-2-2h-4c-1.11 0-2 .89-2 2v2H2v13c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V6h-6zm-6-2h4v2h-4V4zM9 18V9l7.5 4L9 18z"/>', 'shopping_bag': '<path d="M18 6h-2c0-2.21-1.79-4-4-4S8 3.79 8 6H6c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-8 4c0 .55-.45 1-1 1s-1-.45-1-1V8h2v2zm2-6c1.1 0 2 .9 2 2h-4c0-1.1.9-2 2-2zm4 6c0 .55-.45 1-1 1s-1-.45-1-1V8h2v2z"/>', 'signal_cellular_alt': '<path d="M17 4h3v16h-3zM5 14h3v6H5zm6-5h3v11h-3z"/>', 'smartphone': '<path d="M17 1.01 7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z"/>', 'stop': '<path d="M6 6h12v12H6z"/>', 'storage': '<path d="M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z"/>', 'style': '<path d="m2.53 19.65 1.34.56v-9.03l-2.43 5.86c-.41 1.02.08 2.19 1.09 2.61zm19.5-3.7L17.07 3.98a2.013 2.013 0 0 0-1.81-1.23c-.26 0-.53.04-.79.15L7.1 5.95a1.999 1.999 0 0 0-1.08 2.6l4.96 11.97a1.998 1.998 0 0 0 2.6 1.08l7.36-3.05a1.994 1.994 0 0 0 1.09-2.6zM7.88 8.75c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-2 11c0 1.1.9 2 2 2h1.45l-3.45-8.34v6.34z"/>', 'sync': '<path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/>', 'tab': '<path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h10v4h8v10z"/>', 'tablet_android': '<path d="M18 0H6C4.34 0 3 1.34 3 3v18c0 1.66 1.34 3 3 3h12c1.66 0 3-1.34 3-3V3c0-1.66-1.34-3-3-3zm-4 22h-4v-1h4v1zm5.25-3H4.75V3h14.5v16z"/>', 'terminal': '<path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16c1.1 0 2-.9 2-2V6a2 2 0 0 0-2-2zm0 14H4V8h16v10zm-2-1h-6v-2h6v2zM7.5 17l-1.41-1.41L8.67 13l-2.59-2.59L7.5 9l4 4-4 4z"/>', 'timeline': '<path d="M23 8c0 1.1-.9 2-2 2a1.7 1.7 0 0 1-.51-.07l-3.56 3.55c.05.16.07.34.07.52 0 1.1-.9 2-2 2s-2-.9-2-2c0-.18.02-.36.07-.52l-2.55-2.55c-.16.05-.34.07-.52.07s-.36-.02-.52-.07l-4.55 4.56c.05.16.07.33.07.51 0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2c.18 0 .35.02.51.07l4.56-4.55C8.02 9.36 8 9.18 8 9c0-1.1.9-2 2-2s2 .9 2 2c0 .18-.02.36-.07.52l2.55 2.55c.16-.05.34-.07.52-.07s.36.02.52.07l3.55-3.56A1.7 1.7 0 0 1 19 8c0-1.1.9-2 2-2s2 .9 2 2z"/>', 'timer': '<path d="M9 1h6v2H9zm10.03 6.39 1.42-1.42c-.43-.51-.9-.99-1.41-1.41l-1.42 1.42A8.962 8.962 0 0 0 12 4a9 9 0 0 0-9 9c0 4.97 4.02 9 9 9a8.994 8.994 0 0 0 7.03-14.61zM13 14h-2V8h2v6z"/>', 'touch_app': '<path d="M9 11.24V7.5a2.5 2.5 0 0 1 5 0v3.74c1.21-.81 2-2.18 2-3.74C16 5.01 13.99 3 11.5 3S7 5.01 7 7.5c0 1.56.79 2.93 2 3.74zm9.84 4.63-4.54-2.26c-.17-.07-.35-.11-.54-.11H13v-6c0-.83-.67-1.5-1.5-1.5S10 6.67 10 7.5v10.74c-3.6-.76-3.54-.75-3.67-.75-.31 0-.59.13-.79.33l-.79.8 4.94 4.94c.27.27.65.44 1.06.44h6.79c.75 0 1.33-.55 1.44-1.28l.75-5.27c.01-.07.02-.14.02-.2 0-.62-.38-1.16-.91-1.38z"/>', 'upload_file': '<path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm4 18H6V4h7v5h5v11zM8 15.01l1.41 1.41L11 14.84V19h2v-4.16l1.59 1.59L16 15.01 12.01 11z"/>', 'usb': '<path d="M15 7v4h1v2h-3V5h2l-3-4-3 4h2v8H8v-2.07c.7-.37 1.2-1.08 1.2-1.93 0-1.21-.99-2.2-2.2-2.2-1.21 0-2.2.99-2.2 2.2 0 .85.5 1.56 1.2 1.93V13c0 1.11.89 2 2 2h3v3.05c-.71.37-1.2 1.1-1.2 1.95a2.2 2.2 0 0 0 4.4 0c0-.85-.49-1.58-1.2-1.95V15h3c1.11 0 2-.89 2-2v-2h1V7h-4z"/>', 'volume_down': '<path d="M18.5 12A4.5 4.5 0 0 0 16 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z"/>', 'volume_up': '<path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>', 'water_drop': '<path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8zM7.83 14c.37 0 .67.26.74.62.41 2.22 2.28 2.98 3.64 2.87.43-.02.79.32.79.75 0 .4-.32.73-.72.75-2.13.13-4.62-1.09-5.19-4.12a.75.75 0 0 1 .74-.87z"/>', 'wifi': '<path d="m1 9 2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8 3 3 3-3a4.237 4.237 0 0 0-6 0zm-4-4 2 2a7.074 7.074 0 0 1 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/>'};
 </script>
 
 <script>
@@ -759,17 +805,17 @@ const wm = (() => {
       if (single() && before) anim(w.node, {opacity: [0, 1], transform: [`translateX(${[...wins.keys()].indexOf(id) > [...wins.keys()].indexOf(before.id) ? 60 : -60}px)`, 'none']}, 320);
     }
   }
-  function open({id, title, icon: ic = 'phone_android', node, w, h, x, y, from, onClose, bar: extra}) {
+  function open({id, title, icon: ic = 'phone_android', node, w, h, x, y, from, onClose, onSize, sub, bar: extra}) {
     if (wins.has(id)) { front(id); return wins.get(id); }
     const win = {id, title, icon: ic, onClose, want: {w, h}, x: x ?? 40, y: y ?? 24};
     const name = el('span', {class: 'name'}, title);
     const tb = el('div', {class: 'titlebar'},
       el('span', {class: 'lights'}, onClose ? el('button', {type: 'button', class: 'r', 'aria-label': `Close ${title}`, title: 'Close', onclick: () => close(id)}, icon('close')) : el('span', {class: 'r off'}), el('span', {class: 'y'}), el('span', {class: 'g'})),
-      name, el('span', {class: 'grow'}), extra);
+      name, sub, el('span', {class: 'grow'}), extra);
     const grip = el('div', {class: 'grip'});
     win.node = el('section', {class: 'win', 'aria-label': title, 'data-win': id, onpointerdown: () => front(id), onfocusin: () => front(id)}, tb, el('div', {class: 'win-body'}, node), grip);
     drag(tb, e => !e.target.closest('button') && !single(), () => [win.x, win.y], (o, dx, dy) => { win.x = o[0] + dx; win.y = o[1] + dy; fit(win); place(win); });
-    drag(grip, () => !single(), () => [win.w, win.h], (o, dx, dy) => { win.want = {w: Math.max(340, o[0] + dx), h: Math.max(360, o[1] + dy)}; fit(win); place(win); });
+    drag(grip, () => !single(), () => [win.w, win.h], (o, dx, dy) => { win.want = {w: Math.max(340, o[0] + dx), h: Math.max(360, o[1] + dy)}; fit(win); place(win); onSize?.(win); });
     wins.set(id, win); fit(win, true); place(win); desk.insertBefore(win.node, bar);
     front(id);
     const r = win.node.getBoundingClientRect();
@@ -1359,7 +1405,7 @@ function phoneView(ph) {
     const page = s.recentsOpen ? 'recents' : s.app || 'home', r = page + ':' + (page in APPS ? ph.nav[page] ?? '' : '');
     inner.classList.toggle('dark', s.dark);
     inner.style.setProperty('--stc', page === 'home' || r.startsWith('photos:') && ph.nav.photos != null ? '#fff' : 'var(--pt)');
-    const [lw, lh] = size(); if (inner.style.width !== lw + 'px' || inner.style.height !== lh + 'px') { fit(...box); v.onsize?.(); anim(inner, {opacity: [.2, 1]}, 420); }
+    const [lw, lh] = size(); if (inner.style.width !== lw + 'px' || inner.style.height !== lh + 'px') { v.glide(); fit(...box); v.onsize?.(); anim(inner, {opacity: [.2, 1]}, 420); }
     const next = pages[page]();
     if (r !== route) { const m = route == null ? 0 : depth(r) >= depth(route) ? 1 : -1; route = r; if (m) { swap(host, next, 'x', m, 60); } else { host._cur = next; host.replaceChildren(next); } }
     else {
@@ -1383,7 +1429,15 @@ function phoneView(ph) {
   const card = n => el('div', {class: 'ph-heads', 'data-ui': n.title, 'data-class': 'android.widget.FrameLayout'}, icon('notifications'), el('span', {class: 'grow'}, el('small', {style: {color: 'var(--pd)', display: 'block'}}, `${n.app} · ${clock(n.time)}`), el('b', {style: {fontWeight: 500}}, n.title), el('span', {style: {display: 'block'}}, n.text)));
   const pop = (n, ms, from) => { inner.append(n); const base = n.classList.contains('ph-toast') ? 'translateX(-50%) ' : ''; anim(n, {opacity: [0, 1], transform: [base + from, base + 'none'.replace('none', 'translateY(0)')]}, 320); setTimeout(() => ended(anim(n, {opacity: [1, 0]}, {duration: 200, fill: 'forwards'}), () => n.remove()), ms); };
   let vol = null;
+  let gt;
   const v = {node, over, fit, scale: 1, size,
+    glide() { if (!node.isConnected) return; node.classList.add('glide'); clearTimeout(gt); gt = setTimeout(() => node.classList.remove('glide'), 480); },
+    /** A still picture of the screen, w px wide. */
+    snapshot(w) {
+      const [lw, lh] = size(), c = inner.cloneNode(true); c.querySelectorAll('.ph-over,.leaving,.ph-ripple').forEach(n => n.remove());
+      c.querySelectorAll('[data-ui]').forEach(n => n.removeAttribute('data-ui')); c.style.transform = `scale(${w / lw})`;
+      return el('div', {class: 'ph-shot', inert: true, 'aria-hidden': 'true', style: {width: w + 'px', height: lh * w / lw + 'px'}}, c);
+    },
     toast(t) { inner.querySelector('.ph-toast')?.remove(); pop(el('div', {class: 'ph-toast'}, t), 2400, 'translateY(16px)'); },
     heads(n) { inner.querySelectorAll(':scope>.ph-heads').forEach(x => x.remove()); pop(card(n), 4500, 'translateY(-60px)'); },
     volume() {
@@ -1419,7 +1473,298 @@ function phoneView(ph) {
   return v;
 }
 
-let openMirror = (id, from) => { mirrored = true; demo.redrawDevices?.(); const v = phone(id).view(); v.fit(400, 640); wm.open({id: 'mirror-' + id, title: device(id).name, node: v.node, w: 420, h: 700, x: 1000, y: 40, from, onClose() { v.destroy(); }}); };
+
+</script>
+
+<script>
+/* ===== Mirror window ===== */
+/** Adb shell, as far as this demo knows it. Returns the output, or null for an unknown command. */
+const SHELL = [
+  ['help', 'List the commands this demo knows', () => 'Commands this demo knows:\n' + SHELL.map(([c, h]) => `  ${c.padEnd(26)} ${h}`).join('\n')],
+  ['getprop [name]', 'Read a system property', (ph, a) => { const d = ph.device, p = {'ro.product.model': d.name, 'ro.build.version.release': d.android, 'ro.build.version.sdk': d.sdk, 'ro.serialno': d.serial, 'ro.product.cpu.abi': 'arm64-v8a', 'persist.sys.locale': 'en-US'}; return a ? String(p[a] ?? '') : Object.entries(p).map(([k, v]) => `[${k}]: [${v}]`).join('\n'); }],
+  ['ls [path]', 'List files', (ph, a) => { const n = filesAt(ph, a || '/sdcard'); return n ? (n.kids ? n.kids.map(k => k.name + (k.kids ? '/' : '')).join('\n') : n.name) : `ls: ${a}: No such file or directory`; }],
+  ['pm list packages', 'List installed packages', ph => ph.apps().map(a => 'package:' + a.pkg).join('\n')],
+  ['dumpsys battery', 'Battery state', ph => `Current Battery Service state:\n  AC powered: false\n  USB powered: ${ph.device.link !== 'wifi'}\n  status: 2\n  health: 2\n  level: ${ph.state.battery}\n  scale: 100\n  voltage: 4210\n  temperature: 292\n  technology: Li-ion`],
+  ['cmd uimode night yes|no', 'Dark mode on or off', (ph, a) => { if (!/^(yes|no)$/.test(a)) return 'Night mode: ' + (ph.state.dark ? 'yes' : 'no'); ph.set({dark: a === 'yes'}); return 'Night mode: ' + a; }],
+  ['svc wifi enable|disable', 'Wi-Fi on or off', (ph, a) => { ph.set({wifi: a !== 'disable'}); return ''; }],
+  ['input keyevent <key>', 'Press home, back, recents or power', (ph, a) => { const k = {3: 'home', 4: 'back', 187: 'recents', 26: 'power', 24: 'volup', 25: 'voldown', home: 'home', back: 'back', app_switch: 'recents', power: 'power'}[a.toLowerCase().replace('keycode_', '')]; if (!k) return `Error: Unknown keycode: ${a}`; ph.press(k); return ''; }],
+  ['am start -n <component>', 'Open an app', (ph, a) => { const id = Object.keys(APPS).find(k => a.startsWith(APPS[k].pkg)); if (!id) return `Error: Activity class {${a}} does not exist.`; ph.openApp(id, 'shell'); return `Starting: Intent { cmp=${a} }`; }],
+  ['am force-stop <package>', 'Stop an app', (ph, a) => { const id = Object.keys(APPS).find(k => a === APPS[k].pkg); if (id) ph.stopApp(id); return ''; }],
+  ['date', 'Time on the device', () => new Date().toString()],
+].map(([form, about, run]) => Object.assign([form, about, run], {head: form.replace(/ ?[\[<].*$/, '').replace(/ \S+\|.*$/, '')}));
+function shell(ph, line) {
+  const l = line.trim().replace(/^adb\s+(-s \S+\s+)?shell\s+/, '');
+  const c = [...SHELL].sort((a, b) => b.head.length - a.head.length).find(c => l === c.head || l.startsWith(c.head + ' '));
+  const custom = CUSTOM_ACTIONS.find(a => a.command === l);
+  if (!c && !custom) return null;
+  ph.log('D', 'adbd', 'system_server', `shell: ${l}`);
+  return c ? c[2](ph, l.slice(c.head.length).trim()) : custom.output;
+}
+const UNKNOWN = "The demo doesn't know this command.";
+const filesAt = (ph, path) => path.replace(/^\/(sdcard|storage\/emulated\/0)\/?/, '').split('/').filter(Boolean).reduce((n, k) => n?.kids?.find(x => x.name === k), ph.state.files);
+/** The user's own actions; the Actions screen edits them. */
+const CUSTOM_ACTIONS = [
+  {id: 'awake', name: 'Stay awake', icon: 'light_mode', kind: 'toggle', command: 'svc power stayon true', off: 'svc power stayon false', output: '', about: 'Keep the screen on while charging'},
+  {id: 'font', name: 'Large text', icon: 'format_size', kind: 'toggle', command: 'settings put system font_scale 1.3', off: 'settings put system font_scale 1.0', output: '', about: 'Check layouts with bigger text'},
+  {id: 'clear', name: 'Clear Shop data', icon: 'delete', kind: 'once', command: 'pm clear com.example.shop', output: 'Success', about: 'Start the shop from scratch'},
+  {id: 'shopopen', name: 'Open Shop', icon: 'shopping_bag', kind: 'once', command: 'am start -n com.example.shop/.ShopActivity', output: '', about: 'Jump straight to the shop'},
+];
+const actionsChanged = new Set();
+/** Runs a custom action on a phone. Resolves with its output. */
+async function runAction(ph, a) {
+  await sleep(350);
+  if (a.kind === 'toggle') { const on = !ph.toggles[a.id]; ph.toggles[a.id] = on; ph.log('D', 'adbd', 'system_server', `shell: ${on ? a.command : a.off || a.command}`); ph.emit('state', ph.state); return on ? 'On' : 'Off'; }
+  if (a.id === 'clear') { ph.stopApp('shop'); ph.cart = 0; }
+  const out = shell(ph, a.command);
+  return out == null ? a.output || 'Done' : out || a.output || 'Done';
+}
+const EXTRA_APPS = [
+  {label: 'Camera', pkg: 'com.example.camera', icon: 'photo_camera', color: '#334155', version: '9.1', code: 910, system: true}, {label: 'Clock', pkg: 'com.example.clock', icon: 'schedule', color: '#1D4ED8', version: '7.6', code: 760, system: true},
+  {label: 'Contacts', pkg: 'com.example.contacts', icon: 'person', color: '#0F766E', version: '4.3', code: 430, system: true}, {label: 'Weather', pkg: 'com.example.weather', icon: 'cloud', color: '#0284C7', version: '2.11.0', code: 2110},
+  {label: 'Maps', pkg: 'com.example.maps', icon: 'map', color: '#15803D', version: '11.4.2', code: 11402}, {label: 'Podcasts', pkg: 'com.example.podcasts', icon: 'podcasts', color: '#A21CAF', version: '6.0.1', code: 601},
+];
+Phone.prototype.apps = function () { return [...Object.entries(APPS).map(([id, a]) => ({id, ...a})), ...EXTRA_APPS].sort((a, b) => a.label.localeCompare(b.label)); };
+Object.defineProperty(Phone.prototype, 'toggles', {get() { return this._toggles ||= {}; }});
+/** Turns the phone off and on again. */
+Phone.prototype.reboot = async function () {
+  if (this.state.rebooting) return;
+  Object.keys(APPS).forEach(a => this.stopApp(a));
+  this.log('W', 'ShutdownThread', 'system_server', 'Rebooting, reason: shell');
+  this.set({rebooting: true, shade: false, recentsOpen: false}); await sleep(REDUCE ? 1200 : 3200);
+  this.set({rebooting: false, on: true, app: null}); this.log('I', 'BootReceiver', 'system_server', 'Boot completed');
+};
+
+/** Sheet tabs: key: {label, icon, hint, width, build(phone, ctx)}. */
+const tabs = {};
+const TAB_ORDER = ['actions', 'apps', 'files', 'data', 'network', 'logcat', 'send', 'macros', 'shell', 'inspect'];
+let sheetSeen = false;
+
+function openMirror(id, from) {
+  const d = device(id), wid = 'mirror-' + id;
+  if (!d || !ready(d)) return;
+  if (wm.get(wid)) return wm.front(wid);
+  if (wm.ids().filter(i => i.startsWith('mirror-')).length >= 3) return snack('The demo mirrors three phones at a time. Close one first.');
+  const first = !mirrored; mirrored = true; if (first) demo.redrawDevices?.();
+  const ph = phone(id), v = ph.view(), off = [];
+  const TOOLS = 56;
+  let zoom = null, open = false, tab = 'actions', base = 0, rec = null, float = false;
+  const widths = {}, builtTabs = {};
+
+  // The strip in the title bar
+  const pct = el('span', {class: 'pct'}), fitChip = chip('Fit to window', {sel: true, on: () => setZoom(zoom == null ? v.scale : null)}); fitChip.classList.add('w2');
+  const timer = el('span', {class: 'timer', hidden: true}, el('i'), '0:00');
+  const zoomIn = () => setZoom((zoom ?? v.scale) * 1.25), zoomOut = () => setZoom((zoom ?? v.scale) / 1.25);
+  const strip = el('div', {class: 'strip'}, timer, el('span', {class: 'rowx w1'}, ib('remove', 'Zoom out', zoomOut), pct, ib('add', 'Zoom in', zoomIn)), fitChip,
+    el('span', {class: 'rowx w3'}, btn('Send input to…', {kind: 'text sm', icon: 'sync', on: notice}), ib('grid_view', 'Arrange mirror windows', notice)),
+    ib('more_vert', 'More', e => menu(e.currentTarget, [{label: 'Zoom in', icon: 'add', on: zoomIn}, {label: 'Zoom out', icon: 'remove', on: zoomOut}, {label: 'Fit to window', icon: 'fit_screen', sel: zoom == null, on: () => setZoom(null)}, {label: 'Actual size (100%)', icon: 'crop_free', on: () => setZoom(1)},
+      {label: 'Copy command', icon: 'content_copy', on: () => copy(command(d))}, {label: 'Send input to…', icon: 'sync'}, {label: 'Arrange mirror windows', icon: 'grid_view'}, {label: 'Save a repro…', icon: 'history'}])));
+
+  // The stage
+  const flash = el('div', {class: 'flash'}), stage = el('div', {class: 'stage'}, v.node);
+  const fps = el('span', null, '59.8 fps');
+  function layout() {
+    const w = stage.clientWidth, h = stage.clientHeight; if (!w || !h) return;
+    if (zoom == null) v.fit(w, h); else { const [lw, lh] = v.size(); v.fit(lw * zoom, lh * zoom); }
+    pct.textContent = Math.round(v.scale * 100) + '%';
+  }
+  function setZoom(z) { zoom = z == null ? null : clamp(z, .3, 3); fitChip.setAttribute('aria-pressed', String(zoom == null)); v.glide(); layout(); }
+  v.onsize = layout;
+  /** Turning the phone turns the window with it. */
+  let land = ph.state.landscape;
+  off.push(ph.on('state', s => {
+    if (s.landscape !== land) { land = s.landscape; if (!wm.single()) { const win = wm.get(wid), [lw, lh] = v.size(), long = 600, k = long / Math.max(lw, lh); base = Math.round(lw * k) + TOOLS + 40; win.want.h = Math.max(land ? 460 : 0, Math.round(lh * k) + 66); size(); } }
+    if (!!s.rebooting !== !!cover.isConnected) { if (s.rebooting) { row.append(cover); anim(cover, {opacity: [0, 1]}, 250); } else ended(anim(cover, {opacity: [1, 0]}, 300), () => cover.remove()); }
+  }));
+  const cover = el('div', {class: 'cover', style: {right: TOOLS + 'px'}}, el('span', {class: 'spin'}), 'Restarting…');
+
+  // The toolbar beside the phone
+  const tool = (ic, label, on, cls = '') => ib(ic, label, on, {cls}), key = k => () => ph.press(k);
+  const bolt = tool('bolt', 'Quick actions', () => open ? close() : show(tab)), recBtn = tool('fiber_manual_record', 'Record', () => rec ? stopRec() : startRec());
+  const tools = el('div', {class: 'tools'}, tool('arrow_back', 'Back', key('back')), tool('circle@o', 'Home', key('home')), tool('crop_square', 'Recents', key('recents')), el('span', {class: 'hr'}),
+    tool('volume_up', 'Volume up', key('volup')), tool('volume_down', 'Volume down', key('voldown')), tool('screen_rotation', 'Rotate', key('rotate')), tool('power_settings_new', 'Power', key('power')), bolt, el('span', {class: 'hr'}),
+    tool('photo_camera', 'Screenshot', () => shot('Screenshot saved')), recBtn, el('span', {class: 'hr'}), tool('android', 'Install APK', notice), tool('upload_file', 'Push file', notice));
+  function shot(said, long) {
+    anim(flash, {opacity: [.9, 0]}, 420);
+    row.querySelector('.thumb')?.remove();
+    const pic = el('div', {style: {position: 'relative'}}, v.snapshot(land ? 170 : 96), long && el('div', {class: 'play'}, el('span', {class: 'col', style: {alignItems: 'center'}}, icon('play_circle'), long)));
+    const leave = () => { if (t._gone) return; t._gone = true; clearTimeout(t.t); ended(anim(t, {opacity: [1, 0], transform: ['none', 'translateX(60px)']}, {duration: 200, easing: EASE.accel, fill: 'forwards'}), () => t.remove()); };
+    const ring = el('span'); ring.innerHTML = '<svg class="ring2" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12"/></svg>';
+    const t = el('div', {class: 'thumb', role: 'status', 'aria-label': said}, pic, el('div', {class: 'rowx'}, ib('content_copy', 'Copy picture', notice, {cls: 'sm'}), ib(long ? 'gif_box' : 'edit', long ? 'Make a GIF' : 'Edit', notice, {cls: 'sm'}), ib('folder', 'Show in folder', notice, {cls: 'sm'})), el('button', {type: 'button', class: 'x', 'aria-label': 'Dismiss', onclick: leave}, ring, el('span', {style: {position: 'absolute', inset: 0, display: 'grid', placeItems: 'center'}}, icon('close'))));
+    t.style.right = (float || !open ? TOOLS : TOOLS + widthOf()) + 14 + 'px';
+    row.append(t); anim(t, {opacity: [0, 1], transform: ['scale(1.6) translate(-40px, -80px)', 'none']}, {duration: 520, easing: EASE.spring});
+    ring.querySelector('circle').animate({strokeDashoffset: [0, 76]}, {duration: 7000, fill: 'forwards'});
+    t.t = setTimeout(leave, 7000); snack(said, {ms: 2200});
+  }
+  const recTime = () => { const s = Math.floor((Date.now() - rec.at) / 1000); return `${Math.floor(s / 60)}:${pad(s % 60)}`; };
+  function startRec() {
+    rec = {at: Date.now(), stop: every(500, () => { timer.lastChild.textContent = recTime(); })};
+    timer.lastChild.textContent = '0:00'; timer.hidden = false; anim(timer, {opacity: [0, 1], transform: ['scale(.6)', 'none']}, 300);
+    recBtn.classList.add('rec'); recBtn.setAttribute('aria-label', 'Stop recording'); recBtn.title = 'Stop recording';
+  }
+  function endRec() { rec?.stop(); rec = null; timer.hidden = true; recBtn.classList.remove('rec'); recBtn.setAttribute('aria-label', 'Record'); recBtn.title = 'Record'; }
+  function stopRec() { const long = recTime(); endRec(); shot('Recording saved', long); }
+
+  // The sheet
+  const keys = TAB_ORDER.filter(k => tabs[k]), hint = el('div', {class: 'b-s dim cut'}), host = el('div', {class: 'host tab-host'}), ind = el('span', {class: 'ind'});
+  const tabBtns = Object.fromEntries(keys.map(k => [k, el('button', {type: 'button', role: 'tab', 'aria-label': tabs[k].label, title: tabs[k].label, onclick: () => show(k), onkeydown: e => {
+    const m = {ArrowRight: 1, ArrowLeft: -1}[e.key]; if (m) { const n = keys[(keys.indexOf(k) + m + keys.length) % keys.length]; show(n); tabBtns[n].focus(); }
+  }}, icon(tabs[k].icon), el('span', {class: 'lb'}, tabs[k].label))]));
+  const strip2 = el('div', {class: 'tabs', role: 'tablist', 'aria-label': 'Quick actions tabs'}, ind, Object.values(tabBtns));
+  const grab = el('div', {class: 'sheet-drag', role: 'separator', tabindex: 0, 'aria-label': 'Resize the side panel', 'aria-orientation': 'vertical', onkeydown: e => { const m = {ArrowLeft: 16, ArrowRight: -16}[e.key]; if (m) { e.preventDefault(); setSheet(widthOf() + m); } }});
+  const inner = el('div', {class: 'sheet-in'}, grab, el('div', {class: 'sheet-head'}, el('div', {class: 'col grow'}, el('div', {class: 'ttl'}, 'Quick actions'), hint),
+    ib('more_vert', 'More quick actions', e => menu(e.currentTarget, [{label: 'Manage actions…', icon: 'edit', on: () => { wm.front('main'); go('actions'); }}])), ib('close', 'Close quick actions', () => close())), strip2, host);
+  const panel = el('aside', {class: 'sheet', 'aria-label': 'Quick actions'}, inner);
+  const widthOf = () => widths[tab] || tabs[tab].width;
+  const placeInd = () => { const b = tabBtns[tab]; ind.style.width = b.offsetWidth + 'px'; ind.style.transform = `translateX(${b.offsetLeft}px)`; };
+  function setSheet(w) {
+    const win = row.clientWidth;
+    widths[tab] = clamp(w, tabs[tab].width, Math.max(tabs[tab].width, win - TOOLS - 160));
+    panel.style.setProperty('--sw', widthOf() + 'px'); base = win - widthOf();
+  }
+  grab.addEventListener('pointerdown', e => {
+    const x = e.clientX, w = panel.offsetWidth; grab.setPointerCapture(e.pointerId); panel.classList.add('drag');
+    const mv = m => setSheet(w + x - m.clientX), up = () => { panel.classList.remove('drag'); grab.removeEventListener('pointermove', mv); };
+    grab.addEventListener('pointermove', mv); grab.addEventListener('pointerup', up, {once: true}); grab.addEventListener('pointercancel', up, {once: true});
+  });
+  /** Decides between a panel beside the phone and one over it, then sizes the window for it. */
+  function size(quick) {
+    const most = wm.single() ? desk.clientWidth : desk.clientWidth - 16;
+    const want = base + (open ? widthOf() : 0), room = Math.min(want, most) - TOOLS - widthOf();
+    const f = room < 150;
+    if (f !== float) { float = f; panel.classList.toggle('float', f); }
+    panel.style.setProperty('--sw', widthOf() + 'px');
+    if (!wm.single()) wm.resize(wid, float ? Math.max(base, 344) : want, wm.get(wid).want.h, quick);
+  }
+  function show(k, arg) {
+    const was = tab, fresh = !builtTabs[k];
+    tab = k;
+    const b = fresh ? (builtTabs[k] = tabs[k].build(ph, ctx)) : builtTabs[k];
+    b.node.classList.add('tab');
+    for (const x of keys) { tabBtns[x].setAttribute('aria-selected', String(x === k)); tabBtns[x].tabIndex = x === k ? 0 : -1; }
+    hint.textContent = tabs[k].hint;
+    if (!open) { host.replaceChildren(b.node); host._cur = b.node; b.node.inert = false; b.node.classList.remove('leaving'); b.node.removeAttribute('aria-hidden'); }
+    else if (was !== k) swap(host, b.node, 'x', keys.indexOf(k) > keys.indexOf(was) ? 1 : -1, 40);
+    if (was !== k && open) builtTabs[was]?.hidden?.();
+    if (!open) { open = true; sheetSeen = true; size(); panel.offsetWidth; panel.classList.add('open'); bolt.classList.add('act'); dropHint(); }
+    else size();
+    placeInd(); b.shown?.(arg);
+  }
+  function close() {
+    if (!open) return;
+    open = false; panel.classList.remove('open'); bolt.classList.remove('act'); builtTabs[tab]?.hidden?.();
+    if (float) { if (panel.contains(document.activeElement)) bolt.focus(); } else size();
+  }
+  const ctx = {width: () => panel.offsetWidth, showTab: show, overlay: v.over, view: v, screenshot: shot, el: panel,
+    /** Lets the phone be seen again when the panel covers it. */
+    reveal() { if (float && open) close(); },
+    live(k, on) { const b = tabBtns[k]; if (!b) return; const n = b.querySelector('.live'); if (on && !n) { const l = el('span', {class: 'live'}); b.append(l); anim(l, {transform: ['scale(0)', 'none']}, {duration: 400, easing: EASE.spring}); } else if (!on) n?.remove(); }};
+
+  const row = el('div', {class: 'mir-row'}, stage, tools, panel, flash);
+  const codec = d.options['video-codec'] || 'h264';
+  const node = el('div', {class: 'mir', onkeydown: e => { if (e.key === 'Escape' && open && float && !e.defaultPrevented) close(); }}, row, el('div', {class: 'mir-foot'}, el('span', null, `${d.size[0]} × ${d.size[1]} shown at ${d.options['max-size'] || 'full'}${d.options['max-size'] ? ' max' : ' size'}`), el('span', null, `${codec.toUpperCase().replace('H26', 'H.26')} · ${d.options['video-bit-rate'] || '8M'}bps`.replace('Mbps', ' Mbps')), fps));
+  const hintNode = !sheetSeen && el('div', {class: 'bolt-hint'}, 'More tools in here');
+  const dropHint = () => { if (hintNode && hintNode.isConnected) ended(anim(hintNode, {opacity: [1, 0]}, 160), () => hintNode.remove()); };
+
+  const n = wm.ids().length - 1, mainWin = wm.get('main'), h = Math.min(720, desk.clientHeight - 48);
+  base = Math.round((h - 66) * d.size[0] / d.size[1]) + TOOLS + 40;
+  const win = wm.open({id: wid, title: d.name, icon: d.size[0] > 1500 ? 'tablet_android' : 'phone_android', node, w: base, h, x: mainWin.x + mainWin.w + 24 + n * 40, y: 24 + n * 28, from, bar: strip, sub: el('span', {class: 'facts'}, `Android ${d.android} · ${linkName(d)}`),
+    onSize: w => { base = w.want.w - (open && !float ? widthOf() : 0); size(true); },
+    onClose() { endRec(); runAll(off); Object.values(builtTabs).forEach(t => t.destroy?.()); v.destroy(); ro.disconnect(); }});
+  const ro = new ResizeObserver(() => { layout(); if (open) { placeInd(); if (wm.single() || float) { const r = row.clientWidth - TOOLS - widthOf() < 150; if (r !== float) size(true); } } });
+  ro.observe(stage); ro.observe(row); layout();
+  if (hintNode) { row.append(hintNode); const p = () => { hintNode.style.top = bolt.offsetTop - tools.scrollTop + 3 + 'px'; }; p(); hintNode.t = setTimeout(dropHint, 12000); }
+  off.push(every(1500, () => { fps.textContent = (59 + Math.random()).toFixed(1) + ' fps'; }));
+  win.showTab = (k, arg) => { wm.front(wid); show(k, arg); };
+  demo.mirrors = demo.mirrors || {}; demo.mirrors[id] = win;
+  return win;
+}
+
+/* ----- Actions tab ----- */
+tabs.actions = {label: 'Actions', icon: 'bolt', hint: 'Runs adb shell on this device', width: 280, build(ph, ctx) {
+  const off = [], sync = [];
+  const tile = ({ic, title, line, on, cls = '', mark}) => { const st = el('small'), n = el('button', {type: 'button', class: 'tile hov ' + cls, onclick: () => on(n)}, icon(ic), el('span', null, title), st, mark && icon('play_arrow', 'mk')); n.line = t => { if (st.textContent !== t) { st.textContent = t; anim(st, {opacity: [0, .8]}, 200); } st.hidden = !t; }; n.line(line || ''); return n; };
+  const toggle = (key, ic, title) => { const n = tile({ic, title, on: async () => { n.line('…'); await sleep(180); ph.set({[key]: !ph.state[key]}); }}); sync.push(() => { n.setAttribute('aria-pressed', String(!!ph.state[key])); n.line(ph.state[key] ? 'On' : 'Off'); }); return n; };
+  const builtIn = el('div', {class: 'tiles'}, toggle('dark', 'dark_mode', 'Dark mode'), toggle('wifi', 'wifi', 'Wi-Fi'), toggle('airplane', 'airplanemode_active', 'Airplane mode'), toggle('showTaps', 'touch_app', 'Show taps'), toggle('autoRotate', 'screen_rotation', 'Auto-rotate'),
+    tile({ic: 'developer_mode', title: 'Developer options', line: 'Open', on: () => { ph.openApp('settings', 'shell'); ctx.reveal(); }}), tile({ic: 'bug_report@o', title: 'Bug report', line: 'Take one', on: notice}), tile({ic: 'timeline', title: 'Record trace', line: 'Record one', on: notice}),
+    tile({ic: 'restart_alt', title: 'Reboot', line: 'Asks first', cls: 'red', on: n => dialog(n, 'Reboot device?', 'Mirroring stops until the device is back.', [{label: 'Cancel'}, {label: 'Reboot', kind: 'danger-text text', on: () => { ctx.reveal(); ph.reboot(); }}])}));
+  const mine = el('div', {class: 'tiles'}), add = tile({ic: 'add', title: 'New action', cls: 'new', on: () => { wm.front('main'); go('actions'); }});
+  const draw = () => {
+    keyed(mine, [...CUSTOM_ACTIONS, {id: '+'}], a => a.id, a => {
+      if (a.id === '+') return add;
+      const n = tile({ic: a.icon, title: a.name, mark: a.kind === 'once', on: async () => {
+        if (n.busy) return; n.busy = true; n.line('Running…'); const out = await runAction(ph, a); n.busy = false;
+        if (a.kind === 'once') { n.line('Done'); snack(`${a.name}: ${out.split('\n')[0]}`, {ms: 2500}); setTimeout(() => n.line('Tap to run'), 1500); ctx.reveal(); } sync2();
+      }});
+      return n;
+    }, (n, a) => { if (a.id === '+') return; n.children[1].textContent = a.name; if (a.kind === 'toggle') { n.setAttribute('aria-pressed', String(!!ph.toggles[a.id])); n.line(ph.toggles[a.id] ? 'On' : 'Off'); } else if (!n.busy) n.line('Tap to run'); });
+  };
+  const sync2 = () => { sync.forEach(f => f()); draw(); };
+  off.push(ph.on('state', sync2)); actionsChanged.add(draw); off.push(() => actionsChanged.delete(draw));
+  const node = el('div', null, el('div', {class: 'scroll col', style: {padding: '0 14px 16px', gap: '6px', flex: 1, minHeight: 0}}, el('div', {class: 'tiles-h'}, 'Built in'), builtIn, el('div', {class: 'tiles-h'}, 'Your actions'), mine));
+  sync2();
+  return {node, destroy: () => runAll(off)};
+}};
+
+/* ----- Apps tab ----- */
+tabs.apps = {label: 'Apps', icon: 'apps', hint: 'Runs adb shell on this device', width: 480, build(ph, ctx) {
+  let q = '', filter = 'All', sel = null;
+  const off = [], grid = el('div', {class: 'app-grid'}), none = el('div', {hidden: true}, empty('search_off', 'No apps match', 'Search checks app names and package names.'));
+  const count = el('span', {class: 'badge pri'}), fchip = el('button', {type: 'button', class: 'chip on', onclick: e => menu(e.currentTarget, ['All', 'User', 'System', 'Running'].map(f => ({label: f, sel: f === filter, on: () => { filter = f; draw(); }})))}, el('span'), count, icon('arrow_drop_down'));
+  const reload = ib('refresh', 'Reload app list', async e => { const b = e.currentTarget; anim(b.firstChild, {transform: ['none', 'rotate(360deg)']}, 700); anim(grid, {opacity: [1, .3, 1]}, 700); });
+  const body = el('div', {class: 'scroll grow', style: {minHeight: 0}}, grid, none), node = el('div', {class: 'pad'}, field({icon: 'search', placeholder: 'Search apps or packages', cls: 'pill', clear: true, on: v => { q = v; draw(); }}), el('div', {class: 'rowx'}, fchip, el('span', {class: 'grow'}), reload), body);
+  const ic = a => el('span', {class: 'app-ic', style: {background: a.color}}, icon(a.icon));
+  const isOn = a => !!a.id && ph.state.running.has(a.id);
+  let det = null;
+  function draw() {
+    const l = ph.apps().filter(a => (filter === 'All' || (filter === 'System' ? a.system : filter === 'User' ? !a.system : isOn(a))) && (a.label + ' ' + a.pkg).toLowerCase().includes(q.trim().toLowerCase()));
+    fchip.firstChild.textContent = filter; count.textContent = l.length; none.hidden = l.length > 0;
+    keyed(grid, l, a => a.pkg, a => el('button', {type: 'button', class: 'app-card hov', onclick: () => pick(sel === a.pkg ? null : a), oncontextmenu: e => { e.preventDefault(); menu({x: e.clientX, y: e.clientY}, [{label: 'Launch', icon: 'play_arrow', on: () => launch(a)}, {label: 'Force stop', icon: 'stop', on: () => stop(a)}, {label: 'Show in Logcat', icon: 'list_alt', on: () => logcat(a)}, {label: 'Copy package name', icon: 'content_copy', on: () => copy(a.pkg)}, {label: 'Save APK to Downloads', icon: 'download'}, {label: 'Uninstall…', icon: 'delete', danger: true}]); }},
+      ic(a), el('span', {class: 'cut'}, a.label), el('span', {class: 'mono dim cut'}, a.pkg), el('span', {class: 'mono pri cut'}, `v${a.version} · ${a.code}`), el('span', {class: 'badge'})),
+      (n, a) => { n.classList.toggle('sel', a.pkg === sel); const b = n.lastChild, t = isOn(a) ? 'Running' : a.system ? 'SYS' : ''; b.textContent = t; b.hidden = !t; b.classList.toggle('good', isOn(a)); });
+    det?.sync();
+  }
+  const launch = a => { if (!a.id) return notice(); ph.openApp(a.id, 'shell'); snack(`Launched ${a.label}`, {ms: 1800}); ctx.reveal(); };
+  const stop = a => { if (a.id) ph.stopApp(a.id); snack(`Force stopped ${a.label}`, {ms: 1800}); };
+  const logcat = a => tabs.logcat ? ctx.showTab('logcat', a.pkg) : notice();
+  function pick(a) {
+    const old = det; det = null; sel = a?.pkg || null;
+    if (old) { old.inert = true; ended(anim(old, {transform: ['none', 'translateY(100%)'], opacity: [1, 0]}, {duration: 200, easing: EASE.accel, fill: 'forwards'}), () => old.remove()); if (a) { old.style.position = 'absolute'; old.style.inset = 'auto 14px 14px'; } }
+    if (a) {
+      const st = el('div'), box = (k, v, mono) => el('div', null, el('small', null, k), mono ? el('span', {class: 'mono'}, v) : v), stopB = btn('Force stop', {kind: 'tonal', icon: 'stop', on: () => stop(a)});
+      det = el('div', {class: 'app-det scroll'}, el('div', {class: 'rowx g12'}, ic(a), el('div', {class: 'col grow'}, el('b', {class: 't-m cut'}, a.label), el('span', {class: 'mono dim cut', style: {fontSize: '12px'}}, a.pkg)), ib('close', 'Close app options', () => pick(null))),
+        el('div', {class: 'infos'}, box('Version name', a.version), box('Version code', a.code, true), el('div', null, el('small', null, 'State'), st)),
+        el('div', {class: 'acts4'}, btn('Launch', {icon: 'play_arrow', on: () => launch(a)}), stopB, btn('Copy package', {kind: 'tonal', icon: 'content_copy', on: () => copy(a.pkg)}), btn('Show in Logcat', {kind: 'tonal', icon: 'list_alt', on: () => logcat(a)}), btn('Save APK', {kind: 'tonal', icon: 'download', on: notice}), btn('Uninstall', {kind: 'tonal danger-text', icon: 'delete', on: notice})));
+      det.sync = () => { st.textContent = isOn(a) ? 'Running' : 'Not running'; stopB.disabled = !isOn(a); }; det.sync();
+      node.append(det); anim(det, {transform: ['translateY(100%)', 'none']}, {duration: 460, easing: EASE.emph});
+    }
+    draw();
+  }
+  off.push(ph.on('app', draw), ph.on('state', draw));
+  draw();
+  return {node, destroy: () => runAll(off)};
+}};
+
+/* ----- Shell tab ----- */
+tabs.shell = {label: 'Shell', icon: 'terminal', hint: 'Runs adb shell on this device', width: 400, build(ph) {
+  const past = []; let at = 0, q = '';
+  const out = el('div', {class: 'sh-out scroll', tabindex: 0, 'aria-label': 'Command output', 'aria-live': 'polite'}), lines = [];
+  const start = el('div', {class: 'dim'}, 'Type a command, or pick one below. Try help.');
+  out.append(start);
+  const draw = l => { l.n.hidden = !!q && !l.text.toLowerCase().includes(q.toLowerCase()); };
+  const print = (text, cls = '') => { start.remove(); for (const t of text.split('\n')) { const n = el('div', {class: cls}, t || '\u00a0'), l = {n, text: t}; lines.push(l); draw(l); out.append(n); anim(n, {opacity: [0, 1], transform: ['translateY(6px)', 'none']}, 200); } while (lines.length > 500) lines.shift().n.remove(); out.scrollTop = out.scrollHeight; };
+  async function run(c) {
+    c = c.trim(); if (!c) return;
+    past.push(c); at = past.length; input.input.value = ''; print('$ ' + c, 'cmd'); await sleep(120);
+    if (c === 'clear') return wipe();
+    const r = shell(ph, c); if (r == null) print(UNKNOWN + ' Try help.', 'bad'); else if (r) print(r);
+  }
+  const wipe = () => { lines.splice(0).forEach(l => l.n.remove()); out.append(start); };
+  const input = field({placeholder: 'Type an adb shell command', mono: true, cls: 'grow', enter: run});
+  input.input.addEventListener('keydown', e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); at = clamp(at + (e.key === 'ArrowUp' ? -1 : 1), 0, past.length); input.input.value = past[at] || ''; } });
+  const node = el('div', {class: 'pad'}, el('div', {class: 'rowx g4'}, field({icon: 'search', placeholder: 'Filter output', cls: 'grow', clear: true, on: v => { q = v; lines.forEach(draw); }}), ib('content_copy', 'Copy output', () => copy(lines.map(l => l.text).join('\n'))), ib('delete_sweep', 'Clear output', wipe)), out,
+    el('div', {class: 'rowx wrapx g8'}, ['help', 'dumpsys battery', 'pm list packages', 'cmd uimode night yes', 'ls /sdcard/Download'].map(c => chip(c, {on: () => run(c)}))), el('div', {class: 'rowx g8'}, input, btn('Run', {on: () => run(input.input.value)})));
+  return {node};
+}};
 </script>
 <!--NEXT-->
 <script>

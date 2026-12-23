@@ -15,6 +15,7 @@ const eq = (got, want, what = 'value') => {
 };
 const ok = (cond, what) => { if (!cond) throw new Error(what); };
 const cssVar = (p, name) => p.evaluate(n => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
+const has = (text, part) => ok(String(text).includes(part), `expected "${part}" in: ${String(text).slice(0, 300)}`);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 /** Polls until fn (run in the page) is truthy. */
 const until = (p, fn, arg, what) => p.waitForFunction(fn, arg, { timeout: 6000 }).catch(() => { throw new Error('never happened: ' + (what || fn)); });
@@ -222,6 +223,79 @@ check('no network, no shop', async p => {
   await p.locator('.ph [data-ui="Try again"]').click();
   await p.locator('.ph [data-ui="Trail backpack"]').waitFor();
 });
+
+// ---- Mirror window and its sheet
+
+/** Opens a sheet tab in the first mirror window. */
+const sheet = async (p, name) => {
+  const m = p.locator('[data-win^="mirror-"]').first();
+  if (!await m.locator('.sheet.open').count()) await m.getByRole('button', { name: 'Quick actions', exact: true }).click();
+  await m.getByRole('tab', { name }).click();
+  await wait(700);
+  return m.locator('.sheet');
+};
+
+check('one window per phone', async p => {
+  await p.getByRole('button', { name: 'Mirror', exact: true }).evaluate(b => { for (let i = 0; i < 5; i++) b.click(); });
+  await wait(800);
+  eq(await p.locator('[data-win^="mirror-"]').count(), 1);
+});
+
+check('sheet grows the window, phone keeps its size', async p => {
+  await mirror(p);
+  const ph = p.locator('.stage .ph'), a = await ph.boundingBox(), w = (await p.locator('[data-win^="mirror-"]').boundingBox()).width;
+  await sheet(p, 'Actions');
+  const b = await ph.boundingBox(), w2 = (await p.locator('[data-win^="mirror-"]').boundingBox()).width;
+  ok(Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1, `phone ${a.width}x${a.height} to ${b.width}x${b.height}`);
+  ok(w2 > w + 200, 'the window grew');
+  await p.getByRole('button', { name: 'Close quick actions' }).click(); await wait(800);
+  ok(Math.abs((await p.locator('[data-win^="mirror-"]').boundingBox()).width - w) <= 1, 'and went back');
+});
+
+check('dark mode tile changes the phone', async p => {
+  await mirror(p);
+  await p.locator('.ph [data-ui="Notes"]').click();
+  const bg = () => p.evaluate(() => getComputedStyle(document.querySelector('.stage .ph-screen')).backgroundColor);
+  await wait(600);
+  const before = await bg(), s = await sheet(p, 'Actions');
+  await s.getByRole('button', { name: /Dark mode/ }).click(); await wait(400);
+  eq(await p.evaluate(() => demo.phone('pixel').state.dark), true);
+  ok(await bg() !== before, 'the screen went dark');
+});
+
+check('launch from Apps opens on the phone', async p => {
+  await mirror(p);
+  const s = await sheet(p, 'Apps');
+  await s.locator('.app-card', { hasText: 'Shop' }).click();
+  await s.getByRole('button', { name: 'Launch' }).click();
+  eq(await p.evaluate(() => demo.phone('pixel').state.app), 'shop');
+});
+
+check('shell answers known and unknown commands', async p => {
+  await mirror(p);
+  const s = await sheet(p, 'Shell'), run = async c => { await s.getByPlaceholder('Type an adb shell command').fill(c); await s.getByPlaceholder('Type an adb shell command').press('Enter'); await wait(400); };
+  await run('dumpsys battery'); has(await s.locator('.sh-out').innerText(), 'level: ');
+  await run('foo'); has(await s.locator('.sh-out').innerText(), "The demo doesn't know this command.");
+  await run('<b>hi</b>'); has(await s.locator('.sh-out').innerText(), '<b>hi</b>');
+});
+
+check('closing mid-recording is clean', async p => {
+  await mirror(p);
+  await p.getByRole('button', { name: 'Record', exact: true }).click();
+  await p.getByRole('button', { name: 'Stop recording' }).waitFor();
+  await p.getByRole('button', { name: 'Close Pixel 9 Pro' }).click(); await wait(500);
+  await p.getByRole('button', { name: 'Mirror', exact: true }).click(); await wait(900);
+  eq(await p.getByRole('button', { name: 'Stop recording' }).count(), 0);
+  await p.getByRole('button', { name: 'Record', exact: true }).waitFor();
+});
+
+check('the sheet covers the phone in a narrow window', async p => {
+  await mirror(p, /Pixel 9 Pro/);
+  const s = await sheet(p, 'Apps'), b = await s.boundingBox();
+  ok(b.x >= -1 && b.x + b.width <= 391, 'inside the window');
+  await p.keyboard.press('Escape'); await wait(700);
+  eq(await p.locator('.sheet.open').count(), 0);
+}, { width: 390, height: 800 });
 
 // ---- runner
 
