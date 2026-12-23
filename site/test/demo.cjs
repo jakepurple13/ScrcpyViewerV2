@@ -451,12 +451,93 @@ check('tree and phone outline agree', async p => {
   for (const k of ['x', 'y', 'width', 'height']) ok(Math.abs(a[k] - b[k]) <= 1, `${k}: ${a[k]} and ${b[k]}`);
 });
 
+// ---- The other main screens
+
+const rail = async (p, k) => { await p.locator(`.rail [data-go=${k}]`).click(); await wait(600); return p.locator(`.screen[data-screen=${k}]`); };
+
+check('rail matches the app', async p => {
+  eq((await p.locator('.rail .lb').allInnerTexts()).join(), 'Devices,Presets,Actions,Many,Agents,Reports,Traces,Repros,Settings');
+});
+
+check('delete a preset and undo', async p => {
+  const s = await rail(p, 'presets'), names = async () => (await s.locator('.ld-list .row').allInnerTexts()).map(t => t.split('\n')[0]).join();
+  const before = await names();
+  await s.locator('.ld-list .row').nth(1).click(); await wait(400);
+  await s.getByRole('button', { name: 'Delete' }).click(); await wait(500);
+  eq((await names()).split(',').length, 2);
+  await p.getByRole('button', { name: 'Undo' }).click(); await wait(500);
+  eq(await names(), before);
+});
+
+check('run on many groups equal answers', async p => {
+  const s = await rail(p, 'many');
+  await s.getByRole('textbox', { name: 'Command' }).fill('getprop ro.build.version.sdk');
+  await s.getByRole('button', { name: /Run on 2/ }).click(); await wait(1800);
+  const t = await s.locator('.console').innerText(); has(t, '36'); has(t, '35');
+  eq(await s.locator('.console .ans').count(), 2);
+  await s.getByRole('textbox', { name: 'Command' }).fill('getprop ro.product.cpu.abi');
+  await s.getByRole('button', { name: /Run on 2/ }).click(); await wait(1800);
+  await s.getByRole('button', { name: 'Group' }).click(); await wait(400);
+  eq(await s.locator('.console .ans').count(), 1);
+});
+
+check('a saved action reaches the mirror window', async p => {
+  const s = await rail(p, 'actions');
+  await s.getByRole('button', { name: 'New action' }).click(); await wait(400);
+  await s.getByRole('textbox', { name: 'Name' }).fill('Go <i>home</i>');
+  await s.getByRole('textbox', { name: 'Command' }).fill('input keyevent home');
+  await s.getByRole('button', { name: 'Save' }).click(); await wait(300);
+  await rail(p, 'devices'); await mirror(p);
+  await (await sheet(p, 'Actions')).getByText('Go <i>home</i>').waitFor();
+});
+
+check('style and palette change the whole demo', async p => {
+  await mirror(p);
+  await p.evaluate(() => demo.wm.front('main'));
+  const s = await rail(p, 'settings');
+  const vars = () => p.evaluate(() => [...document.querySelectorAll('.win')].map(w => getComputedStyle(w).borderRadius + getComputedStyle(w).getPropertyValue('--primary')));
+  const a = await vars();
+  await s.getByRole('button', { name: 'Ocean' }).click(); await wait(800);
+  const b = await vars(); eq(b.length, 2); ok(a[0] !== b[0] && a[1] !== b[1], 'both windows took the palette');
+  await s.getByRole('button', { name: 'Retro 95' }).click(); await wait(800);
+  ok((await vars()).every(v => v.startsWith('0px')), 'square corners: ' + await vars());
+});
+
+check('every settings section opens and search finds rows', async p => {
+  const s = await rail(p, 'settings');
+  for (const n of ['Mirroring', 'adb', 'Network capture', 'AI', 'Tools', 'Repro', 'Updates', 'Privacy', 'Help', 'Appearance']) { await s.locator('.set-nav').getByRole('button', { name: n, exact: true }).click(); await wait(350); has(await s.locator('.set-page:not(.leaving) h2').innerText(), n); }
+  await s.getByPlaceholder('Search').fill('quic'); await wait(400);
+  await s.getByText('Block QUIC').waitFor();
+});
+
+check('every screen opens from the rail at 400 px', async p => {
+  for (const k of ['presets', 'actions', 'many', 'agents', 'reports', 'traces', 'repros', 'settings', 'devices']) {
+    const s = await rail(p, k), b = await s.boundingBox(); ok(b.width > 300 && b.x + b.width <= 401, k + ' fits');
+    ok(await s.evaluate(n => n.scrollWidth <= n.clientWidth + 1), k + ' does not scroll sideways');
+  }
+}, { width: 400, height: 800 });
+
+check('settings rows show their controls in full at every width', async p => {
+  for (const [w, h] of [[360, 740], [700, 800], [1440, 900]]) {
+    await p.setViewportSize({ width: w, height: h }); const s = await rail(p, 'settings');
+    for (const n of ['Appearance', 'Mirroring', 'AI', 'Repro']) {
+      await s.locator('.set-nav').getByRole('button', { name: n, exact: true }).click(); await wait(500);
+      const bad = await s.evaluate(n => [...n.querySelectorAll('.set-page:not(.leaving) .srow')].flatMap(r => { const b = r.getBoundingClientRect(); return [...r.querySelectorAll('button')].filter(x => { const q = x.getBoundingClientRect(); return q.right > b.right + 1 || q.bottom > b.bottom + 1 || x.scrollWidth > x.clientWidth + 1; }).map(x => x.getAttribute('aria-label') || x.textContent); }));
+      eq(bad.join(), '', `${n} at ${w}`);
+    }
+  }
+});
+
+check('the demo label is readable on a phone', async p => {
+  ok(await p.locator('.demo-tag').evaluate(n => n.scrollWidth <= n.clientWidth), 'not cut off');
+}, { width: 360, height: 740 });
+
 // ---- runner
 
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome' });
   let failed = 0;
-  for (const { name, fn, opts } of checks.filter(c => c.name.includes(filter))) {
+  const run = async ({ name, fn, opts }) => {
     const { width = 1440, height = 900, ...ctx } = opts;
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: 'light', ...ctx });
     const p = await context.newPage();
@@ -478,7 +559,9 @@ check('tree and phone outline agree', async p => {
       if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/fail-${name.replace(/\W+/g, '-')}.png` }).catch(() => {});
     }
     await context.close();
-  }
+  };
+  const todo = checks.filter(c => c.name.includes(filter));
+  await Promise.all([1, 2, 3, 4].map(async () => { while (todo.length) await run(todo.shift()); }));
   await browser.close();
   console.log(failed ? `${failed} failed` : 'all passed');
   process.exit(failed ? 1 : 0);
