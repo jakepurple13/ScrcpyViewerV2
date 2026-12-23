@@ -43,3 +43,8 @@ kotlin {
         }
     }
 }
+
+// WebMirrorBytesTest reads it: without this, a changed file would reuse the cached test result.
+tasks.withType<Test>().configureEach {
+    inputs.file(rootProject.file("site/try/test/control-bytes.json")).withPathSensitivity(PathSensitivity.RELATIVE)
+}
