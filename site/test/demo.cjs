@@ -67,6 +67,90 @@ check('the main page links to the demo', async p => {
   await p.getByText('Demo with made-up data').waitFor();
 });
 
+// ---- Main window and Devices
+
+const openAdvanced = async p => {
+  await p.getByRole('button', { name: /Advanced options/ }).click();
+  await p.getByPlaceholder(/Search \d+ options/).waitFor();
+};
+
+check('rail switches screens under fast clicks', async p => {
+  const items = p.locator('.rail button');
+  const n = await items.count();
+  ok(n >= 1, 'the rail has items');
+  for (let round = 0; round < 3; round++) for (let i = 0; i < n; i++) await items.nth(i).click({ noWaitAfter: true });
+  await wait(1000);
+  eq(await p.locator('.screen').count(), 1, 'screens in the page');
+  eq(await p.locator('.screen').getAttribute('data-screen'), await items.nth(n - 1).getAttribute('data-go'));
+  eq(await p.locator('.rail [aria-current="page"]').count(), 1);
+});
+
+check('options update the command', async p => {
+  await openAdvanced(p);
+  const cmd = p.locator('.command');
+  const box = p.getByRole('checkbox', { name: 'Turn screen off' });
+  ok(!(await cmd.textContent()).includes('--turn-screen-off'), 'starts without the option');
+  await box.click();
+  await until(p, () => document.querySelector('.command').textContent.includes('--turn-screen-off'));
+  await box.click();
+  await until(p, () => !document.querySelector('.command').textContent.includes('--turn-screen-off'));
+  await p.getByPlaceholder(/Search \d+ options/).fill('codec');
+  await until(p, () => [...document.querySelectorAll('.opt')].filter(o => o.offsetParent).every(o => /codec/i.test(o.textContent)));
+});
+
+check('a preset fills the options', async p => {
+  await p.getByRole('button', { name: 'Choose preset' }).click();
+  await p.getByRole('menuitem', { name: 'Screen recording' }).click();
+  await until(p, () => /--max-fps=60/.test(document.querySelector('.ld-detail').textContent));
+});
+
+check('emulator boots through its stages', async p => {
+  const row = p.locator('.emu').first();
+  await row.getByRole('button', { name: 'Start' }).click();
+  for (const stage of ['Starting emulator…', 'Waiting for adb…', 'Booting Android…']) await row.getByText(stage).waitFor();
+  await row.getByText('Running').waitFor();
+  await p.locator('.dev', { hasText: 'emulator-5554' }).waitFor();
+  await row.getByRole('button', { name: 'Stop' }).click();
+  await until(p, () => !document.querySelector('.dev-list').textContent.includes('emulator-5554'));
+});
+
+check('windows stay reachable after resizes', async p => {
+  await p.getByRole('button', { name: 'Mirror', exact: true }).click();
+  await p.locator('.win').nth(1).waitFor();
+  for (const w of [600, 1000, 400, 1440]) {
+    await p.setViewportSize({ width: w, height: 800 });
+    await wait(700);
+    const single = w < 900;
+    eq(await p.locator('.switcher').isVisible(), single, `switcher at ${w}`);
+    if (single) {
+      eq(await p.locator('.switcher button').count(), 2);
+      for (const i of [0, 1]) { await p.locator('.switcher button').nth(i).click(); await wait(500); eq(await p.locator('.win:visible').count(), 1, `one window at ${w}`); }
+    } else {
+      const bars = await p.locator('.win .titlebar').evaluateAll(ns => ns.map(n => n.getBoundingClientRect().toJSON()));
+      eq(bars.length, 2);
+      bars.forEach(b => ok(b.left < w - 60 && b.right > 60 && b.top >= 56 && b.top < 760, `title bar reachable at ${w}: ${JSON.stringify(b)}`));
+    }
+  }
+});
+
+check('a window can be dragged but not lost', async p => {
+  const bar = p.locator('.win .titlebar').first();
+  const b = await bar.boundingBox();
+  await p.mouse.move(b.x + 300, b.y + 10); await p.mouse.down(); await p.mouse.move(4000, 4000, { steps: 4 }); await p.mouse.up();
+  const c = await bar.boundingBox();
+  ok(c.x > b.x, 'moved'); ok(c.x < 1440 - 60 && c.y < 880, 'still reachable');
+});
+
+check('narrow list then detail', async p => {
+  await p.getByRole('button', { name: /Galaxy A15 5G/ }).waitFor();
+  eq(await p.getByRole('button', { name: 'Mirror', exact: true }).isVisible(), false, 'detail hidden at first');
+  await p.getByRole('button', { name: /Galaxy A15 5G/ }).click();
+  await p.getByRole('button', { name: 'Mirror', exact: true }).waitFor();
+  await p.getByRole('button', { name: 'Back to list' }).waitFor();
+  await p.keyboard.press('Escape');
+  await until(p, () => !document.querySelector('.ld').classList.contains('pushed'));
+}, { width: 400, height: 800 });
+
 // ---- runner
 
 (async () => {
