@@ -155,8 +155,7 @@ fun rememberStageMotion(
             }
             if (awaited != null) {
                 // Turned back before a frame of the other shape came: the picture on screen has this shape already.
-                rotation.end()
-                rotation.reshapeWindow(old, frameSize, !reduceMotion)
+                // The window was not asked to turn yet either.
                 rotation.end()
                 return@LaunchedEffect
             }

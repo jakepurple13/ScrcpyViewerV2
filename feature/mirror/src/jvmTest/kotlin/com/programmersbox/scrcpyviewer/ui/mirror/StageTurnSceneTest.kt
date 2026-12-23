@@ -197,11 +197,14 @@ class StageTurnSceneTest {
 
     @Test
     fun `a rotation undone before its first frame leaves the picture alone`() = stage {
+        var asked = 0
+        rotation.reshapeWindow = { _, _, _ -> asked++ }
         state.value = state.value.copy(frameSize = landscape)
         after(48)
         state.value = state.value.copy(frameSize = portrait)
         repeat(10) { assertTrue(after(16).box().near(portraitBox, 1)) }
         assertFalse(rotation.holdsOldFrame)
+        assertEquals(0, asked, "nor is the window asked to turn")
     }
 
     @Test

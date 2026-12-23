@@ -124,6 +124,7 @@ import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -873,11 +874,17 @@ fun MirrorWindow(
         // A device rotation: the stage turns the picture and asks for the window's new shape here, instead of the
         // sizing effect below correcting it a moment later in one jump.
         val rotation = remember { RotationTurn() }
-        // Set (to a mark of its own) while a rotation moves the window: the sizing effect and the live lock wait.
+        // Set (to a mark of its own) while a rotation has the window's size to settle: the sizing effect and the live lock
+        // wait.
         var reshaping by remember { mutableStateOf<Any?>(null) }
+        // True while it moves the window: the quick actions sheet waits, or both would animate the bounds.
+        var turningWindow by remember { mutableStateOf(false) }
         // The last turned frame the rotation is done with (a plain holder): one it left to the sizing effect is that
         // effect's, once the window floats again.
         val rotationDone = remember { arrayOfNulls<IntSize>(1) }
+        val rotationMemory = remember { RotationMemory() }
+        val rotationJob = remember { arrayOfNulls<Job>(1) }
+        val rotationScope = rememberCoroutineScope()
         val currentPlacement by rememberUpdatedState(windowState.placement)
         val currentHeld by rememberUpdatedState(held)
         SideEffect {
@@ -886,46 +893,75 @@ fun MirrorWindow(
                     rotationDone[0] = newFrame
                     return@reshape
                 }
-                lastFrame = newFrame
+                // A turn this one cuts short: it was still waiting for the bounds (so the window has its old shape), or
+                // moving the window.
+                val interrupted = reshaping != null
+                val midTurn = turningWindow
                 val mark = Any()
                 reshaping = mark
-                try {
-                    // The sheet, the arranger or the opening window animates the bounds: after that, on its own.
-                    val busy = pinnedStage != null || currentHeld
-                    if (busy) snapshotFlow { pinnedStage == null && !currentHeld }.first { it }
-                    val arranged = arranger.state.value
-                    val target = reshapeTarget(
-                        handle.bounds, stage,
-                        picture = (zoom ?: 0f).let { IntSize((oldFrame.width * it).roundToInt(), (oldFrame.height * it).roundToInt()) },
-                        oldFrame, newFrame,
-                        workArea = handle.screen()?.workArea ?: java.awt.Rectangle(0, 0, 1280, 800),
-                        density = density.density,
-                        floating = currentPlacement == WindowPlacement.Floating,
-                        held = arranged.keepTiled && arranged.layout != com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeLayout.AsPlaced,
-                        fit = currentFit,
-                        aspectLock = aspectLock,
-                    )
-                    if (target != null) {
+                rotationJob[0]?.cancel()
+                turningWindow = false
+                // On the window's scope: a new size that is no rotation ends the stage's turn, and must not leave the
+                // window halfway.
+                val job = rotationScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        lastFrame = newFrame
+                        if (interrupted && !midTurn) return@launch
+                        // The sheet, the arranger or the opening window animates the bounds: after that, on its own.
+                        val busy = pinnedStage != null || currentHeld
+                        if (busy) snapshotFlow { pinnedStage == null && !currentHeld }.first { it }
+                        val arranged = arranger.state.value
+                        val keepsPlace = arranged.keepTiled && arranged.layout != com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeLayout.AsPlaced
+                        val workArea = handle.screen()?.workArea ?: java.awt.Rectangle(0, 0, 1280, 800)
+                        val now = WindowRest(handle.bounds, stage, zoom, oldFrame)
+                        val floating = currentPlacement == WindowPlacement.Floating
+                        val back = if (floating && !keepsPlace && aspectLock) rotationMemory.back(now, newFrame, midTurn, workArea) else null
+                        val next = back ?: reshapeTarget(
+                            now.bounds, stage,
+                            picture = (zoom ?: 0f).let { IntSize((oldFrame.width * it).roundToInt(), (oldFrame.height * it).roundToInt()) },
+                            oldFrame, newFrame, workArea, density.density, floating, held = keepsPlace, currentFit, aspectLock,
+                        )?.let { WindowRest(it.bounds, it.stage.to, zoom?.let { z -> turnedZoom(z, it.stage.to, newFrame) }, newFrame) }
+                        if (next == null) {
+                            rotationMemory.forget()
+                            return@launch
+                        }
+                        if (back == null) rotationMemory.turned(now, next) else rotationMemory.swap(next)
+                        turningWindow = true
                         appResizes()
                         handle.lockAspect(null) // AppKit would hold the old shape
-                        zoom = zoom?.let { turnedZoom(it, target.stage.to, newFrame) }
+                        zoom = next.zoom
                         if (animateIt) {
-                            if (!busy) rotation.reshape = target.stage
-                            animateWindowBounds(handle, target.bounds, ROTATION_MILLIS, grow = true, screenGeometry, ROTATION_CURVE)
+                            if (!busy) rotation.reshape = StageReshape(stage, next.stage)
+                            val move = launch(start = CoroutineStart.UNDISPATCHED) {
+                                animateWindowBounds(handle, next.bounds, ROTATION_MILLIS, grow = true, screenGeometry, ROTATION_CURVE)
+                            }
+                            // The arranger, or the closing window, takes the bounds over.
+                            val taken = launch {
+                                snapshotFlow { currentHeld }.first { it }
+                                rotationMemory.forget()
+                                move.cancel()
+                            }
+                            move.join()
+                            taken.cancel()
                         } else {
-                            handle.bounds = target.bounds
+                            handle.bounds = next.bounds
                         }
                         // Let the stage take the window's last size: it is the base the next resize is measured from.
                         repeat(2) { withFrameNanos { } }
                         appResizes()
+                    } finally {
+                        // Not when a newer rotation has taken over.
+                        if (reshaping === mark) {
+                            lastStage = stage
+                            lastWindowSize[0] = handle.size
+                            rotationDone[0] = newFrame
+                            turningWindow = false
+                            reshaping = null
+                        }
                     }
-                } finally {
-                    lastStage = stage
-                    lastWindowSize[0] = handle.size
-                    rotationDone[0] = newFrame
-                    // Not when a newer rotation has taken over.
-                    if (reshaping === mark) reshaping = null
                 }
+                rotationJob[0] = job
+                job.join()
             }
         }
         // Initial size from the first frame (fit to the screen), then the aspect ratio lock on every resize.
@@ -1100,17 +1136,18 @@ fun MirrorWindow(
         val sheetGrowth = remember { Animatable(0f) } // window units (dp) the window has grown by
         val sheetFromStage = remember { FloatArray(1) } // dp of the sheet's width the stage gave up (SheetSplit)
         val sheetShift = remember { IntArray(1) } // px the window moved left to keep the sheet on screen
-        // An arranged window's place is its own: closing the sheet must not move it back by a shift from before.
-        LaunchedEffect(arranging.value) { if (arranging.value) sheetShift[0] = 0 }
+        // An arranged window's place is its own, as is a turned one's: closing the sheet must not move it back by a shift
+        // from before.
+        LaunchedEffect(arranging.value, turningWindow) { if (arranging.value || turningWindow) sheetShift[0] = 0 }
         val sheetOpen = state.quickActions.open
         val sheetTab = state.quickActions.tab
         val sheetTarget = sheetWidth(sheetOpen, sheetTab, state.quickActions.widths)
         val lastSheet = remember { SheetRun(false, sheetTab) }
-        LaunchedEffect(sheetOpen, sheetTab, sheetTarget, held) {
-            // While the window grows, shrinks or is arranged its bounds are the animation's: a base taken now would be
+        LaunchedEffect(sheetOpen, sheetTab, sheetTarget, held, turningWindow) {
+            // While the window grows, shrinks, turns or is arranged its bounds are the animation's: a base taken now would be
             // pinned back on every frame below (the window jumped to where it sat before it was placed). Runs again
             // once it ends.
-            if (held) return@LaunchedEffect
+            if (held || turningWindow) return@LaunchedEffect
             // Same open tab as the last run: only its width changed, by the drag bar.
             val resized = sheetOpen && lastSheet.open && lastSheet.tab == sheetTab
             lastSheet.open = sheetOpen
