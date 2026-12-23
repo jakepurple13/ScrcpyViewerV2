@@ -2,8 +2,12 @@ package com.programmersbox.scrcpyviewer.ui.mirror
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Size
@@ -28,6 +32,13 @@ const val ROTATION_FADE_MILLIS = 150
 
 /** The turn's curve (cubic-bezier x1, y1, x2, y2), for the picture and the window alike. */
 val ROTATION_CURVE = floatArrayOf(0.2f, 0f, 0f, 1f)
+
+/** Rotate was pressed: the picture leans this far, and this much smaller, until the phone answers or time is up. */
+private const val LEAN_DEGREES = 3f
+private const val LEAN_SCALE = 0.97f
+private const val LEAN_MILLIS = 180
+private const val LEAN_HOLD_MILLIS = 1000
+private const val LEAN_BACK_MILLIS = 350
 
 private val RotationEasing = CubicBezierEasing(ROTATION_CURVE[0], ROTATION_CURVE[1], ROTATION_CURVE[2], ROTATION_CURVE[3])
 
@@ -129,12 +140,41 @@ class RotationTurn {
     /** The displayed size of the frame [drawn] shows; null before the first (a plain holder). */
     internal var drawnFrame: IntSize? = null
 
+    /** How often Rotate was pressed in this window: each press leans the picture and spins the button's icon. */
+    var presses: Int by mutableIntStateOf(0)
+        private set
+
+    /** Rotate was pressed: the picture leans at once, until the phone answers. */
+    fun pressed() {
+        presses++
+    }
+
+    /** The lean, 0..1, towards [leanDegrees]. */
+    private val lean = Animatable(0f)
+    private var leanDegrees = 0f
+
+    /**
+     * Leans the picture the way the coming turn goes ([flip]: a mirrored display turns the other way), holds, and puts it
+     * back. A turn that starts meanwhile takes over from the lean.
+     */
+    internal suspend fun leanUntilAnswered(flip: Boolean) {
+        val frame = drawnFrame ?: return
+        val quarter = turnStartDegrees(frame, IntSize(frame.height, frame.width), flip) ?: return
+        if (active != null) return
+        leanDegrees = if (quarter > 0f) -LEAN_DEGREES else LEAN_DEGREES
+        lean.animateTo(1f, tween(LEAN_MILLIS, easing = RotationEasing))
+        // The hold is an animation too, so it runs on the frame clock like the rest.
+        animate(0f, 1f, animationSpec = tween(LEAN_HOLD_MILLIS - LEAN_MILLIS, easing = LinearEasing)) { _, _ -> }
+        lean.animateTo(0f, tween(LEAN_BACK_MILLIS, easing = RotationEasing))
+    }
+
     internal val holdsOldFrame: Boolean get() = active?.oldFrame != null
 
     /** Starts [turn] in place of any running one. */
     internal suspend fun begin(turn: ActiveTurn) {
         end()
         clock.snapTo(0f)
+        lean.snapTo(0f) // the turn starts from the picture as the lean left it
         active = turn
     }
 
@@ -152,7 +192,14 @@ class RotationTurn {
      */
     internal fun picture(stage: Size, bounds: Size = stage, imageIn: (Size) -> Size): TurnedPicture {
         val turn = active
-        if (turn == null || turn.fade) return TurnedPicture(imageIn(stage), 0f)
+        if (turn == null || turn.fade) {
+            val image = imageIn(stage)
+            val leaning = lean.value
+            if (turn != null || leaning <= 0f) return TurnedPicture(image, 0f)
+            val degrees = leanDegrees * leaning
+            val scale = minOf(1f + (LEAN_SCALE - 1f) * leaning, turnFitScale(image, bounds, degrees))
+            return TurnedPicture(image * scale, degrees)
+        }
         val eased = RotationEasing.transform((clock.value / ROTATION_MILLIS).coerceIn(0f, 1f))
         val shape = reshape
         // The window can lag the clock: until it is done, its size alone decides.

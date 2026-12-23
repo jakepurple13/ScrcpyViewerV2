@@ -214,6 +214,39 @@ class StageTurnSceneTest {
         assertNotEquals(landscapeBox, late)
     }
 
+    @Test
+    fun `pressing Rotate leans the picture until the phone answers`() = stage {
+        rotation.pressed()
+        val leaning = after(208).box()
+        assertTrue(leaning.width > portraitBox.width, "$leaning")
+        assertTrue(leaning.height <= 400 && leaning.near(portraitBox, 30), "a little, inside the stage: $leaning")
+        rotate(landscape)
+        assertTrue(after(16).box().near(leaning, 40), "the turn starts from the lean")
+        assertTrue(after(560).box().near(landscapeBox, 1))
+        assertTrue(after(1600).box().near(landscapeBox, 1), "and no lean comes back")
+    }
+
+    @Test
+    fun `a phone that does not turn puts the picture back`() = stage {
+        rotation.pressed()
+        after(208)
+        assertTrue(after(1500).box().near(portraitBox, 1))
+    }
+
+    @Test
+    fun `pressing Rotate mid-turn does not lean the turned picture`() = stage {
+        rotate(landscape)
+        after(96)
+        rotation.pressed()
+        assertTrue(after(560).box().near(landscapeBox, 1))
+    }
+
+    @Test
+    fun `reduce motion does not lean`() = stage(reduceMotion = true) {
+        rotation.pressed()
+        repeat(4) { assertTrue(after(48).box().near(portraitBox, 1)) }
+    }
+
     private companion object {
         const val RED = 0xFFFF0000.toInt()
         const val BLUE = 0xFF0000FF.toInt()

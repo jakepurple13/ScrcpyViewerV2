@@ -290,7 +290,7 @@ fun MirrorContent(
                     StageScrim(visible = covered)
                 }
                 // At the row's end edge while the sheet floats; it glides there and back as the placement changes.
-                SideToolbar(state, onAction, screenshotButton, Modifier.glide(toolbarGlide, floating, animate = !reduceMotion))
+                SideToolbar(state, onAction, screenshotButton, Modifier.glide(toolbarGlide, floating, animate = !reduceMotion), rotation.presses)
                 if (floating) {
                     // Drawn over the stage below.
                 } else if (pinnedStageWidth != null) {

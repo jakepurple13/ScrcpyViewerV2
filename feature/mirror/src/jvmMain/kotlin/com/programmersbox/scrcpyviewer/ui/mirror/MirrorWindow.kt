@@ -1196,7 +1196,10 @@ fun MirrorWindow(
                                 MirrorAction.InstallApk -> picker.launch(uiScope) { pickAndStart({ currentTransfers }) { transferDialogs.chooseApks() } }
                                 MirrorAction.PushFile -> picker.launch(uiScope) { pickAndStart({ currentTransfers }, transferDialogs::chooseFiles) }
                                 MirrorAction.QuickActions -> quickActions.toggleSheet()
-                                else -> action.messages().let { send(it); follow.send(it) }
+                                else -> {
+                                    if (action == MirrorAction.Rotate) rotation.pressed()
+                                    action.messages().let { send(it); follow.send(it) }
+                                }
                             }
                         },
                         onReconnect = { controller.reconnect(serial) },

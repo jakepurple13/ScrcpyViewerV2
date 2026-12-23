@@ -128,6 +128,9 @@ fun rememberStageMotion(
     LaunchedEffect(motion, disconnected) {
         motion.grey.animateTo(if (disconnected) 1f else 0f, tween(GREY_MILLIS, easing = EmphasizedDecelerate))
     }
+    LaunchedEffect(rotation, rotation.presses) {
+        if (rotation.presses > 0 && !reduceMotion && motion.reveal.value >= 1f) rotation.leanUntilAnswered(flip)
+    }
     DisposableEffect(rotation) { onDispose { rotation.end() } }
     LaunchedEffect(motion, rotation, frameSize) {
         val old = motion.lastFrame
