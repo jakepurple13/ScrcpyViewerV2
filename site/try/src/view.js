@@ -173,6 +173,7 @@ export function createView({ onConnect, onSample, onTool, onDisconnect, onFile }
     connecting(text, cancel) {
       onCancel = cancel;
       const step = () => { $('step').textContent = text; };
+      if ($('step').textContent === text && body.dataset.screen === 'connecting') return;
       if (body.dataset.screen === 'connecting') { step(); play($('step'), [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], 300); } else show('connecting', step);
     },
     mirroring(phone) {

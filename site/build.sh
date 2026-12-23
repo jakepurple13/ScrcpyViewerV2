@@ -91,4 +91,10 @@ fi
 (cd "$root/site/try" && npm ci --no-audit --no-fund)
 SERVER_VERSION="$server" node "$root/site/try/build.mjs" "$(cd "$out" && pwd)/try"
 
+# The test build can reach a phone through a WebSocket. The public page must not be able to.
+if grep -rlE 'new WebSocket|tryPage' "$out/try" --include='*.js'; then
+  echo "::error::The browser version was built with its test hooks."
+  exit 1
+fi
+
 echo "Built $out for $tag"

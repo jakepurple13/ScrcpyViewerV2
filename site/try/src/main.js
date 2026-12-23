@@ -1,5 +1,6 @@
 import { DOWN, KEY, UP, backOrScreenOn, keycode, rotate } from './control.js';
 import { attachInput } from './input.js';
+import { linkCode, linkMessage, pickPhone } from './link.js';
 import { SamplePhone } from './sample-phone.js';
 import { createView } from './view.js';
 
@@ -61,8 +62,9 @@ async function install(file) {
 function ready() { installing = false; view.toolEnabled('install', true); }
 
 const view = createView({
-  onConnect() {},
+  onConnect: connect,
   onSample() {
+    if (phone || attempt) return;
     use(idle);
     view.say('This is a sample phone', "Click around. Connect your own when you're ready.");
   },
@@ -71,14 +73,57 @@ const view = createView({
   onFile: install,
 });
 
+/** The connection being made; aborting it is Cancel. */
+let attempt = null;
+const STEPS = { allow: 'Tap Allow on the phone', start: 'Starting the mirror' };
+
+async function connect() {
+  if (phone || attempt) return;
+  const mine = attempt = new AbortController();
+  const { signal } = mine;
+  const cancel = () => { mine.abort(); attempt = null; view.start(); };
+  const socket = TEST_BUILD ? new URLSearchParams(location.search).get('ws') : null;
+  try {
+    const picked = socket ? null : pickPhone();
+    view.connecting("Pick your phone in the browser's list", cancel);
+    const raw = await picked;
+    if (signal.aborted) return;
+    view.connecting(STEPS.allow, cancel);
+    const { connectUsbPhone } = await import('./usb-phone.js');
+    const real = await connectUsbPhone({ raw, socket, signal, onStep: step => { if (!signal.aborted) view.connecting(STEPS[step], cancel); } });
+    if (signal.aborted) { real.close(); return; }
+    attempt = null;
+    use(real);
+  } catch (error) {
+    if (signal.aborted) return;
+    attempt = null;
+    const code = linkCode(error);
+    if (code !== 'cancelled') console.warn(error);
+    view.start(linkMessage(code));
+  }
+}
+
 function use(next) {
   phone = next;
   if (next !== idle) { idle?.close(); view.setPhone(next); }
   idle = null;
-  next.on = { size: () => view.resized(next), ended: message => { if (phone === next) leave(message); } };
+  next.on = {
+    size: () => view.resized(next),
+    ended: message => { if (phone === next) leave(message); },
+    copied: text => view.say('Copied on the phone', 'Use it on this computer too?', { label: 'Copy here', run: () => copyHere(text) }),
+  };
   detach = attachInput(view.stage, view.keys, next, { onLeave: view.leavePhone });
   view.mirroring(next);
   if (TEST_BUILD) window.tryPage.phone = next;
+}
+
+async function copyHere(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    view.say('Copied to this computer', 'Paste it anywhere.');
+  } catch {
+    view.say("The browser didn't allow copying", 'Allow the clipboard for this page, then copy on the phone again.');
+  }
 }
 
 function leave(message = '') {
@@ -98,6 +143,9 @@ function wait() {
   view.setPhone(idle);
 }
 
-if (TEST_BUILD) window.tryPage = { view, phone: null, connectWith: use };
+// Frees the phone for other programs. The sample phone can stay: the page may come back with the Back button.
+addEventListener('pagehide', () => { attempt?.abort(); if (phone && !(phone instanceof SamplePhone)) leave(); });
+
+if (TEST_BUILD) window.tryPage = { view, phone: null };
 wait();
 if (!navigator.usb || typeof VideoDecoder === 'undefined') view.noUsb();

@@ -1,10 +1,12 @@
 // Checks for the browser version (site/try). Run by hand, not part of CI:
-//   npm i --prefix /tmp/pw playwright && npm ci --prefix site/try
+//   npm i --prefix /tmp/pw playwright ws && npm ci --prefix site/try
 //   NODE_PATH=/tmp/pw/node_modules node site/test/try.cjs [name filter]
 // Builds the page with its test hooks, serves it on localhost and uses the installed Google Chrome.
-// The emulator checks run only with ADBD_PORT set (5581 for an emulator started with -port 5580).
+// The emulator checks run only with ADBD_PORT set (5581 for an emulator started with -port 5580), after site/build.sh
+// has put scrcpy-server in _site. APK names the app to install; the default is the bundled capture app.
 const fs = require('fs');
 const http = require('http');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -12,6 +14,7 @@ const { chromium } = require('playwright');
 
 const site = path.resolve(__dirname, '..');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'try-'));
+const ADBD_PORT = Number(process.env.ADBD_PORT || 0);
 const filter = process.argv[2] || '';
 const checks = [];
 const check = (name, fn, opts = {}) => checks.push({ name, fn, opts });
@@ -49,7 +52,10 @@ for (const missing of ['usb', 'VideoDecoder']) check(`start: without ${missing} 
 
 check('start: nothing for USB loads before Connect', async p => {
   const files = await p.evaluate(() => performance.getEntriesByType('resource').map(r => new URL(r.name)).filter(u => u.origin === location.origin).map(u => u.pathname).sort());
-  eq(files.filter(f => !/icon\.png|favicon/.test(f)), ['/try/style.css', '/try/try.js']);
+  ok(files.includes('/try/try.js'), 'the page itself loads');
+  eq(files.filter(f => /usb-phone|dev-socket|scrcpy-server/.test(f)), []);
+  const sizes = files.filter(f => f.endsWith('.js')).map(f => fs.statSync(path.join(out, f)).size);
+  ok(sizes.reduce((a, b) => a + b) < 40_000, 'the scripts are small: ' + sizes);
 });
 
 check('start: how to turn on USB debugging', async p => {
@@ -279,7 +285,178 @@ check('app: the sheet fits a small window', async p => {
   ok(b.x >= 0 && b.x + b.width <= 360 && b.y >= 0 && b.y + b.height <= 560, 'inside: ' + JSON.stringify(b));
 }, { width: 360, height: 560 });
 
+// ---- Connecting, with a pretend phone
+
+/** A phone on USB that never answers. [open] can make opening it fail. */
+const fakeUsb = open => `(() => {
+  window.usb = { asked: 0, closed: 0 };
+  const alternate = { alternateSetting: 0, interfaceClass: 255, interfaceSubclass: 66, interfaceProtocol: 1,
+    endpoints: [{ direction: 'in', endpointNumber: 1, packetSize: 512 }, { direction: 'out', endpointNumber: 1, packetSize: 512 }] };
+  const configuration = { configurationValue: 1, interfaces: [{ interfaceNumber: 0, alternate, alternates: [alternate], claimed: true }] };
+  let hangUp;
+  window.fakePhone = { serialNumber: 'fake', opened: false, configuration, configurations: [configuration],
+    async open() { ${open ?? ''}; this.opened = true; }, async close() { usb.closed++; hangUp?.(new DOMException('closed', 'AbortError')); },
+    transferIn: () => new Promise((_, no) => { hangUp = no; usb.waiting = true; }), transferOut: async () => ({ status: 'ok' }) };
+  navigator.usb.requestDevice = () => { usb.asked++; return new Promise((ok, no) => { usb.pick = () => ok(fakePhone); usb.cancel = () => no(new DOMException('No device selected.', 'NotFoundError')); }); };
+})()`;
+const connect = p => button(p, 'Connect phone').click();
+const step = (p, words) => until(p, w => document.body.dataset.screen === 'connecting' && document.getElementById('step').textContent === w, words, `the step "${words}"`);
+const started = p => until(p, () => document.body.dataset.screen === 'start');
+const noError = async p => ok(await p.locator('#error').isHidden(), 'no error is shown');
+
+check('connect: closing the browser list goes back without an error', async p => {
+  await connect(p); await step(p, "Pick your phone in the browser's list");
+  await p.evaluate(() => usb.cancel());
+  await started(p); await noError(p);
+}, { init: fakeUsb() });
+
+check('connect: two quick presses ask once', async p => {
+  await p.evaluate(() => { document.getElementById('connect').click(); document.getElementById('connect').click(); });
+  eq(await p.evaluate(() => usb.asked), 1);
+}, { init: fakeUsb() });
+
+check('connect: cancelling before a phone is picked, then picking one, stays on the start screen', async p => {
+  await connect(p); await step(p, "Pick your phone in the browser's list");
+  await button(p, 'Cancel').click(); await started(p);
+  await p.evaluate(() => usb.pick()); await wait(400);
+  await started(p); await noError(p);
+}, { init: fakeUsb() });
+
+check('connect: cancelling while the phone asks frees it', async p => {
+  await connect(p); await p.evaluate(() => usb.pick()); await step(p, 'Tap Allow on the phone');
+  await button(p, 'Cancel').click(); await started(p); await noError(p);
+  await until(p, () => usb.closed > 0, null, 'the phone is let go');
+  await settled(p); await connect(p); eq(await p.evaluate(() => usb.asked), 2);
+}, { init: fakeUsb() });
+
+check('connect: no answer on the phone for a minute', async p => {
+  await p.clock.install();
+  await connect(p); await p.evaluate(() => usb.pick()); await step(p, 'Tap Allow on the phone');
+  await until(p, () => usb.waiting, null, 'the page waits for the phone');
+  await p.clock.fastForward(61_000);
+  await p.getByRole('alert').getByText('tap Allow').waitFor();
+  await until(p, () => usb.closed > 0, null, 'the phone is let go');
+}, { init: fakeUsb() });
+
+check('connect: a phone another program holds', async p => {
+  await connect(p); await p.evaluate(() => usb.pick());
+  await p.getByRole('alert').getByText('adb kill-server').waitFor();
+  await settled(p); await connect(p); eq(await p.evaluate(() => usb.asked), 2);
+}, { init: fakeUsb("throw new DOMException('Unable to claim interface.', 'NetworkError')") });
+
+check('ended: says why, and Connect works again', async p => {
+  await sample(p);
+  await p.evaluate(() => tryPage.phone.on.ended('The phone was disconnected.'));
+  await started(p); await p.getByRole('alert').getByText('The phone was disconnected.').waitFor(); await settled(p);
+  await connect(p); eq(await p.evaluate(() => usb.asked), 1);
+}, { init: fakeUsb() });
+
+check('copied: nothing reaches the clipboard until Copy here', async (p, context) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await p.evaluate(() => navigator.clipboard.writeText('mine'));
+  await sample(p);
+  await p.evaluate(() => tryPage.phone.on.copied('code 1234'));
+  await said(p, 'Copied on the phone');
+  eq(await p.evaluate(() => navigator.clipboard.readText()), 'mine');
+  await button(p, 'Copy here').click();
+  await said(p, 'Copied to this computer');
+  eq(await p.evaluate(() => navigator.clipboard.readText()), 'code 1234');
+});
+
+// ---- A real Android, in the emulator
+
+const adb = (...args) => execFileSync(path.join(os.homedir(), 'Library/Android/sdk/platform-tools/adb'), ['-s', `emulator-${ADBD_PORT - 1}`, ...args], { encoding: 'utf8' });
+const shell = command => adb('shell', command);
+const eventually = async (fn, what, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await wait(250)) if (await fn()) return; throw new Error('never happened: ' + what); };
+const serverRuns = () => /com\.genymobile\.scrcpy/.test(shell('ps -A -o ARGS'));
+const ui = () => { shell('uiautomator dump /data/local/tmp/ui.xml >/dev/null'); return shell('cat /data/local/tmp/ui.xml'); };
+/** Clicks the middle of what [text] labels on the phone. */
+const tapText = async (p, text) => {
+  let at;
+  await eventually(() => (at = new RegExp(`text="${text}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`).exec(ui())), `"${text}" on the phone`);
+  const [l, t, r, b] = at.slice(1).map(Number), size = await p.evaluate(() => tryPage.phone.size());
+  await tap(p, (l + r) / 2 / size.w, (t + b) / 2 / size.h);
+};
+const real = async p => {
+  shell('input keyevent WAKEUP; wm dismiss-keyguard; settings put system accelerometer_rotation 0; settings put system user_rotation 0; input keyevent HOME');
+  await connect(p);
+  await p.waitForFunction(() => document.body.dataset.screen === 'mirroring' || !document.getElementById('error').hidden, null, { timeout: 30_000 });
+  await noError(p); await settled(p);
+};
+const emulator = (name, fn) => check(`emulator: ${name}`, fn, { emulator: true, query: `?ws=ws://localhost:${8099}` });
+
+emulator('the video shows, a click and the tools work, and Disconnect leaves nothing running', async p => {
+  await real(p);
+  const [w, h] = /(\d+)x(\d+)/.exec(shell('wm size').split('\n').filter(Boolean).at(-1)).slice(1).map(Number);
+  eq(await p.evaluate(() => [tryPage.phone.element.width, tryPage.phone.element.height]), [w, h]);
+  ok(await p.evaluate(() => { const c = tryPage.phone.element, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; const seen = new Set(); for (let i = 0; i < d.length; i += 4004) seen.add(d[i] << 16 | d[i + 1] << 8 | d[i + 2]); return seen.size > 5; }), 'the picture is not blank');
+  shell('am start -S -W -a android.settings.SETTINGS'); await wait(500);
+  const before = shell('dumpsys activity activities | grep topResumedActivity');
+  await tapText(p, 'Battery');
+  await eventually(() => shell('dumpsys activity activities | grep topResumedActivity') !== before, 'the row opens');
+  await button(p, 'Home').click();
+  await eventually(() => /launcher/i.test(shell('dumpsys activity activities | grep topResumedActivity')), 'Home');
+  ok(serverRuns(), 'the server runs');
+  await button(p, 'Disconnect').click(); await started(p); await noError(p);
+  await eventually(() => !serverRuns(), 'the server ends');
+});
+
+emulator('typing, accents and copying', async p => {
+  await real(p);
+  shell('am start -S -W -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact');
+  await tapText(p, 'First name');
+  await p.keyboard.type('Hi '); await p.keyboard.insertText('é');
+  await eventually(() => ui().includes('text="Hi é"'), 'the text arrives');
+  await p.keyboard.press('Control+a'); await p.keyboard.press('Control+c');
+  await said(p, 'Copied on the phone'); await button(p, 'Copy here').waitFor();
+  shell('input keyevent HOME');
+});
+
+emulator('turning the phone', async p => {
+  await real(p);
+  shell('am start -S -W -a android.settings.SETTINGS');
+  await button(p, 'Rotate').click();
+  await until(p, () => tryPage.phone.element.width > tryPage.phone.element.height, null, 'a wide picture'); await settled(p);
+  const b = await p.locator('#stage').boundingBox(); ok(b.width > b.height, 'a wide phone');
+  const before = shell('dumpsys activity activities | grep topResumedActivity');
+  await tapText(p, 'Network &amp; internet');
+  await eventually(() => shell('dumpsys activity activities | grep topResumedActivity') !== before, 'the row opens');
+  shell('settings put system user_rotation 0; input keyevent HOME');
+});
+
+emulator('installing an app, and a broken one', async p => {
+  await real(p);
+  const file = path.resolve(site, '../composeApp/bundled/common/scrcpy-vwr-capture.apk');
+  const app = process.env.APK || file;
+  await pick(p, app); await until(p, () => /is installed$/.test(document.querySelector('#said h2').textContent), null, 'it installs').catch(async e => { throw new Error(`${e.message}: ${await p.locator('#said').innerText()}`); });
+  await pick(p, apk('broken.apk')); await said(p, "broken.apk wasn't installed");
+  await p.locator('#said').getByText("This file is damaged or isn't an Android app.").waitFor();
+  eq(shell('ls /data/local/tmp').match(/scrcpy-vwr-web-\w+\.apk/g), null, 'no copy is left');
+});
+
+emulator('closing the tab ends the server', async p => {
+  await real(p); ok(serverRuns(), 'the server runs');
+  await p.close();
+  await eventually(() => !serverRuns(), 'the server ends');
+});
+
 // ---- runner
+
+/** Carries raw adb bytes between the page (?ws=) and the emulator, so all but USB itself is tested for real. */
+function openBridge() {
+  const { WebSocketServer } = require('ws');
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 8099 });
+  server.on('connection', ws => {
+    const tcp = net.connect(ADBD_PORT, '127.0.0.1');
+    tcp.setNoDelay(true);
+    tcp.on('data', d => ws.send(d));
+    tcp.on('close', () => ws.close());
+    tcp.on('error', e => { console.error('adbd:', e.message); ws.close(); });
+    ws.on('message', d => tcp.write(d));
+    ws.on('close', () => tcp.destroy());
+  });
+  return server;
+}
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
 const serve = () => new Promise(done => {
@@ -307,7 +484,7 @@ const serve = () => new Promise(done => {
   const browser = await chromium.launch({ channel: 'chrome' });
   let failed = 0;
   const run = async ({ name, fn, opts }) => {
-    const { width = 1200, height = 800, init, query = '', ...ctx } = opts;
+    const { width = 1200, height = 800, init, query = '', emulator, ...ctx } = opts;
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: 'light', acceptDownloads: true, ...ctx });
     const p = await context.newPage();
     p.setDefaultTimeout(6000);
@@ -330,8 +507,13 @@ const serve = () => new Promise(done => {
     }
     await context.close();
   };
-  const todo = checks.filter(c => c.name.includes(filter));
-  await Promise.all([1, 2, 3, 4].map(async () => { while (todo.length) await run(todo.shift()); }));
+  const wanted = checks.filter(c => c.name.includes(filter));
+  // The emulator is one phone, so its checks run one after another, beside the others.
+  const lane = async todo => { while (todo.length) await run(todo.shift()); };
+  const pretend = wanted.filter(c => !c.opts.emulator);
+  const bridge = ADBD_PORT ? openBridge() : null;
+  await Promise.all([lane(ADBD_PORT ? wanted.filter(c => c.opts.emulator) : []), ...[1, 2, 3, 4].map(() => lane(pretend))]);
+  bridge?.close();
   await browser.close();
   server.close();
   fs.rmSync(out, { recursive: true });
