@@ -384,6 +384,73 @@ check('typed notes reach the table after Pull again', async p => {
   await s.locator('.grid').getByText('Fresh <i>one</i>').waitFor();
 });
 
+// ---- Send, Macros and Inspect
+
+check('a sent notification shows on the phone', async p => {
+  await mirror(p);
+  const s = await sheet(p, 'Send');
+  await s.getByRole('radio', { name: 'Notification' }).click(); await wait(400);
+  await s.getByRole('textbox', { name: 'Title', exact: true }).fill('Hi <b>you</b>');
+  await s.getByRole('button', { name: 'Send', exact: true }).click();
+  await p.locator('.ph .ph-heads', { hasText: 'Hi <b>you</b>' }).first().waitFor();
+  await p.locator('.ph [data-ui="Status bar"]').click();
+  await p.locator('.ph .ph-shade').getByText('Hi <b>you</b>').waitFor();
+});
+
+check('a link opens in its app', async p => {
+  await mirror(p);
+  const s = await sheet(p, 'Send'), box = s.getByRole('textbox', { name: 'Link or intent' });
+  await box.fill('https://shop.example.com/products/p103');
+  await s.getByRole('button', { name: 'Open on device' }).click();
+  await p.locator('.ph [data-ui="Steel bottle"]').first().waitFor();
+  await box.fill('mystery://x'); await s.getByRole('button', { name: 'Open on device' }).click();
+  await s.getByText('No app can open this').waitFor();
+});
+
+check('record and play a macro', async p => {
+  await mirror(p);
+  const s = await sheet(p, 'Macros');
+  await s.getByRole('button', { name: 'Record', exact: true }).click(); await wait(500);
+  await p.locator('.ph [data-ui="Shop"]').click();
+  await p.locator('.ph [data-ui="Camp lantern"]').click(); await wait(500);
+  await p.locator('.ph [data-ui="Back"]').click(); await wait(500);
+  await p.locator('.ph [data-ui="Trail shoes"]').click(); await wait(300);
+  await s.getByRole('button', { name: 'Stop and review' }).click(); await wait(500);
+  await s.getByRole('textbox', { name: 'Name' }).fill('Mine');
+  await s.getByRole('button', { name: 'Save macro' }).click(); await wait(500);
+  await p.evaluate(() => { const h = demo.phone('pixel'); h.stopApp('shop'); h.press('home'); });
+  await s.locator('.macro', { hasText: 'Mine' }).getByRole('button', { name: 'Play' }).click();
+  await p.waitForFunction(() => demo.phone('pixel').nav.shop === 'p105', null, { timeout: 9000 });
+  eq(await p.evaluate(() => demo.phone('pixel').state.app), 'shop');
+});
+
+check('typed text plays back', async p => {
+  await mirror(p);
+  await p.evaluate(() => demo.playMacro(demo.phone('pixel'), { name: 'x', steps: [{ type: 'tap', x: 10, y: 80, target: 'Notes' }, { type: 'tap', x: 90, y: 90, target: 'New note' }, { type: 'text', target: 'Title', text: 'From a macro' }] }).done);
+  ok(await p.evaluate(() => demo.phone('pixel').state.notes.some(n => n.title === 'From a macro')), 'the note is there');
+});
+
+check('leaving mid-play stops the macro', async p => {
+  await mirror(p);
+  const s = await sheet(p, 'Macros');
+  await p.evaluate(() => { demo.taps = 0; demo.phone('pixel').on('tap', () => demo.taps++); });
+  await s.locator('.macro').first().getByRole('button', { name: 'Play' }).click(); await wait(900);
+  await p.getByRole('button', { name: 'Close Pixel 9 Pro' }).click(); await wait(300);
+  const n = await p.evaluate(() => demo.taps); await wait(2500);
+  eq(await p.evaluate(() => demo.taps), n);
+});
+
+check('tree and phone outline agree', async p => {
+  await mirror(p);
+  await p.evaluate(() => demo.phone('pixel').openApp('shop'));
+  await p.locator('.ph [data-ui="Travel mug"]').waitFor();
+  const s = await sheet(p, 'Inspect');
+  await s.getByRole('button', { name: 'Turn on' }).click(); await wait(500);
+  await s.locator('.node', { hasText: 'Travel mug' }).first().click(); await wait(500);
+  const a = await p.locator('.ph [data-ui="Travel mug"]').boundingBox(), b = await p.locator('.ph .pick').boundingBox();
+  for (const k of ['x', 'y', 'width', 'height']) ok(Math.abs(a[k] - b[k]) <= 1, `${k}: ${a[k]} and ${b[k]}`);
+});
+
 // ---- runner
 
 (async () => {
