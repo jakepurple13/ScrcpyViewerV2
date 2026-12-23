@@ -629,6 +629,25 @@ check('send history brings back what was sent', async p => {
   eq(await s.getByRole('textbox', { name: 'Title' }).inputValue(), 'Kept title');
 });
 
+check('every screen and tab still shows on every later visit', async p => {
+  const bad = [];
+  const faded = (sel, name) => p.evaluate(([sel, name]) => {
+    const n = document.querySelector(sel); if (!n) return [name + ' missing'];
+    const out = []; for (const e of [n, ...n.querySelectorAll('.host > *, .tab, .pane')]) { if (e.closest('.leaving') || !e.offsetParent) continue; const s = getComputedStyle(e); if (+s.opacity < .99 || s.visibility !== 'visible') out.push(`${name}: ${e.className} opacity ${s.opacity}`); }
+    return out;
+  }, [sel, name]);
+  for (let round = 1; round <= 4; round++) for (const k of SCREENS) {
+    await p.evaluate(k => demo.go(k), k); await wait(round === 3 ? 90 : 520); // round 3 leaves before it has settled
+    if (round !== 3) bad.push(...await faded(`.screen[data-screen=${k}]`, `${k} visit ${round}`));
+  }
+  await p.evaluate(() => demo.openMirror('pixel')); await wait(1500);
+  for (let round = 1; round <= 4; round++) for (const k of TABS) {
+    await p.evaluate(k => demo.mirrors.pixel.showTab(k), k); await wait(round === 3 ? 90 : 520);
+    if (round !== 3) bad.push(...await faded('.win[data-win^=mirror] .sheet-in', `tab ${k} visit ${round}`));
+  }
+  eq(bad, []);
+});
+
 // ---- runner
 
 (async () => {

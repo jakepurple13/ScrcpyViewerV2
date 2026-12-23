@@ -462,10 +462,12 @@ function swap(host, node, axis = 'y', dir = 1, amount = 28) {
   const move = v => axis === 'fade' ? 'none' : `translate${axis.toUpperCase()}(${v}px)`;
   if (old) {
     old.classList.add('leaving'); old.inert = true; old.setAttribute('aria-hidden', 'true');
-    ended(anim(old, {opacity: [1, 0], transform: ['none', move(-dir * amount)]}, {duration: 160, easing: EASE.accel, fill: 'forwards'}),
-      () => { if (host._cur !== old) old.remove(); });
+    const out = old._out = anim(old, {opacity: [1, 0], transform: ['none', move(-dir * amount)]}, {duration: 160, easing: EASE.accel, fill: 'forwards'});
+    ended(out, () => { if (host._cur !== old) old.remove(); });
   }
   if (node) {
+    // A finished fade-out still applies, so a screen that comes back would be invisible. getAnimations() doesn't list it while the screen is off the page.
+    node._out?.cancel(); node._out = null;
     node.classList.remove('leaving'); node.inert = false; node.removeAttribute('aria-hidden');
     host.append(node);
     if (old) anim(node, {opacity: [0, 1], transform: [move(dir * amount), 'none']}, {duration: 340, delay: 60, fill: 'backwards'});
