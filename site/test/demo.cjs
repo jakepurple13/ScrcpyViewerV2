@@ -732,6 +732,123 @@ check('review: messages stay clear of the window switcher on phones', async p =>
   const a = await p.locator('.snack').boundingBox(), b = await p.locator('.switcher').boundingBox(); ok(a.y + a.height <= b.y, `${a.y + a.height} over ${b.y}`);
 }, { width: 360, height: 740 });
 
+// ---- Small findings from the review
+
+const openTab = async (p, k, id = 'pixel') => { await p.evaluate(id => demo.openMirror(id), id); await wait(1300); if (k) { await p.evaluate(([id, k]) => demo.mirrors[id].showTab(k), [id, k]); await wait(600); } return p.locator(`.win[data-win=mirror-${id}]`); };
+const PHONE = { width: 360, height: 740, hasTouch: true, isMobile: true };
+
+check('small: the layout inspector works on a phone', async p => {
+  const w = await openTab(p, 'inspect');
+  await w.getByRole('button', { name: 'Turn on' }).tap(); await wait(600);
+  await w.getByRole('button', { name: 'Pick on the phone' }).tap(); await wait(500);
+  const b = await w.locator('[data-ui=Shop]').first().boundingBox(); await p.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); await wait(300);
+  ok(await w.locator('.pick').isVisible(), 'outline shows'); has(await w.locator('.over-chip').innerText(), 'Shop');
+  eq(await p.evaluate(() => demo.phone('pixel').state.app), null, 'a pick does not open the app');
+  await w.getByRole('button', { name: 'Details' }).tap(); await wait(600);
+  has(await w.locator('.sheet-in').innerText(), 'Shop'); eq(await w.locator('.over-chip').count(), 0);
+  await w.getByRole('button', { name: 'Close quick actions' }).tap(); await wait(400); await w.getByRole('button', { name: 'Turn off' }).tap(); await wait(300);
+  await w.locator('[data-ui=Shop]').first().tap(); await wait(700); eq(await p.evaluate(() => demo.phone('pixel').state.app), 'shop');
+}, PHONE);
+
+check('small: the close dot is big enough to touch', async p => {
+  const w = await openTab(p), c = await w.getByRole('button', { name: 'Close Pixel 9 Pro' }).evaluate(n => { const s = getComputedStyle(n, '::before'); return [parseFloat(s.width), parseFloat(s.height)]; });
+  ok(c[0] >= 40 && c[1] >= 40, 'hit area ' + c);
+}, PHONE);
+
+check('small: focus moves into the mirror window on a phone', async p => {
+  await p.locator('.ld-list .row').first().tap().catch(() => {}); await wait(500);
+  await p.getByRole('button', { name: 'Mirror', exact: true }).focus(); await p.keyboard.press('Enter'); await wait(1400);
+  ok(await p.evaluate(() => !!document.activeElement.closest('.win[data-win^=mirror]')), 'focus in the mirror window');
+}, PHONE);
+
+check('small: the default preset mark follows Settings, both ways', async p => {
+  await rail(p, 'presets'); let s = await rail(p, 'settings'); await s.locator('.set-nav').getByRole('button', { name: 'Mirroring' }).click(); await wait(400);
+  await s.getByRole('button', { name: 'Default preset' }).click(); await p.getByRole('menuitem', { name: 'Low latency' }).click(); await wait(300);
+  s = await rail(p, 'presets'); has(await s.locator('.ld-list .row', { hasText: 'Low latency' }).innerText(), 'default for new devices');
+  await s.locator('.ld-list .row', { hasText: 'Screen recording' }).click(); await wait(400); await s.getByRole('button', { name: 'Make default' }).click(); await wait(200);
+  s = await rail(p, 'settings'); has(await s.getByRole('button', { name: 'Default preset' }).innerText(), 'Screen recording');
+});
+
+check('small: Agents says where the agent runs after its window closes', async p => {
+  const s = await rail(p, 'agents'); await s.getByRole('button', { name: 'Show window' }).click(); await wait(1500);
+  has(await s.innerText(), 'In a mirror window'); await p.evaluate(() => demo.wm.close('mirror-galaxy')); await wait(1600);
+  const t = await s.innerText(); has(t, 'In the background'); has(t, 'Background\n');
+});
+
+check('small: the home screen clock keeps time', async p => {
+  await p.clock.install({ time: new Date('2026-12-23T10:00:00') }); await p.reload(); await p.waitForFunction(() => window.demo);
+  await p.evaluate(() => demo.openMirror('pixel')); await p.clock.runFor(3000); const c = p.locator('.win[data-win^=mirror] .ph-clock'); eq(await c.innerText(), '10:00');
+  await p.clock.runFor(125000); eq(await c.innerText(), '10:02');
+});
+
+check('small: Timing names the condition the request had', async p => {
+  const w = await openTab(p, 'network'); await w.getByRole('button', { name: 'Start watching' }).click(); await wait(400);
+  await p.evaluate(() => { const ph = demo.phone('pixel'); ph.cond = CONDITIONS.find(c => c.latency && !c.offline); window.first = ph.cond.name; ph.request({ url: 'https://api.shop.example.com/v1/x', ms: 20 }); });
+  await wait(3500); await p.evaluate(() => { demo.phone('pixel').cond = CONDITIONS.filter(c => c.latency && !c.offline)[1]; });
+  await w.locator('.net-row').first().click(); await wait(400); await w.getByRole('tab', { name: 'Timing' }).click(); await wait(400);
+  has(await w.locator('.sheet-in').innerText(), await p.evaluate(() => first));
+});
+
+check('small: a macro deleted in one window leaves the other', async p => {
+  await openTab(p, 'macros'); const g = await openTab(p, 'macros', 'galaxy');
+  await g.getByRole('button', { name: 'More for Write a test note' }).click(); await p.getByRole('menuitem', { name: 'Delete' }).click(); await wait(600);
+  eq(await p.locator('.win[data-win=mirror-pixel] .macro:not(.leaving)').count(), 1);
+  await p.locator('.snack').getByRole('button', { name: 'Undo' }).click(); await wait(500); eq(await p.locator('.macro:not(.leaving)').count(), 4);
+});
+
+check('small: recording hears the keyboard and ignores drags', async p => {
+  const w = await openTab(p, 'macros'); await w.getByRole('button', { name: 'Record', exact: true }).last().click(); await wait(500);
+  const steps = async () => (await w.locator('.stp').allInnerTexts()).length, shop = w.locator('.ph-in [data-ui=Shop]').first(), b = await shop.boundingBox();
+  await p.mouse.move(b.x + 10, b.y + 10); await p.mouse.down(); await p.mouse.move(b.x + 30, b.y - 90, { steps: 4 }); await p.mouse.up(); await wait(300);
+  eq(await steps(), 0, 'after a drag');
+  await shop.focus(); await p.keyboard.press('Enter'); await wait(500); eq(await steps(), 1, 'after Enter'); has(await w.locator('.stp').first().innerText(), 'Shop');
+  await w.locator('.ph-in [data-ui]', { hasText: 'Trail backpack' }).first().click({ timeout: 4000 }); await wait(400); eq(await steps(), 2, 'after a click');
+});
+
+check('small: Open with is honored', async p => {
+  const w = await openTab(p, 'send'); await w.getByRole('button', { name: 'Open with' }).click(); await p.getByRole('menuitem', { name: 'Notes' }).click();
+  await w.getByRole('button', { name: 'Open on device' }).click(); await wait(900); has(await w.locator('.result').innerText(), "Notes can't open this"); eq(await p.evaluate(() => demo.phone('pixel').state.app), null);
+});
+
+check('small: note fields show focus, small labels are readable', async p => {
+  const w = await openTab(p, 'actions');
+  const ratio = l => l.evaluate(n => { const rgb = v => { const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data]; };
+    let bg = n, op = 1; for (let e = n; e; e = e.parentElement) op *= +getComputedStyle(e).opacity; while (rgb(getComputedStyle(bg).backgroundColor)[3] < 255) bg = bg.parentElement;
+    const b = rgb(getComputedStyle(bg).backgroundColor), f = rgb(getComputedStyle(n).color).map((v, i) => v * op + b[i] * (1 - op)), lum = d => [0, 1, 2].map(i => d[i] / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((a, v, i) => a + v * [.2126, .7152, .0722][i], 0), [x, y] = [lum(f), lum(b)].sort((m, k) => k - m); return (x + .05) / (y + .05); });
+  for (const mode of ['light', 'dark']) {
+    await p.evaluate(m => demo.setTheme({ mode: m }), mode); await p.evaluate(() => demo.mirrors.pixel.showTab('actions')); await wait(700);
+    let r = await ratio(w.locator('.tile.red small')); ok(r >= 4.5, `${mode} Asks first ${r.toFixed(2)}`);
+    await p.evaluate(() => demo.mirrors.pixel.showTab('data')); await wait(700);
+    for (const t of await w.locator('.sheet-in [role=tab], .sheet-in .chip').all()) if (!(await w.locator('.grid .null').count()) && /folders|notes/.test(await t.innerText())) { await t.click(); await wait(400); }
+    r = await ratio(w.locator('.grid .null').first()); ok(r >= 4.5, `${mode} NULL ${r.toFixed(2)}`);
+  }
+  await p.evaluate(() => { const ph = demo.phone('pixel'); ph.openApp('notes'); ph.go('notes', ph.state.notes[0].id); }); await wait(600);
+  await w.locator('.ph-in input').focus(); ok(await w.locator('.ph-in input').evaluate(n => getComputedStyle(n).boxShadow !== 'none'), 'focus mark');
+});
+
+check('small: a long action name keeps its tile small', async p => {
+  await p.evaluate(() => { CUSTOM_ACTIONS.push({ id: 'long', name: 'Very long name '.repeat(19), icon: 'bolt', kind: 'once', command: 'date', output: '' }); actionsChanged.forEach(f => f()); });
+  const w = await openTab(p, 'actions'); ok((await w.locator('.tile', { hasText: 'Very long' }).boundingBox()).height < 150, 'tile height');
+});
+
+check('small: a mirror opened during a restart says so', async p => {
+  await openTab(p); await p.evaluate(() => { demo.phone('pixel').reboot(); demo.wm.close('mirror-pixel'); }); await wait(400);
+  await p.evaluate(() => { demo.openMirror('pixel'); }); await wait(300); await p.getByText('Restarting…').waitFor(); await wait(4000); eq(await p.getByText('Restarting…').count(), 0);
+});
+
+check('small: windows return to their places after the browser narrows and widens', async p => {
+  await openTab(p); await openTab(p, null, 'galaxy');
+  const at = () => p.evaluate(() => demo.wm.ids().map(i => { const w = demo.wm.get(i); return [i, w.x, w.y, w.w, w.h]; }));
+  const a = await at(); await p.setViewportSize({ width: 500, height: 500 }); await wait(300); await p.setViewportSize({ width: 1440, height: 900 }); await wait(300); eq(await at(), a);
+});
+
+check('small: a window dragged far left can be dragged back', async p => {
+  const w = await openTab(p), t = await w.locator('.titlebar .name').boundingBox();
+  await p.mouse.move(t.x + 5, t.y + 5); await p.mouse.down(); await p.mouse.move(-900, t.y + 5, { steps: 5 }); await p.mouse.up(); await wait(200);
+  const free = await p.evaluate(() => { const b = document.querySelector('.win[data-win^=mirror] .titlebar'), y = b.getBoundingClientRect().top + 12; let n = 0; for (let x = 0; x < 700; x += 4) { const e = document.elementFromPoint(x, y); if (b.contains(e) && !e.closest('button')) n += 4; } return n; });
+  ok(free >= 60, free + ' px to grab');
+});
+
 // ---- runner
 
 (async () => {
@@ -760,8 +877,10 @@ check('review: messages stay clear of the window switcher on phones', async p =>
     }
     await context.close();
   };
-  const todo = checks.filter(c => c.name.includes(filter));
-  await Promise.all([1, 2, 3, 4].map(async () => { while (todo.length) await run(todo.shift()); }));
+  // The long sweeps start first, so none is left running alone at the end.
+  const long = c => c.name.startsWith('sweep') || c.name.includes('later visit');
+  const todo = checks.filter(c => c.name.includes(filter)).sort((a, b) => long(b) - long(a));
+  await Promise.all([1, 2, 3, 4, 5, 6].map(async () => { while (todo.length) await run(todo.shift()); }));
   await browser.close();
   console.log(failed ? `${failed} failed` : 'all passed');
   process.exit(failed ? 1 : 0);
