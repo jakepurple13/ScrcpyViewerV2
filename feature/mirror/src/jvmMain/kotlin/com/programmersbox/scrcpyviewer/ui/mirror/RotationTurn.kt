@@ -106,17 +106,33 @@ fun oldFrameAlpha(elapsedMillis: Float): Float =
 
 /**
  * A running turn: the new frame's picture starts [from] degrees round over the [oldImage] (the picture as it was drawn,
- * before its own turn), whose middle was [oldOffset] from the stage's, and [oldFrame], a copy of the old frame, lies a [quarter] turn back from it. With [fade] (reduce
- * motion) nothing turns: the new frame fades in.
+ * before its own turn), whose middle was [oldOffset] from the stage's, and [oldFrame], a copy of the old frame, lies a
+ * [quarter] turn back from it. With [fade] (reduce motion) nothing turns: the new frame fades in.
  */
 internal class ActiveTurn(
-    val from: Float,
+    /** The picture on screen when the rotation came, where the turn starts, and the displayed size it turned from. */
+    val start: TurnedPicture,
+    val oldShape: IntSize,
     val quarter: Float,
-    val oldImage: Size,
-    val oldOffset: Offset,
     val oldFrame: ImageBitmap?,
     val fade: Boolean,
-)
+) {
+    val from: Float get() = start.degrees + quarter
+    val oldImage: Size get() = start.size
+    val oldOffset: Offset get() = start.offset
+
+    /**
+     * True until a frame of the new shape is there. The size is announced first, and the frame can be drawn before the
+     * stage has noticed it, so drawing decides this for itself (a plain holder).
+     */
+    var awaited = true
+
+    /** True while a frame of this [shape] is still the old one, which stays as it was in [start]. */
+    fun holds(shape: IntSize): Boolean {
+        if (shape.isLandscape() != oldShape.isLandscape()) awaited = false
+        return awaited
+    }
+}
 
 /**
  * A mirror window's rotation, shared by the window (which reshapes) and its stage (which turns the picture). The stage
@@ -141,9 +157,22 @@ class RotationTurn {
 
     /** The live picture as last drawn, where an interrupting turn starts (a plain holder). */
     internal var drawn = TurnedPicture(Size.Zero, 0f)
+        private set
 
     /** The displayed size of the frame [drawn] shows; null before the first (a plain holder). */
     internal var drawnFrame: IntSize? = null
+        private set
+
+    /** [drawn] before the last change between portrait and landscape; null before the first (a plain holder). */
+    internal var drawnBefore: TurnedPicture? = null
+        private set
+
+    /** The live picture was drawn like this, showing a frame of this displayed size. */
+    internal fun drew(picture: TurnedPicture, frame: IntSize) {
+        drawnFrame?.let { if (it.isLandscape() != frame.isLandscape()) drawnBefore = drawn }
+        drawn = picture
+        drawnFrame = frame
+    }
 
     /** How often Rotate was pressed in this window: each press leans the picture and spins the button's icon. */
     var presses: Int by mutableIntStateOf(0)

@@ -46,7 +46,7 @@ private const val TURN_WAIT_FRAMES = 30
 
 private fun Float.lerpTo(to: Float, t: Float) = this + (to - this) * t
 
-private fun IntSize.isLandscape() = width > height
+internal fun IntSize.isLandscape() = width > height
 
 /**
  * Where a frame that turned from [old] to [new] (displayed sizes) starts its turn animation, in degrees clockwise
@@ -136,53 +136,68 @@ fun rememberStageMotion(
         val old = motion.lastFrame
         motion.lastFrame = frameSize ?: old
         val quarter = frameSize?.let { turnStartDegrees(old, it, flip) }
-        if (frameSize == null || quarter == null || old == null) {
+        // A rotation whose first frame never came before this new size did.
+        val awaited = rotation.active?.takeIf { it.awaited }
+        if (frameSize == null || old == null || (quarter == null && awaited == null)) {
             // No new turn (the size kept its orientation, or there is none). A turn this effect's restart cancelled
             // midway would otherwise stay drawn partly rotated, so finish it.
             if (rotation.active != null) {
-                rotation.clock.animateTo(ROTATION_MILLIS.toFloat(), tween(ROTATION_MILLIS / 2, easing = LinearEasing))
+                if (awaited == null) rotation.clock.animateTo(ROTATION_MILLIS.toFloat(), tween(ROTATION_MILLIS / 2, easing = LinearEasing))
                 rotation.end()
             }
             return@LaunchedEffect
         }
-        if (motion.reveal.value < 1f) {
-            // Nothing on screen to turn from.
-            rotation.reshapeWindow(old, frameSize, false)
-            return@LaunchedEffect
-        }
-        fun VideoFrame.shown() = orientation.orientedSize(IntSize(width, height))
-        // The session announces the new size before the decoder delivers a frame of it, so the latest is still the old
-        // one: copy it, as the decoder releases it once the next is in.
-        var copy = if (reduceMotion) null else latestFrame()?.takeIf { it.shown().isLandscape() == old.isLandscape() }?.let(Screenshot::copy)
-        try {
-            // Then wait for the new one, so the old is never drawn turned. Checked before the frame's draw, so the new
-            // frame's first draw turns. A turn this one interrupts stays as it is until then.
-            var waited = 0
-            while (latestFrame()?.shown()?.isLandscape() != frameSize.isLandscape()) {
-                if (waited++ >= TURN_WAIT_FRAMES) {
-                    rotation.end()
-                    rotation.reshapeWindow(old, frameSize, false)
-                    return@LaunchedEffect
-                }
-                withFrameNanos { }
+        if (quarter != null) {
+            if (motion.reveal.value < 1f) {
+                // Nothing on screen to turn from.
+                rotation.reshapeWindow(old, frameSize, false)
+                return@LaunchedEffect
             }
-            if (rotation.drawnFrame?.isLandscape() == frameSize.isLandscape()) {
+            if (awaited != null) {
                 // Turned back before a frame of the other shape came: the picture on screen has this shape already.
                 rotation.end()
                 rotation.reshapeWindow(old, frameSize, !reduceMotion)
                 rotation.end()
                 return@LaunchedEffect
             }
-            val start = rotation.drawn
-            rotation.begin(ActiveTurn(start.degrees + quarter, quarter, start.size, start.offset, copy, fade = reduceMotion))
-            copy = null // the turn's now
-        } finally {
-            copy?.asSkiaBitmap()?.close()
+            // The session announces the new size before the decoder delivers a frame of it, so what is drawn is still the
+            // old one (or, should the frame have been quicker, what was drawn before it).
+            val shown = rotation.drawnFrame
+            val start = when {
+                shown == null -> null
+                shown.isLandscape() == frameSize.isLandscape() -> rotation.drawnBefore
+                else -> rotation.drawn
+            }
+            if (start == null) {
+                rotation.reshapeWindow(old, frameSize, false)
+                return@LaunchedEffect
+            }
+            // The latest frame is copied while it is the old one, as the decoder releases it once the next is in.
+            var copy = if (reduceMotion) null else latestFrame()?.takeIf {
+                orientation.orientedSize(IntSize(it.width, it.height)).isLandscape() == old.isLandscape()
+            }?.let(Screenshot::copy)
+            try {
+                rotation.begin(ActiveTurn(start, old, quarter, copy, fade = reduceMotion))
+                copy = null // the turn's now
+            } finally {
+                copy?.asSkiaBitmap()?.close()
+            }
+        }
+        val turn = rotation.active ?: return@LaunchedEffect
+        // The picture stays as it was until a frame of the new shape is drawn; the clock and the window wait for it too.
+        var waited = 0
+        while (latestFrame()?.let { turn.holds(orientation.orientedSize(IntSize(it.width, it.height))) } != false) {
+            if (waited++ >= TURN_WAIT_FRAMES) {
+                rotation.end()
+                rotation.reshapeWindow(turn.oldShape, frameSize, false)
+                return@LaunchedEffect
+            }
+            withFrameNanos { }
         }
         val millis = if (reduceMotion) ROTATION_FADE_MILLIS else ROTATION_MILLIS
         coroutineScope {
             // Up to its first suspension at once, so the turn's first draw knows whether the window reshapes.
-            launch(start = CoroutineStart.UNDISPATCHED) { rotation.reshapeWindow(old, frameSize, !reduceMotion) }
+            launch(start = CoroutineStart.UNDISPATCHED) { rotation.reshapeWindow(turn.oldShape, frameSize, !reduceMotion) }
             rotation.clock.animateTo(millis.toFloat(), tween(millis, easing = LinearEasing))
         }
         // Not when cancelled: the next run starts from the picture as it is, or finishes the turn.

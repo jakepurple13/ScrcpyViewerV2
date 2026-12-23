@@ -3,6 +3,8 @@ package com.programmersbox.scrcpyviewer.ui.mirror
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -56,6 +58,15 @@ class StageTurnSceneTest {
             frame.value = solid(to, if (to == landscape) BLUE else RED)
         }
 
+        /** Published by the scene after the stage has looked for a new frame, before it draws: as the decoder's thread can. */
+        val late = mutableStateOf<VideoFrame?>(null)
+
+        fun rotateWithLateFrame(to: IntSize) {
+            state.value = state.value.copy(frameSize = to)
+            late.value = solid(to, if (to == landscape) BLUE else RED)
+            driver.frame()
+        }
+
         /** Runs [ms] of frames and gives the last one's pixels. */
         fun after(ms: Int): PixelMap {
             driver.frames(ms / 16 - 1)
@@ -76,6 +87,7 @@ class StageTurnSceneTest {
                     ScrcpyViewerTheme(ThemeMode.Dark) {
                         Box(Modifier.fillMaxSize().background(Color.Black)) {
                             Stage(rig.state.value, rig.frame, { rig.frame.value }, {}, {}, null, rotation = rotation)
+                            rig.late.value?.let { LaunchedEffect(it) { withFrameNanos { _ -> rig.frame.value = it } } }
                         }
                     }
                 }
@@ -122,6 +134,40 @@ class StageTurnSceneTest {
         assertTrue(half.width > 210 && half.height > 210, "turned, so wider and taller than either's short side: $half")
         val end = after(480).box()
         assertTrue(end.near(landscapeBox, 1), "$end")
+    }
+
+    @Test
+    fun `a frame drawn before the stage has noticed it turns too`() = stage {
+        rotateWithLateFrame(landscape)
+        assertTrue(after(16).box().near(portraitBox, 60), "starts over the old picture")
+        val half = after(96)
+        assertTrue(half.box().width > 210 && half.box().height > 210, "turned: ${half.box()}")
+        assertEquals(Color.Red, half.middle(), "under the old frame")
+        rotateWithLateFrame(portrait)
+        assertTrue(after(16).box().near(half.box(), 40), "and back from where it is")
+        assertTrue(after(560).box().near(portraitBox, 1))
+        assertFalse(rotation.holdsOldFrame)
+    }
+
+    @Test
+    fun `a frame that comes before its size is announced turns too`() = stage {
+        frame.value = solid(landscape, BLUE)
+        after(32)
+        state.value = state.value.copy(frameSize = landscape)
+        val turning = after(112).box()
+        assertTrue(turning.width > 210 && turning.height > 210, "turned: $turning")
+        assertTrue(after(560).box().near(landscapeBox, 1))
+    }
+
+    @Test
+    fun `a new resolution while the turn waits for its frame does not turn the old one`() = stage {
+        state.value = state.value.copy(frameSize = landscape)
+        after(32)
+        state.value = state.value.copy(frameSize = IntSize(landscape.width / 2, landscape.height / 2))
+        repeat(6) { assertTrue(after(16).box().near(portraitBox, 1)) }
+        frame.value = solid(landscape, BLUE)
+        assertTrue(after(32).box().near(portraitBox, 60), "the turn starts now")
+        assertTrue(after(560).box().near(landscapeBox, 1))
     }
 
     @Test

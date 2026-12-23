@@ -934,7 +934,9 @@ fun MirrorWindow(
             // Sized once the window has grown or been arranged (or not at all while it shrinks).
             if (held) return@LaunchedEffect
             val fs = displayedSize ?: return@LaunchedEffect
-            if (stage == IntSize.Zero || windowState.placement != WindowPlacement.Floating) return@LaunchedEffect
+            // A stage without a width or a height is a window still being laid out: it takes its opening size after this,
+            // which would undo the first frame's.
+            if (stage.width == 0 || stage.height == 0 || windowState.placement != WindowPlacement.Floating) return@LaunchedEffect
             // A frame that turned is the rotation's (above), as is every size the window passes through for it.
             if (autoSized && (reshaping != null || (rotationDone[0] != fs && turnStartDegrees(lastFrame, fs) != null))) return@LaunchedEffect
             if (autoSized) {
@@ -997,10 +999,7 @@ fun MirrorWindow(
                 val dw = (target.width - stage.width) / density.density
                 val dh = (target.height - stage.height) / density.density
                 appResizes()
-                // Not through windowState.size: that write does not stick (it reads back the old size a moment later).
-                handle.bounds = handle.bounds.let {
-                    java.awt.Rectangle(it.x, it.y, (it.width + dw).roundToInt(), (it.height + dh).roundToInt())
-                }
+                windowState.size = DpSize(windowState.size.width + dw.dp, windowState.size.height + dh.dp)
             }
         }
 

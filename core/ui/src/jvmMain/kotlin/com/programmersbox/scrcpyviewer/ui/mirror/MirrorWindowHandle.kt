@@ -89,6 +89,8 @@ val LocalMirrorWindowHandle: ProvidableCompositionLocal<MirrorWindowHandle?> = s
  * whether it started. Then the window gets no bounds per frame: every setBounds makes Nucleus render a whole frame
  * synchronously inside the resize, which stalled the sheet for a second or two before it jumped open. Otherwise the
  * window moves and resizes once per frame, at its current height (the user may drag it meanwhile).
+ *
+ * With nothing to grow by (a mirror opening with its sheet closed) the window is left alone.
  */
 suspend fun growForSheet(
     handle: MirrorWindowHandle,
@@ -103,11 +105,15 @@ suspend fun growForSheet(
     val from = growth.value
     val height = handle.size.height
     val final = sheetFrameBounds(base, to.roundToInt(), screenRight, height)
+    if (to == from) {
+        onFrame(base.x - final.x, 1f)
+        return
+    }
     val native = nativeFrame?.invoke(final) == true
     growth.animateTo(to, spec) {
         val grown = sheetFrameBounds(base, value.roundToInt(), screenRight, if (native) height else handle.size.height)
         if (!native) handle.bounds = grown
-        onFrame(base.x - grown.x, if (to == from) 1f else (value - from) / (to - from))
+        onFrame(base.x - grown.x, (value - from) / (to - from))
     }
     // In step with AppKit's last frame, should a resize event be still on its way.
     if (native) handle.bounds = final

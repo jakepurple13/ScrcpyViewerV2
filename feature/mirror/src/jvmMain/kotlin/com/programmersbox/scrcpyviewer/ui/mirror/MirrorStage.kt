@@ -266,7 +266,8 @@ private fun TurnedPicture.uprightIn(stage: Size) =
 /**
  * Draws the latest frame inside [VideoFrame.use], so a released bitmap is never touched. A frame released between
  * the read and the draw (a newer one was just published) is retried with the newer one. While [rotation] runs, the old
- * frame's copy lies over it, turned along, until it has faded.
+ * frame's copy lies over it, turned along, until it has faded; until the first frame of the new shape is here, the old
+ * one stays where it was.
  *
  * [placement] gives the image as displayed, about the stage's middle; this canvas's own middle is [canvasOffset] from
  * that; with an [orientation] the frame is drawn flipped
@@ -284,13 +285,17 @@ private fun DrawScope.drawLatestFrame(
 ) {
     repeat(3) {
         val f = latest() ?: return
+        val shape = orientation.orientedSize(IntSize(f.width, f.height))
+        val turn = rotation.active
+        val held = turn?.holds(shape) == true
         val picture = f.use { bitmap ->
-            placement(f).also { drawPicture(bitmap.asComposeImageBitmap(), it, canvasOffset, orientation, quality, colorFilter, rotation.liveAlpha()) }
+            val alpha = if (held) 1f else rotation.liveAlpha()
+            (if (held) turn!!.start else placement(f))
+                .also { drawPicture(bitmap.asComposeImageBitmap(), it, canvasOffset, orientation, quality, colorFilter, alpha) }
         }
         if (picture != null) {
-            rotation.drawn = picture
-            rotation.drawnFrame = orientation.orientedSize(IntSize(f.width, f.height))
-            val turn = rotation.active ?: return
+            rotation.drew(picture, shape)
+            if (turn == null || held) return
             val alpha = oldFrameAlpha(rotation.clock.value)
             if (turn.oldFrame != null && alpha > 0f) {
                 // Its own shape lies a quarter turn from the new one's.
