@@ -1,6 +1,6 @@
 # Create and delete emulators
 
-Status: draft, waiting for the user's approval. Mockup: https://claude.ai/artifact/MEPeDPWPZfETFMkmz7FH7b
+Status: approved by the user on 2026-12-25. Mockup: https://claude.ai/artifact/MEPeDPWPZfETFMkmz7FH7b
 
 "User" marks what the user decided on 2026-12-25. "Call" marks a choice made while writing this, open to correction.
 
