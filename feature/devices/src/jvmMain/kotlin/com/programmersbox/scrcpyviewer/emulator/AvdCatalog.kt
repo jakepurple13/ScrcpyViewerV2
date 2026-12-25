@@ -178,7 +178,7 @@ internal fun avdFingerprint(dir: Path): List<Long>? = runCatching {
 }.getOrNull()
 
 /** "8.2 GB" or "512.0 MB": one decimal, binary units. */
-internal fun formatSize(bytes: Long): String {
+fun formatSize(bytes: Long): String {
     val gb = 1024.0 * 1024 * 1024
     return if (bytes >= gb) String.format(Locale.ROOT, "%.1f GB", bytes / gb)
     else String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024))

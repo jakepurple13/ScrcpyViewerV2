@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.agent
 
+import com.programmersbox.scrcpyviewer.emulator.formatSize
 import com.programmersbox.scrcpyviewer.ui.mirror.network.AgentAnswer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +44,30 @@ fun appQuestion(
         allow = allow, destructive = destructive,
     )
 }
+
+/** May [tool] create the emulator [name]? [downloadName] is the Android version it fetches first, null when it is here already. */
+fun createQuestion(tool: String, name: String, downloadBytes: Long, downloadName: String?): AppQuestion = appQuestion(
+    tool, name,
+    title = { who, _ -> "Let $who create an emulator?" },
+    text = {
+        val download = if (downloadName == null) "Nothing to download." else "Downloads ${formatSize(downloadBytes)} from Google: $downloadName."
+        listOf(it, download)
+    },
+)
+
+/** May [tool] start (or stop, without [start]) emulators? Asked about [name]; Allow holds for both until it leaves. */
+fun runQuestion(tool: String, name: String, start: Boolean): AppQuestion = appQuestion(
+    tool, name,
+    title = { who, shown -> "Let $who ${if (start) "start" else "stop"} $shown?" },
+    text = { listOf("It can start and stop your emulators until it disconnects.") },
+)
+
+/** May [tool] delete the emulator [name]? Asked every time. */
+fun deleteQuestion(tool: String, name: String): AppQuestion = appQuestion(
+    tool, name, allow = "Delete", destructive = true,
+    title = { who, shown -> "Let $who delete $shown?" },
+    text = { listOf("This deletes the emulator with its apps, accounts and files. It can’t be undone. You are asked every time.") },
+)
 
 /** Longest name a question shows, its ellipsis included. */
 const val QUESTION_NAME_CHARS = 60

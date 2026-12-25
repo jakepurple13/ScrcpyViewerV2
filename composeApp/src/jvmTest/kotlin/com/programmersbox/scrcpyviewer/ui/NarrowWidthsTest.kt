@@ -715,6 +715,34 @@ class NarrowWidthsTest {
         }
     }
 
+    // An agent's question about an emulator (over any screen): both its buttons at every width, down to 480 dp high.
+
+    @Test
+    fun `Agent question - its buttons at every window width`() {
+        val name = "x".repeat(80)
+        val questions = listOf(
+            com.programmersbox.scrcpyviewer.agent.createQuestion("claude-code", name, 1_932_735_283, "Android 15") to "Allow",
+            com.programmersbox.scrcpyviewer.agent.runQuestion("claude-code", name, start = true) to "Allow",
+            com.programmersbox.scrcpyviewer.agent.deleteQuestion("claude-code", name) to "Delete",
+        )
+        for (window in windows) for ((question, allow) in questions) onEdt {
+            val d = SceneDriver(ImageComposeScene(window, 480, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    Surface(Modifier.fillMaxSize()) {
+                        com.programmersbox.scrcpyviewer.ui.agents.AppQuestionDialog(question.copy(id = 1), { _, _ -> }, motion = false)
+                    }
+                }
+            })
+            try {
+                d.framesUntilStill(150)
+                check(d, allow, window, "Agent question at $window: ${question.title}")
+                d.assertPrimary("Don't allow", window, "Agent question at $window: ${question.title}")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // New emulator dialog (over the Devices screen): Create in its footer at every width.
 
     @Test

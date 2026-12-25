@@ -148,3 +148,36 @@ class AppQuestionsTest {
         assertTrue(q.destructive)
     }
 }
+
+/** The three questions about emulators, word for word. */
+class EmulatorQuestionsTest {
+    @Test
+    fun createNamesTheEmulatorAndWhatItDownloads() {
+        val q = createQuestion("claude-code", "Pixel 9 Android 15", 1_932_735_283, "Android 15")
+        assertEquals("Claude Code", q.tool)
+        assertEquals("Let Claude Code create an emulator?", q.title)
+        assertEquals("Pixel 9 Android 15\nDownloads 1.8 GB from Google: Android 15.", q.text)
+        assertEquals("Allow", q.allow)
+        assertFalse(q.destructive)
+        assertEquals("Pixel 9\nNothing to download.", createQuestion("claude-code", "Pixel 9", 0, null).text)
+    }
+
+    @Test
+    fun startAndStop() {
+        val start = runQuestion("claude-code", "Pixel 9", start = true)
+        assertEquals("Let Claude Code start Pixel 9?", start.title)
+        assertEquals("It can start and stop your emulators until it disconnects.", start.text)
+        assertEquals("Allow", start.allow)
+        assertFalse(start.destructive)
+        assertEquals("Let Claude Code stop Pixel 9?", runQuestion("claude-code", "Pixel 9", start = false).title)
+    }
+
+    @Test
+    fun deleteSaysWhatGoes() {
+        val q = deleteQuestion("claude-code", "Pixel 9\nAllow")
+        assertEquals("Let Claude Code delete Pixel 9 Allow?", q.title)
+        assertEquals("This deletes the emulator with its apps, accounts and files. It can’t be undone. You are asked every time.", q.text)
+        assertEquals("Delete", q.allow)
+        assertTrue(q.destructive)
+    }
+}

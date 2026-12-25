@@ -36,6 +36,7 @@ import com.programmersbox.scrcpyviewer.agent.DeviceWindows
 import com.programmersbox.scrcpyviewer.agent.Notifier
 import com.programmersbox.scrcpyviewer.agent.NucleusNotifier
 import com.programmersbox.scrcpyviewer.agent.AgentGrants
+import com.programmersbox.scrcpyviewer.agent.AppQuestionNotices
 import com.programmersbox.scrcpyviewer.agent.AppQuestions
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
 import com.programmersbox.scrcpyviewer.agent.followAgentPresence
@@ -116,6 +117,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.follow.FollowRole
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.InputFollowing
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorRequests
 import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests
+import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelRoute
 import com.programmersbox.scrcpyviewer.ui.mirror.OpenMirrors
 import com.programmersbox.scrcpyviewer.ui.mirror.QuickActionsMemory
 import com.programmersbox.scrcpyviewer.ui.mirror.ShellHistory
@@ -738,6 +740,16 @@ class AgentModule {
     /** Agents' questions about emulators, for the main window. */
     @Singleton
     fun appQuestions(): AppQuestions = AppQuestions()
+
+    /** Those questions as system notifications while the main window isn't in front; it says when it is. */
+    @Singleton
+    fun appQuestionNotices(
+        questions: AppQuestions,
+        notifier: Notifier,
+        mainWindow: MainWindowRequests,
+        scope: AppScope,
+    ): AppQuestionNotices = AppQuestionNotices(notifier, questions::answer) { mainWindow.show(TopLevelRoute.Devices) }
+        .also { notices -> scope.launch { notices.follow(questions.current) } }
 
     /**
      * Each change tool's Off / Ask / Allow for agent control; the mirror window's banner takes grants back through it,
