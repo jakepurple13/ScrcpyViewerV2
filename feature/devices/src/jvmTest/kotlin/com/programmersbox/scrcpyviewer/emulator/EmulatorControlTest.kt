@@ -1,29 +1,18 @@
 package com.programmersbox.scrcpyviewer.emulator
 
-import com.programmersbox.scrcpyviewer.adb.AdbClient
-import com.programmersbox.scrcpyviewer.adb.Device
-import com.programmersbox.scrcpyviewer.adb.DeviceInfo
-import com.programmersbox.scrcpyviewer.adb.DeviceState
-import com.programmersbox.scrcpyviewer.adb.ProcessResult
 import com.programmersbox.scrcpyviewer.emulator.packages.EMULATOR
 import com.programmersbox.scrcpyviewer.emulator.packages.InstallException
 import com.programmersbox.scrcpyviewer.emulator.packages.InstallProblem
-import com.programmersbox.scrcpyviewer.emulator.packages.InstallStep
-import com.programmersbox.scrcpyviewer.emulator.packages.License
 import com.programmersbox.scrcpyviewer.emulator.packages.PLATFORM_TOOLS
-import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
 import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.emulator.packages.accept
-import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
-import com.programmersbox.scrcpyviewer.ui.mirror.MirrorRequests
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -40,132 +29,16 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-private const val GB = 1024L * 1024 * 1024
-private const val ABI = "x86_64"
-
-class EmulatorControlTest {
-    private val tmp: Path = Files.createTempDirectory("emulator-control")
-    private val avdHome = tmp.resolve("avd")
-    private val sdkRoot = tmp.resolve("sdk")
-    private val env = mutableMapOf("ANDROID_HOME" to sdkRoot.toString(), "ANDROID_AVD_HOME" to avdHome.toString())
-    private val settings = AppSettings(tmp.resolve("settings.json"))
-    private val devices = MutableStateFlow<List<Device>>(emptyList())
-    private val requested = MutableSharedFlow<String>(replay = 16)
-    private val adb = FakeAdb()
-    private val commands = mutableListOf<List<String>>()
-    private val processes = mutableListOf<FakeProcess>()
-    private val checks = mutableListOf<FakeProcess>()
-    private val license = License("android-sdk-license", "Terms")
-    private var freeBytes = 100 * GB
-    private var lists: Result<List<RemotePackage>> = Result.success(emptyList())
-
-    /** Downloads wait for this. */
-    private var installGate = CompletableDeferred<Unit>()
-    private var step: InstallStep = InstallStep.Downloading(GB / 4, GB)
-
-    /** What an emulator's delete waits for. */
-    private var deleteGate: CompletableDeferred<Unit>? = null
-    private lateinit var launcher: EmulatorLauncher
-    private lateinit var downloads: EmulatorDownloads
-
+class EmulatorControlTest : EmulatorRig() {
     @AfterTest
-    fun cleanUp() {
-        sdkRoot.toFile().setWritable(true)
-        tmp.toFile().deleteRecursively()
-    }
-
-    private class FakeProcess : EmulatorProcess {
-        override val exit = CompletableDeferred<Int>()
-        override fun destroy() {
-            exit.complete(143)
-        }
-
-        override fun destroyForcibly() {
-            exit.complete(137)
-        }
-    }
-
-    private inner class FakeAdb : AdbClient(adbPath = { error("no real adb in tests") }) {
-        override suspend fun shell(serial: String, cmd: String): String = "1"
-        override suspend fun exec(vararg args: String): ProcessResult {
-            if (args.drop(2) == listOf("emu", "kill")) devices.value = devices.value.filterNot { it.serial == args[1] }
-            return ProcessResult(0, "OK\n", "")
-        }
-    }
+    fun cleanUp() = deleteFiles()
 
     private fun TestScope.control(
         os: OpenPlatform = OpenPlatform.Mac,
         arch: String = "amd64",
         io: CoroutineContext = EmptyCoroutineContext,
         launcherIo: CoroutineContext = EmptyCoroutineContext,
-    ): EmulatorControl {
-        launcher = EmulatorLauncher(
-            adb = adb, devices = devices, settings = settings, mirrors = MirrorRequests(requested), logDir = tmp.resolve("logs"),
-            scope = backgroundScope,
-            starter = { command, _, _ ->
-                commands += command
-                FakeProcess().also { processes += it }
-            },
-            clock = { testScheduler.currentTime }, isPortFree = { true }, uiContext = EmptyCoroutineContext,
-            deleteAvd = { avd, keep -> deleteGate?.await(); deleteAvdFiles(avd, keep) }, sizeOf = { GB }, ioContext = launcherIo, os = os,
-            startCheck = { _, _ -> FakeProcess().also { checks += it } }, runElevated = { 0 }, arch = arch,
-        )
-        downloads = EmulatorDownloads(
-            scope = backgroundScope,
-            installPackage = { _, _, target, _, onStep ->
-                onStep(step)
-                installGate.await()
-                putImage(target)
-            },
-            cleanSdk = { false },
-            createAvd = { new, avdHome -> launcher.create(new, avdHome, failureNotice = false) },
-            startAvd = launcher::start, whileNoneStarts = launcher::whileNoneStarts, awaitDeletes = launcher::awaitDeletes,
-            isRunning = { false }, processAlive = launcher.processAlive, os = OpenPlatform.Mac, io = EmptyCoroutineContext,
-        )
-        return EmulatorControl(
-            launcher, downloads, settings, EmulatorEnvironment(env::get, tmp.resolve("home"), { null }), { lists }, backgroundScope,
-            // The tools below have the names they have on macOS and Linux.
-            os = OpenPlatform.Mac, io = io, freeSpace = { freeBytes }, abis = listOf(ABI),
-        )
-    }
-
-    private fun putTool(tool: String, revision: String) {
-        val dir = Files.createDirectories(sdkRoot.resolve(tool))
-        Files.writeString(dir.resolve(if (tool == EMULATOR) "emulator" else "adb"), "bin")
-        Files.writeString(dir.resolve("source.properties"), "Pkg.Revision=$revision\n")
-    }
-
-    private fun sdk() {
-        putTool(PLATFORM_TOOLS, "37.0.3")
-        putTool(EMULATOR, "37.3.9")
-        Files.createDirectories(avdHome)
-    }
-
-    private fun imageDir(api: String, tag: String) = sdkRoot.resolve("system-images").resolve("android-$api").resolve(tag).resolve(ABI)
-
-    private fun putImage(dir: Path) {
-        Files.createDirectories(dir)
-        Files.writeString(dir.resolve("system.img"), "img")
-        Files.writeString(dir.resolve("source.properties"), "SystemImage.TagId=${dir.parent.fileName}\n")
-    }
-
-    private fun installImage(api: String, tag: String = "google_apis_playstore"): Path = imageDir(api, tag).also(::putImage)
-
-    private fun remote(api: String, tag: String = "google_apis_playstore", minEmulator: Revision? = null, size: Long = GB) = RemotePackage(
-        "system-images;android-$api;$tag;$ABI", Revision(1), "An image", license,
-        "https://dl.google.com/$api.zip", size, "", minEmulator, "<remotePackage/>",
-    )
-
-    private fun avd(id: String, name: String = id, api: String = "34", tag: String = "google_apis_playstore") {
-        val dir = Files.createDirectories(avdHome.resolve("$id.avd"))
-        Files.writeString(
-            dir.resolve("config.ini"),
-            "avd.ini.displayname=$name\nimage.sysdir.1=system-images/android-$api/$tag/$ABI/\ntag.id=$tag\n",
-        )
-        Files.writeString(avdHome.resolve("$id.ini"), "path=$dir\n")
-    }
-
-    private fun emulator(serial: String) = Device(serial, DeviceState.Device, "device", null, null, 1, false, DeviceInfo("sdk_gphone64", "16", 36))
+    ): EmulatorControl = newControl(backgroundScope, { testScheduler.currentTime }, os, arch, io, launcherIo)
 
     private suspend fun EmulatorControl.ready(request: CreateRequest = CreateRequest(AvdKind.Phone)): CreatePlan.Ready =
         assertIs<CreatePlan.Ready>(plan(request))
@@ -193,7 +66,7 @@ class EmulatorControlTest {
         assertEquals(Outcome.Done, control.create(plan))
         runCurrent()
         val id = "Pixel_9_Android_14"
-        assertEquals(EmulatorInfo(id, "Pixel 9 Android 14", AvdKind.Phone, "Android 14", "34", AvdState.Stopped), control.only())
+        assertEquals(EmulatorInfo(id, "Pixel 9 Android 14", AvdKind.Phone, "Android 14", "34", AvdState.Stopped), control.only().copy(files = null))
 
         assertEquals(Outcome.Done, control.start(id, quiet = true))
         runCurrent()
@@ -501,19 +374,29 @@ class EmulatorControlTest {
         assertEquals(setOf(Outcome.Done, Outcome.Refused("You already have an emulator with this name.")), outcomes.toSet())
     }
 
+    /** Nothing is created until [deleteGate] opens: a delete is under way. */
+    private suspend fun TestScope.holdCreates(control: EmulatorControl) {
+        avd("Old")
+        deleteGate = CompletableDeferred()
+        backgroundScope.launch { control.delete("Old") }
+        runCurrent()
+    }
+
     @Test
     fun `an emulator being created is listed once, before and after its files are there`() = runTest {
         sdk()
         installImage("34")
-        val held = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
-        val control = control(launcherIo = held)
+        val control = control()
+        holdCreates(control)
         val plan = control.ready()
-        control.create(plan)
-        assertEquals(null to PendingState.Creating, control.only().let { it.id to it.install })
+        backgroundScope.launch { control.create(plan) }
+        runCurrent()
+        suspend fun listed() = control.emulators().emulators.filter { it.name == plan.new.name }
+        assertEquals(null to PendingState.Creating, listed().single().let { it.id to it.install })
         assertEquals("Pixel 9 Android 14 (2)", control.ready().new.name)
         // The files are there before the launcher says so.
         createAvd(plan.new, avdHome)
-        assertEquals(1, control.emulators().emulators.size)
+        assertEquals(1, listed().size)
     }
 
     @Test
@@ -636,5 +519,114 @@ class EmulatorControlTest {
         assertEquals("Give it a name.", refused { copy(name = " \n") })
         lists = Result.failure(IOException())
         assertEquals("Couldn't load the list of downloads. Check your connection.", control.refusal(CreateRequest(AvdKind.Watch)))
+    }
+
+    @Test
+    fun `a create without a download waits, and says why it failed`() = runTest {
+        sdk()
+        val image = installImage("34")
+        val control = control()
+        holdCreates(control)
+        val plan = control.ready()
+        val created = async { control.create(plan) }
+        runCurrent()
+        assertFalse(created.isCompleted, "its files aren't written")
+        // After every check, and before its files.
+        Files.delete(image.resolve("source.properties"))
+        deleteGate!!.complete(Unit)
+        assertEquals(
+            Outcome.Refused("Couldn't create Pixel 9 Android 14: Android 14 is no longer on this computer."), created.await(),
+        )
+        assertEquals(emptyList(), control.emulators().emulators)
+
+        putImage(image)
+        assertEquals(Outcome.Done, control.create(plan))
+        assertEquals("Pixel_9_Android_14", control.only().id, "it is there at once")
+    }
+
+    @Test
+    fun `an accepted create carries on when its caller goes`() = runTest {
+        sdk()
+        installImage("34")
+        val control = control()
+        holdCreates(control)
+        val created = async { control.create(control.ready()) }
+        runCurrent()
+        created.cancel()
+        runCurrent()
+        assertTrue(created.isCancelled)
+        deleteGate!!.complete(Unit)
+        runCurrent()
+        assertEquals("Pixel_9_Android_14", control.only().id)
+    }
+
+    @Test
+    fun `an emulator that isn't the one asked about is left alone`() = runTest {
+        sdk()
+        avd("Pixel", "Mine")
+        val control = control()
+        val asked = control.only()
+        val other = Outcome.Refused("Mine isn't the same emulator any more.")
+        suspend fun refusedAll(why: String) {
+            assertEquals(other, control.start("Pixel", quiet = true, asked), why)
+            assertEquals(other, control.stop("Pixel", asked), why)
+            assertEquals(other, control.delete("Pixel", asked), why)
+            assertEquals(other.reason, control.startRefusal(asked), why)
+            assertEquals(other.reason, control.deleteRefusal(asked), why)
+            assertFalse(asked.isSame(control.only()), why)
+        }
+        avd("Pixel", "Yours")
+        refusedAll("another name")
+        avd("Pixel", "Mine")
+        assertTrue(asked.isSame(control.only()))
+        // Kept, so that the new folder can't get what tells the old one from others.
+        Files.move(avdHome.resolve("Pixel.avd"), avdHome.resolve("old"))
+        avd("Pixel", "Mine")
+        refusedAll("another folder in its place")
+        Files.move(avdHome.resolve("Pixel.avd"), avdHome.resolve("Moved.avd"))
+        Files.writeString(avdHome.resolve("Pixel.ini"), "path=${avdHome.resolve("Moved.avd")}\n")
+        refusedAll("another folder")
+        assertEquals(emptyList(), commands.toList())
+        assertEquals(Outcome.Done, control.delete("Pixel", control.only()))
+        assertEquals(Outcome.Refused("There is no emulator with the id Pixel."), control.stop("Pixel", asked))
+    }
+
+    @Test
+    fun `what would be refused is known before it is asked`() = runTest {
+        sdk()
+        avd("Pixel", "Mine")
+        val control = control()
+        val pixel = control.only()
+        assertNull(control.startRefusal(pixel))
+        assertNull(control.deleteRefusal(pixel))
+        control.start("Pixel", quiet = true)
+        assertEquals("Mine is already starting.", control.startRefusal(pixel))
+        assertEquals("Couldn't delete Mine: it's running.", control.deleteRefusal(pixel))
+        control.stop("Pixel")
+        runCurrent()
+        processes.single().exit.complete(0)
+        runCurrent()
+        Files.writeString(avdHome.resolve("Pixel.avd").resolve("hardware-qemu.ini.lock"), "${ProcessHandle.current().pid()}")
+        assertEquals("Couldn't delete Mine: it's running (hardware-qemu.ini.lock is held).", control.deleteRefusal(pixel))
+        sdkRoot.resolve(EMULATOR).toFile().deleteRecursively()
+        assertEquals(installEmulator, control.startRefusal(pixel))
+        assertEquals(1, commands.size)
+        assertTrue(Files.exists(avdHome.resolve("Pixel.avd")))
+    }
+
+    @Test
+    fun `a reason can be said without folders`() = runTest {
+        val control = control()
+        env["ANDROID_HOME"] = Files.createDirectories(tmp.resolve("My disk").resolve("sdk")).toString()
+        val sdk = tmp.resolve("My disk").resolve("sdk")
+        suspend fun said(text: String) = control.withoutFolders(text)
+        assertEquals("Couldn't read the emulators in their folder.", said("Couldn't read the emulators in $avdHome."))
+        assertEquals("Scrcpy Vwr can't write to the SDK folder.", said("Scrcpy Vwr can't write to $sdk."))
+        assertEquals("The SDK folder isn't an Android SDK.", said("$sdk isn't an Android SDK."))
+        assertEquals("Couldn't open disk.img.", said("Couldn't open ${tmp.resolve("home").resolve("Jo Doe").parent}/x/disk.img."))
+        assertEquals("""Bad file 'a.img' here""", said("""Bad file 'C:\Users\jo\a.img' here"""))
+        for (kept in listOf("Storage is 6, 16 or 32 GB.", "See https://dl.google.com/a/b.zip.", "Needs 4/8 GB.", "One and/or two")) {
+            assertEquals(kept, said(kept))
+        }
     }
 }

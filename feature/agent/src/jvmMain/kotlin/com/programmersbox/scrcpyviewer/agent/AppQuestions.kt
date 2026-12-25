@@ -90,7 +90,7 @@ fun questionName(raw: String): String {
 }
 
 /** [raw] with every space or line break as one space, and without control, format (bidi) and broken characters. */
-private fun oneLine(raw: String): String {
+internal fun oneLine(raw: String): String {
     val points = raw.codePoints().toArray()
     val out = StringBuilder()
     var space = false

@@ -14,6 +14,7 @@ import com.programmersbox.scrcpyviewer.ui.devices.emulators.withDevice
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.withImage
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.withName
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.withPlayStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -83,8 +85,9 @@ class EmulatorControl(
         val listed = avds.mapTo(mutableSetOf()) { it.id }
         val new = look.pending.filter { it.avdId !in listed }.map { info(it.new, it.state, it.avdId) } +
             look.creating.map { info(it, PendingState.Creating) }
+        val real = withContext(io) { avds.map { info(it, catalog.images) } }
         return EmulatorList(
-            (avds.map { info(it, catalog.images) } + new).sortedWith(byName({ it.name }, { it.id.orEmpty() })),
+            (real + new).sortedWith(byName({ it.name }, { it.id.orEmpty() })),
             homeProblem(catalog),
         )
     }
@@ -98,7 +101,7 @@ class EmulatorControl(
             id = avd.id, name = avd.name, kind = avd.kind,
             version = images.firstOrNull { it.sysdir.equals(avd.sysdir, ignoreCase = true) }?.title ?: versionOf(avd),
             api = avd.apiLabel, state = state, wiping = wiping, deleting = deleting,
-            install = downloads.installing.value[avd.id].takeIf { isIdle },
+            install = downloads.installing.value[avd.id].takeIf { isIdle }, files = filesOf(avd),
         )
     }
 
@@ -202,22 +205,25 @@ class EmulatorControl(
     }
 
     /**
-     * Creates what [plan] says, as the dialog does: returns once it is accepted, and [emulators] says how it goes on.
+     * Creates what [plan] says, as the dialog does. One that downloads its version returns once it is accepted, and
+     * [emulators] says how it goes on. Without a download this waits until the emulator is there, or gives the reason why it
+     * isn't: only a notice says that otherwise. An accepted create carries on when the caller is canceled.
+     *
      * Everything is checked again, since the user can have been asked in between. What no longer is as it was planned is
      * refused, never replaced.
      */
     suspend fun create(plan: CreatePlan.Ready): Outcome {
-        while (true) createNow(plan.new)?.let { return it }
+        while (true) createNow(plan.new)?.let { return it.await() }
     }
 
     /** Null when another create or delete ended since the disk was read: what was read can lack a name. */
-    private suspend fun createNow(new: NewAvd): Outcome? {
+    private suspend fun createNow(new: NewAvd): Deferred<Outcome>? {
         val planned = new.image
         val supported = launcher.checkSupported()
         val folder = settings.settings.value.androidSdkPath
         val look = look(if (planned.download == null) null else loadVersions().getOrNull())
         val catalog = look.catalog
-        homeProblem(catalog)?.let { return Outcome.Refused(it) }
+        homeProblem(catalog)?.let { return ended(Outcome.Refused(it)) }
         // Another emulator can have brought its version by now. Then nothing is left to download.
         val image = catalog.offers.firstOrNull { isSameVersion(it, planned) }
         val reason = refusal(image ?: planned, look, supported) ?: when {
@@ -226,61 +232,109 @@ class EmulatorControl(
             image.download != null && image.download != planned.download -> "Google changed the download of ${planned.title}. Try again."
             else -> null
         }
-        if (reason != null) return Outcome.Refused(sentence(reason))
-        val root = catalog.sdk?.sdkRoot ?: return Outcome.Refused(sentence(SDK_CHANGED))
+        if (reason != null) return ended(Outcome.Refused(sentence(reason)))
+        val root = catalog.sdk?.sdkRoot ?: return ended(Outcome.Refused(sentence(SDK_CHANGED)))
         return synchronized(nameLock) {
             if (finished() != look.finished) return null
             // The rest of this can have changed while the disk was read.
-            if (settings.settings.value.androidSdkPath != folder) return Outcome.Refused(sentence(SDK_CHANGED))
+            if (settings.settings.value.androidSdkPath != folder) return ended(Outcome.Refused(sentence(SDK_CHANGED)))
             val names = look.names + downloads.pending.value.map { it.new.name } + work.value.creating.map { it.name }
-            nameError(new.name, names)?.let { return Outcome.Refused(it) }
+            nameError(new.name, names)?.let { return ended(Outcome.Refused(it)) }
             accept(new.copy(image = image!!), root)
         }
     }
 
-    private fun accept(new: NewAvd, sdkRoot: Path): Outcome {
+    private fun accept(new: NewAvd, sdkRoot: Path): Deferred<Outcome> {
         if (new.image.download != null) {
             launchCreate(new, sdkRoot, emptyList())
-            return Outcome.Done
+            return ended(Outcome.Done)
         }
         claim(new)
         // Only now: a delete that is claimed after this look asks [isAwaited] first, and keeps the version.
         if (isBeingDeleted(new.image)) {
             _work.update { EmulatorWork(it.creating - new, it.ended + 1) }
-            return Outcome.Refused(beingDeleted(new.image))
+            return ended(Outcome.Refused(beingDeleted(new.image)))
         }
-        createClaimed(new)
-        return Outcome.Done
+        val result = createClaimed(new)
+        return scope.async {
+            result.await().fold({ Outcome.Done }, { Outcome.Refused("Couldn't create ${new.name}: ${failureText(it)}") })
+        }
     }
+
+    private fun ended(outcome: Outcome): Deferred<Outcome> = CompletableDeferred(outcome)
 
     /**
      * Starts [avdId]. Returns once that is accepted: [emulators] says how far it is, and why it failed. A [quiet] start
-     * shows neither the emulator's window nor a mirror window, whatever is saved for it.
+     * shows neither the emulator's window nor a mirror window, whatever is saved for it. [asked] is the one the user was
+     * asked about, if they were: another that has its id by now is refused. The same goes for [stop] and [delete].
      */
-    suspend fun start(avdId: String, quiet: Boolean): Outcome {
+    suspend fun start(avdId: String, quiet: Boolean, asked: EmulatorInfo? = null): Outcome =
+        withStartable(avdId, asked) { avd, sdk -> launcher.tryStart(avd, sdk, quiet = quiet) }
+
+    /** Why [start] would refuse [emulator] now, or null. For before the user is asked. */
+    suspend fun startRefusal(emulator: EmulatorInfo): String? =
+        (withStartable(emulator.id.orEmpty(), emulator) { avd, _ -> launcher.startRefusal(avd) } as? Outcome.Refused)?.reason
+
+    /** Refused with what [action] returns, if anything. */
+    private suspend fun withStartable(avdId: String, asked: EmulatorInfo?, action: (Avd, AndroidSdk) -> String?): Outcome {
         val supported = launcher.checkSupported()
         val catalog = read(null)
         val avd = catalog.avds.firstOrNull { it.id == avdId } ?: return notFound(avdId, catalog)
+        if (!isAsked(avd, asked)) return replaced(asked)
         catalog.toolsRefusal(supported)?.let { return Outcome.Refused(sentence(it)) }
         val sdk = (catalog.sdk as? SdkLookup.Found)?.sdk ?: return Outcome.Refused(USER_INSTALLS_TOOLS)
-        return launcher.tryStart(avd, sdk, quiet = quiet)?.let(Outcome::Refused) ?: Outcome.Done
+        return action(avd, sdk)?.let(Outcome::Refused) ?: Outcome.Done
     }
 
     /** Stops [avdId], also one that was started elsewhere. Returns once it is stopping. */
-    suspend fun stop(avdId: String): Outcome {
+    suspend fun stop(avdId: String, asked: EmulatorInfo? = null): Outcome {
         val catalog = read(null)
         val avd = catalog.avds.firstOrNull { it.id == avdId }
+        if (asked != null && avd == null) return notFound(avdId, catalog)
+        if (avd != null && !isAsked(avd, asked)) return replaced(asked)
         if (launcher.stop(avdId, avd?.name ?: avdId) || launcher.stateOf(avdId) is AvdState.Stopping) return Outcome.Done
         return if (avd == null) notFound(avdId, catalog) else Outcome.Refused("${avd.name} isn't running.")
     }
 
-    /** Deletes the emulator [avdId], but not its Android version. Returns once it is gone. */
-    suspend fun delete(avdId: String): Outcome {
+    /**
+     * Deletes the emulator [avdId], but not its Android version. Returns once it is gone. An accepted delete carries on when
+     * the caller is canceled.
+     */
+    suspend fun delete(avdId: String, asked: EmulatorInfo? = null): Outcome = withDeletable(avdId, asked) { avd, root ->
+        launchDelete(avd, image = null, root).await().exceptionOrNull()
+    }
+
+    /** Why [delete] would refuse [emulator] now, or null, as far as that shows without trying. For before the user is asked. */
+    suspend fun deleteRefusal(emulator: EmulatorInfo): String? = (
+        withDeletable(emulator.id.orEmpty(), emulator) { avd, root -> withContext(io) { launcher.deleteRefusal(avd, root, reader.avdHome) } }
+            as? Outcome.Refused
+        )?.reason
+
+    /** Refused for what [action] returns, if anything. */
+    private suspend fun withDeletable(avdId: String, asked: EmulatorInfo?, action: suspend (Avd, Path) -> Throwable?): Outcome {
         val catalog = read(null)
         val avd = catalog.avds.firstOrNull { it.id == avdId } ?: return notFound(avdId, catalog)
+        if (!isAsked(avd, asked)) return replaced(asked)
         val root = catalog.sdk?.sdkRoot ?: return Outcome.Refused(folderRefusal(InstallFolder.None)!!)
-        return launchDelete(avd, image = null, root).await()
-            .fold({ Outcome.Done }, { Outcome.Refused(avdDeleteFailure(avd, it)) })
+        return action(avd, root)?.let { Outcome.Refused(avdDeleteFailure(avd, it)) } ?: Outcome.Done
+    }
+
+    private suspend fun isAsked(avd: Avd, asked: EmulatorInfo?): Boolean =
+        asked == null || (avd.id == asked.id && avd.name == asked.name && withContext(io) { filesOf(avd) } == asked.files)
+
+    private fun replaced(asked: EmulatorInfo?) = Outcome.Refused("${asked?.name} isn't the same emulator any more.")
+
+    /** [EmulatorInfo.files]: a folder that was deleted and made again has another key, or on Windows another date. */
+    private fun filesOf(avd: Avd): Any = avd.dir to runCatching {
+        Files.readAttributes(avd.dir, BasicFileAttributes::class.java).let { it.fileKey() ?: it.creationTime() }
+    }.getOrNull()
+
+    /** [text], a reason from here, for one who isn't to learn where things are on this computer. */
+    suspend fun withoutFolders(text: String): String {
+        val known = withContext(io) { reader.folders() }
+        val said = known.fold(text) { now, (folder, words) -> now.replace(folder.toString(), words) }
+        // Those of the emulator's own log: the file is what matters.
+        return sentence(otherPath.replace(said) { path -> path.value.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\') })
     }
 
     /**
@@ -372,6 +426,9 @@ class EmulatorControl(
 
     private fun refused(reason: String) = CreatePlan.Refused(sentence(reason))
 }
+
+/** A path with a folder in it. Not a web address, nor numbers such as 6/16. */
+private val otherPath = Regex("""(?<![\w.~:/\\])(?:~|[A-Za-z]:)?[/\\](?:[^\s"'<>|/\\]+[/\\])+[^\s"'<>|/\\]*""")
 
 /** The dialog and the notices put some reasons after "Couldn't create …: ". */
 private fun sentence(reason: String): String = reason.replaceFirstChar { it.uppercase() }

@@ -113,6 +113,13 @@ internal class EmulatorCatalogReader(
         )
     }
 
+    /** The folders that reasons name, with words for each. Those inside another come first. */
+    fun folders(): List<Pair<Path, String>> = listOfNotNull(
+        avdHome to "their folder",
+        findSdk(settings.settings.value.androidSdkPath, env, home, os).sdkRoot?.let { it to "the SDK folder" },
+        home to "~",
+    ).filter { (folder, _) -> folder.nameCount > 0 }.sortedByDescending { (folder, _) -> folder.nameCount }
+
     /** What is free where [dir] is, or will be: on the disk of the nearest folder that exists. */
     private fun freeOn(dir: Path): Long? {
         val there = generateSequence(dir.toAbsolutePath()) { it.parent }.firstOrNull { Files.isDirectory(it) } ?: return null

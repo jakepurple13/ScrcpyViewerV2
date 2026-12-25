@@ -1501,13 +1501,14 @@ class EmulatorsViewModelTest {
         checkSupported(launcher, disk)
         val vm = viewModel(launcher, downloads = downloads, control = control)
         assertEquals(listOf(image), vm.unused)
-        assertEquals(Outcome.Done, control.create(CreatePlan.Ready(newAvd(image), 0, null)))
+        val created = async { control.create(CreatePlan.Ready(newAvd(image), 0, null)) }
         runCurrent()
         val seen = mutableListOf<List<SystemImage>>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { s -> seen += s.unused.map { it.image } } }
         assertEquals(listOf("Pixel 9"), vm.state.value.versions.single().users)
         disk.release()
         runCurrent()
+        assertEquals(Outcome.Done, created.await())
         assertEquals(listOf("Other", "Pixel 9"), vm.state.value.rows.map { it.avd.name })
         assertEquals(listOf("Pixel 9"), vm.state.value.versions.single().users)
         assertTrue(seen.all { it.isEmpty() }, "$seen")
@@ -1535,10 +1536,11 @@ class EmulatorsViewModelTest {
         vm.onEvent(EmulatorEvent.Delete("Old", withImage = true))
         runCurrent()
         // The new one has no files until the delete is over, which only finds it because it asks again.
-        assertEquals(Outcome.Done, control.create(CreatePlan.Ready(newAvd(image), 0, null)))
+        val created = async { control.create(CreatePlan.Ready(newAvd(image), 0, null)) }
         runCurrent()
         gate.complete(Unit)
         runCurrent()
+        assertEquals(Outcome.Done, created.await())
         assertEquals(
             listOf("Deleted Old. Android 14 was kept: another emulator uses it.", "Pixel 9 was created."), notices.map { it.text },
         )
@@ -1557,7 +1559,8 @@ class EmulatorsViewModelTest {
         val control = control(launcher, downloads)
         checkSupported(launcher, disk)
         // Claimed after the create was: the delete looks again just before it goes.
-        control.create(CreatePlan.Ready(newAvd(image), 0, null))
+        val created = async { control.create(CreatePlan.Ready(newAvd(image), 0, null)) }
+        runCurrent()
         control.launchDeleteImages(listOf(image), sdkRoot)
         // The delete waits for the create to let go.
         repeat(2) {
@@ -1565,6 +1568,7 @@ class EmulatorsViewModelTest {
             disk.release()
         }
         runCurrent()
+        assertEquals(Outcome.Done, created.await())
         assertTrue(Files.exists(image.dir.resolve("system.img")))
         assertEquals(setOf("Pixel 9 was created.", "Kept Android 14: an emulator uses it now."), notices.mapTo(mutableSetOf()) { it.text })
 

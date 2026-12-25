@@ -19,7 +19,12 @@ data class EmulatorInfo(
     val deleting: Boolean = false,
     /** What it waits for before it is there, or before it starts. */
     val install: PendingState? = null,
+    /** Its folder, and what tells that from a later one in the same place. Null for one that isn't created yet. */
+    internal val files: Any? = null,
 ) {
+    /** Whether [other] is the same emulator, not only one that has its id now. */
+    fun isSame(other: EmulatorInfo): Boolean = id == other.id && name == other.name && files == other.files
+
     val serial: String?
         get() = when (state) {
             is AvdState.Booting -> state.serial

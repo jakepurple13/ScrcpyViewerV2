@@ -297,14 +297,19 @@ class EmulatorLauncher(
      * [start], also one after it failed, goes by what is saved.
      */
     internal fun tryStart(avd: Avd, sdk: AndroidSdk, cold: Boolean = false, quiet: Boolean = false): String? = synchronized(lock) {
-        val refusal = underWay(avd) ?: when {
+        val refusal = startRefusal(avd)
+        if (refusal == null) startNow(avd, sdk, cold, quiet)
+        refusal
+    }
+
+    /** Why [tryStart] would refuse [avd] now, or null. */
+    internal fun startRefusal(avd: Avd): String? = synchronized(lock) {
+        underWay(avd) ?: when {
             avd.id in _wiping.value -> "${avd.name} is still being wiped. Start it once that finishes."
             avd.id in _deleting.value -> "${avd.name} is being deleted."
             startBlocks > 0 -> BEING_UPDATED
             else -> null
         }
-        if (refusal == null) startNow(avd, sdk, cold, quiet)
-        refusal
     }
 
     /** What [avd] is doing that a start would have no effect on. */
@@ -641,6 +646,13 @@ class EmulatorLauncher(
      */
     internal suspend fun awaitDeletes() = createLock.withLock {}
 
+    /** Why [delete] would refuse [avd] now, or null. Adb isn't asked what the emulators started elsewhere run. */
+    internal fun deleteRefusal(avd: Avd, sdkRoot: Path, avdHome: Path): Throwable? =
+        synchronized(lock) { claimedReason(avd.id, _deleting) ?: busyReason(avd.id) }?.let(::AvdRefused)
+            ?: runCatching { checkedAvdFolder(avd, keptFolders(sdkRoot, avdHome)) }.exceptionOrNull()
+
+    private fun keptFolders(sdkRoot: Path, avdHome: Path) = listOf(avdHome, sdkRoot, sdkRoot.resolve("system-images"))
+
     private class Deleted(val freed: Long, val notice: String)
 
     private suspend fun deleteFiles(
@@ -650,7 +662,7 @@ class EmulatorLauncher(
         avdHome: Path,
         isNeeded: (SystemImage) -> Boolean,
     ): Deleted {
-        val keep = listOf(avdHome, sdkRoot, sdkRoot.resolve("system-images"))
+        val keep = keptFolders(sdkRoot, avdHome)
         // Checked before measuring, since a corrupt path can be the whole disk. Measuring can take long enough for an
         // emulator to start elsewhere, so [deleteAvd] checks everything again, its locks included.
         val folder = checkedAvdFolder(avd, keep)
