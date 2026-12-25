@@ -10,6 +10,7 @@ import java.nio.file.StandardOpenOption
 import kotlin.io.path.name
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -401,7 +402,8 @@ class AvdDeleteTest {
             Files.writeString(other.resolve("config.ini"), "avd.ini.displayname=Other\n")
             unknown("no sysdir")
             Files.writeString(other.resolve("config.ini"), "image.sysdir.1=system-images/x/../android-34/google_apis/arm64-v8a\n")
-            unknown("a sysdir with ..")
+            // Windows leaves out "x\.." without looking for x, so there it is android-34. Either way that is kept.
+            assertNotEquals(ImageUse.OnlyThis, imageUse(pixel, android34, listOf(home)), "a sysdir with .. in ${where.name}")
             Files.delete(other.resolve("config.ini"))
             unknown("no config.ini")
             other.toFile().deleteRecursively()
