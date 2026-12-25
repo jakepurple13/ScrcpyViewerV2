@@ -138,9 +138,12 @@ class EmulatorLauncher(
     private val telemetry: Telemetry = Telemetry.Noop,
     /** Deletes an AVD's files for [delete], but no folder that holds one of the given paths. Tests can hold it midway. */
     private val deleteAvd: suspend (Avd, List<Path>) -> Unit = { avd, keep -> deleteAvdFiles(avd, keep) },
-    /** Deletes an image of an SDK root for [delete], unless it holds one of the given paths. Tests make it fail. */
+    /**
+     * Deletes an image of an SDK root for [delete] and [launchDeleteImages], unless it holds one of the given paths. Tests
+     * make it fail.
+     */
     private val deleteImage: (SystemImage, Path, List<Path>) -> Unit = { image, sdkRoot, keep -> deleteSystemImage(image, sdkRoot, keep) },
-    /** A folder's size on disk in bytes, or null: what [delete] says it freed. */
+    /** A folder's size on disk in bytes, or null: what [delete] and [launchDeleteImages] say they freed. */
     private val sizeOf: (Path) -> Long? = { avdSize(it) },
     /** Where [create] writes, and [delete] measures and deletes. Tests stay on their own thread. */
     private val ioContext: CoroutineContext = Dispatchers.IO,
@@ -183,11 +186,13 @@ class EmulatorLauncher(
     // Changed under [lock].
     private val _wiping = MutableStateFlow<Set<String>>(emptySet())
     private val _deleting = MutableStateFlow<Set<String>>(emptySet())
+    private val _deletingImages = MutableStateFlow<Set<Path>>(emptySet())
     private val _turnOnStatus = MutableStateFlow(TurnOnStatus.NotAsked)
 
     /**
      * One create at a time, so two can't pick the same id, and none during a delete. The delete frees the id, and a new
-     * AVD that took it would pass for the deleted one when the image is checked, and lose that image.
+     * AVD that took it would pass for the deleted one when the image is checked, and lose that image. Nor during the delete
+     * of an Android version, which the new AVD could be on.
      */
     private val createLock = Mutex()
 
@@ -229,6 +234,9 @@ class EmulatorLauncher(
 
     /** AVD ids being deleted: they cannot start or be wiped. */
     val deleting: StateFlow<Set<String>> = _deleting.asStateFlow()
+
+    /** The folders ([SystemImage.dir]) of the Android versions that [launchDeleteImages] is deleting. */
+    internal val deletingImages: StateFlow<Set<Path>> = _deletingImages.asStateFlow()
 
     /**
      * AVD ids with an emulator process we started that has not exited yet. Its row can read Stopped or Failed before
@@ -541,6 +549,57 @@ class EmulatorLauncher(
     internal fun launchDelete(avd: Avd, image: SystemImage?, sdkRoot: Path, avdHome: Path): Deferred<Result<Long>> =
         scope.async { delete(avd, image, sdkRoot, avdHome) }
 
+    /**
+     * Deletes those of [images] that no emulator uses, in the launcher's app-wide scope like [launchWipe], and says how it
+     * went in one notice. Right before each goes, every AVD in [avdHome] is read again, and [isNeeded] is asked about the new
+     * emulators that aren't there yet: either can have come since the user was asked. Leaves out what is being deleted
+     * already. Returns the ones deleted.
+     */
+    internal fun launchDeleteImages(
+        images: List<SystemImage>,
+        sdkRoot: Path,
+        avdHome: Path,
+        isNeeded: (SystemImage) -> Boolean,
+    ): Deferred<List<SystemImage>> {
+        val claimed = synchronized(lock) {
+            images.distinctBy { it.dir }.filter { it.dir !in _deletingImages.value }
+                .also { new -> _deletingImages.value += new.map { it.dir } }
+        }
+        return scope.async {
+            try {
+                deleteImages(claimed, sdkRoot, avdHome, isNeeded)
+            } finally {
+                synchronized(lock) { _deletingImages.value -= claimed.map { it.dir }.toSet() }
+            }
+        }
+    }
+
+    private suspend fun deleteImages(
+        images: List<SystemImage>,
+        sdkRoot: Path,
+        avdHome: Path,
+        isNeeded: (SystemImage) -> Boolean,
+    ): List<SystemImage> {
+        if (images.isEmpty()) return emptyList()
+        val results = withContext(ioContext) {
+            images.map { image ->
+                // Before the lock, as it can take long.
+                val size = imageFolder(image.dir, sdkRoot)?.let(sizeOf)
+                createLock.withLock {
+                    deleteIfUnused(image, size, avdHome, isNeeded) { deleteImage(it, sdkRoot, listOf(avdHome)) }
+                }
+            }
+        }
+        _notices.tryEmit(EmulatorNotice(deleteNotice(results)))
+        return results.filterIsInstance<VersionDelete.Deleted>().map { it.image }
+    }
+
+    /**
+     * Returns once no Android version is being deleted. An install that is listed as needing its version before it calls this
+     * is safe from [launchDeleteImages]: one that is running ends first, and a later one asks and keeps that version.
+     */
+    internal suspend fun awaitDeletes() = createLock.withLock {}
+
     private class Deleted(val freed: Long, val notice: String)
 
     private suspend fun deleteFiles(avd: Avd, image: SystemImage?, sdkRoot: Path, avdHome: Path): Deleted {
@@ -557,9 +616,7 @@ class EmulatorLauncher(
         }
         if (imageStays != null) return Deleted(avdBytes ?: 0, "Deleted ${avd.name}. $imageStays")
         val sizes = if (image == null) listOf(avdBytes) else listOf(avdBytes, imageBytes)
-        val freed = sizes.sumOf { it ?: 0 }
-        val freedText = if (null in sizes || freed == 0L) "" else " Freed ${formatSize(freed)}."
-        return Deleted(freed, "Deleted ${avd.name}.$freedText")
+        return Deleted(sizes.sumOf { it ?: 0 }, "Deleted ${avd.name}.${freedText(sizes)}")
     }
 
     /** Deletes [image] unless an AVD other than the deleted [avd] may use it. Returns why it stays, or null. */
@@ -569,11 +626,7 @@ class EmulatorLauncher(
             ImageUse.Shared -> "${image.title} was kept: another emulator uses it."
             ImageUse.Unknown -> "${image.title} was kept: couldn't tell if another emulator uses it."
             ImageUse.OnlyThis -> runCatching { deleteImage(image, sdkRoot, listOf(avdHome)) }
-                .exceptionOrNull()?.let {
-                    if (it is AvdRefused) "Couldn't delete ${image.title}: ${failureText(it)}"
-                    // No longer listed as installed, so the app can't delete the rest: the user needs to know where it is.
-                    else "${image.title} wasn't fully removed: ${failureText(it)} What's left is in ${image.dir}."
-                }
+                .exceptionOrNull()?.let { deleteFailure(image, it) }
         }
 
     /**

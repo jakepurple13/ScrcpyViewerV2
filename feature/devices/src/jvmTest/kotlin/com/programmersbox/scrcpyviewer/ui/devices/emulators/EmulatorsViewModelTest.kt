@@ -130,6 +130,7 @@ class EmulatorsViewModelTest {
         createAvd = { new, avdHome -> launcher.create(new, avdHome, failureNotice = false).also { createGate?.await() } },
         startAvd = launcher::start,
         whileNoneStarts = launcher::whileNoneStarts,
+        awaitDeletes = launcher::awaitDeletes,
         isRunning = { false },
         processAlive = launcher.processAlive,
         os = OpenPlatform.Linux,
@@ -1208,6 +1209,267 @@ class EmulatorsViewModelTest {
         assertEquals(1, notices.size)
     }
 
+    private val EmulatorsViewModel.unused get() = state.value.unused.map { it.image }
+
+    private fun EmulatorsViewModel.deleteVersions(vararg images: SystemImage) =
+        onEvent(EmulatorEvent.DeleteVersions(images.mapTo(mutableSetOf()) { it.sysdir }))
+
+    @Test
+    fun `versions say who uses them, newest first, and unused ones their size`() = runTest {
+        sdk()
+        val (old, new, both) = listOf(33, 36, 34).map(::installImage)
+        avd("B", "tablet", api = 34, abi = hostAbi)
+        avd("A", "Pixel", api = 34, abi = hostAbi)
+        avd("C", "Pixel", api = 34, abi = hostAbi)
+        val vm = viewModel(sizeOf = { 5L })
+        assertEquals(
+            listOf(
+                InstalledVersion(new, emptyList(), 5),
+                InstalledVersion(both, listOf("Pixel", "tablet"), 5),
+                InstalledVersion(old, emptyList(), 5),
+            ),
+            vm.state.value.versions,
+        )
+        assertEquals(listOf(new, old), vm.unused)
+    }
+
+    @Test
+    fun `no notice when an avd cannot be read`() = runTest {
+        sdk()
+        val image = installImage(34)
+        avd("Other", "Other")
+        val vm = viewModel()
+        assertEquals(listOf(image), vm.unused)
+        Files.writeString(avdHome.resolve("Broken.ini"), "path=${tmp.resolve("nowhere")}\n")
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        assertEquals(emptyList(), vm.unused)
+        assertEquals(listOf(image), vm.state.value.versions.map { it.image })
+        // What could be read is still said.
+        avd("Pixel", "Pixel", api = 34, abi = hostAbi)
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        assertEquals(listOf("Pixel"), vm.state.value.versions.single().users)
+    }
+
+    @Test
+    fun `a gradle managed device counts as a user`() = runTest {
+        sdk()
+        installImage(34)
+        avd("dev34_Pixel_6", "dev34_Pixel_6", api = 34, abi = hostAbi)
+        Files.move(avdHome.resolve("dev34_Pixel_6.ini"), Files.createDirectories(avdHome.resolve("gradle-managed")).resolve("dev34_Pixel_6.ini"))
+        val vm = viewModel()
+        assertEquals(emptyList(), vm.state.value.rows)
+        assertEquals(listOf("dev34_Pixel_6"), vm.state.value.versions.single().users)
+        assertEquals(emptyList(), vm.unused)
+    }
+
+    @Test
+    fun `a pending emulator keeps its version, also when it failed`() = runTest {
+        sdk()
+        val image = installImage(34)
+        avd("Other", "Other")
+        val vm = viewModel()
+        assertEquals(listOf(image), vm.unused)
+        vm.onEvent(EmulatorEvent.Create(newAvd(image.copy(download = remote(34)), "Waiting")))
+        runCurrent()
+        assertEquals(emptyList(), vm.unused)
+        assertEquals(listOf("Waiting"), vm.state.value.versions.single().users)
+        installGate.completeExceptionally(IOException("broken"))
+        runCurrent()
+        assertIs<PendingState.Failed>(vm.state.value.pending.single().state)
+        assertEquals(emptyList(), vm.unused)
+        vm.deleteVersions(image)
+        runCurrent()
+        assertTrue(Files.exists(image.dir.resolve("system.img")))
+        vm.onEvent(EmulatorEvent.CancelPending(vm.state.value.pending.single().key))
+        runCurrent()
+        assertEquals(listOf(image), vm.unused)
+    }
+
+    @Test
+    fun `a new emulator that comes just before the delete keeps its version`() = runTest {
+        sdk()
+        val image = installImage(34)
+        avd("Other", "Other")
+        val disk = HeldDispatcher()
+        val launcher = launcher(ioContext = disk)
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        vm.deleteVersions(image)
+        runCurrent()
+        vm.onEvent(EmulatorEvent.Create(newAvd(image.copy(download = remote(34)), "Waiting")))
+        disk.release()
+        runCurrent()
+        assertTrue(Files.exists(image.dir.resolve("system.img")))
+        assertEquals(listOf("Kept Android 14: an emulator uses it now."), notices.map { it.text })
+    }
+
+    @Test
+    fun `a version used since the review is kept, and the notice says so`() = runTest {
+        sdk()
+        val (used, unused) = listOf(34, 35).map(::installImage)
+        avd("Other", "Other")
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        assertEquals(listOf(unused, used), vm.unused)
+        avd("Studio", "Studio", api = 34, abi = hostAbi)
+        vm.deleteVersions(used, unused)
+        runCurrent()
+        assertEquals(listOf("Deleted Android 15. Freed 1.0 GB. Kept Android 14: an emulator uses it now."), notices.map { it.text })
+        assertEquals(listOf(used to listOf("Studio")), vm.state.value.versions.map { it.image to it.users })
+        assertEquals(emptyList(), vm.unused)
+    }
+
+    @Test
+    fun `a folder behind a link is never unused`() = runTest {
+        sdk()
+        installImage(34)
+        avd("Other", "Other")
+        val images = sdkRoot.resolve("system-images")
+        val real = Files.move(images, tmp.resolve("big-disk"))
+        // Windows needs a right for this that the test may not have.
+        if (runCatching { Files.createSymbolicLink(images, real) }.isFailure) return@runTest
+        val launcher = launcher()
+        val vm = viewModel(launcher)
+        assertEquals(1, vm.state.value.versions.size)
+        assertEquals(emptyList(), vm.unused)
+        vm.deleteVersions(vm.state.value.versions.single().image)
+        runCurrent()
+        assertTrue(Files.exists(real.resolve("android-34")))
+    }
+
+    @Test
+    fun `nothing is unused in a folder that can't be written, or isn't an SDK`() = runTest {
+        sdk(withEmulator = false)
+        val image = installImage(34)
+        avd("Other", "Other")
+        val vm = viewModel()
+        assertEquals(listOf(image), vm.unused)
+        val mine = Files.createDirectories(sdkRoot.resolve("emulator")).resolve("mine.txt")
+        Files.writeString(mine, "mine")
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        assertIs<InstallFolder.NotAnSdk>(vm.state.value.installFolder)
+        assertEquals(listOf(image) to emptyList(), vm.state.value.versions.map { it.image } to vm.unused)
+        Files.delete(mine)
+        if (!sdkRoot.toFile().setWritable(false) || Files.isWritable(sdkRoot)) return@runTest
+        try {
+            vm.onEvent(EmulatorEvent.Reload)
+            runCurrent()
+            assertIs<InstallFolder.ReadOnly>(vm.state.value.installFolder)
+            assertEquals(listOf(image) to emptyList(), vm.state.value.versions.map { it.image } to vm.unused)
+        } finally {
+            sdkRoot.toFile().setWritable(true)
+        }
+    }
+
+    @Test
+    fun `unused versions wait for all of their sizes, and are measured once`() = runTest {
+        sdk()
+        val (a, b, used) = listOf(34, 35, 33).map(::installImage)
+        avd("Pixel", "Pixel", api = 33, abi = hostAbi)
+        var known: Set<Path> = setOf(b.dir)
+        val vm = viewModel(sizeOf = { dir -> 3L.takeIf { dir in known }?.also { measured += dir.toString() } })
+        assertEquals(emptyList(), vm.unused)
+        assertEquals(listOf(3L, null, null), vm.state.value.versions.map { it.size })
+        // That a used one has no size doesn't matter.
+        known = setOf(a.dir, b.dir)
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        assertEquals(listOf(b, a), vm.unused)
+        assertNull(vm.state.value.versions.single { it.image == used }.size)
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        assertEquals(listOf(b, a).map { it.dir.toString() }, measured)
+    }
+
+    @Test
+    fun `versions being deleted are marked, then gone, and a second click does nothing`() = runTest {
+        sdk()
+        val (a, b) = listOf(34, 35).map(::installImage)
+        avd("Other", "Other")
+        val disk = HeldDispatcher()
+        val launcher = launcher(ioContext = disk)
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        val seen = mutableListOf<Pair<Set<String>, List<SystemImage>>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.state.collect { s -> seen += s.deletingVersions to s.unused.map { it.image } }
+        }
+        vm.deleteVersions(a)
+        vm.deleteVersions(a)
+        runCurrent()
+        assertEquals(setOf(a.sysdir), vm.state.value.deletingVersions)
+        assertEquals(listOf(b), vm.unused, "the one being deleted can't be asked for again")
+        assertEquals(listOf(b, a), vm.state.value.versions.map { it.image })
+        // A read in between doesn't bring it back.
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        assertEquals(setOf(a.sysdir), vm.state.value.deletingVersions)
+        disk.release()
+        runCurrent()
+        assertFalse(Files.exists(a.dir))
+        assertEquals(listOf(b), vm.state.value.versions.map { it.image })
+        assertEquals(emptySet(), vm.state.value.deletingVersions)
+        assertEquals(listOf("Deleted Android 14. Freed 1.0 GB."), notices.map { it.text })
+        val since = seen.indexOfFirst { it.first.isNotEmpty() }
+        assertTrue(seen.drop(since).all { it.second == listOf(b) }, "$seen")
+    }
+
+    @Test
+    fun `DeleteVersions ignores what isn't unused`() = runTest {
+        sdk()
+        val (used, unused) = listOf(34, 35).map(::installImage)
+        avd("Pixel", "Pixel", api = 34, abi = hostAbi)
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        vm.onEvent(EmulatorEvent.DeleteVersions(setOf(used.sysdir, "../..", "system-images/android-99/google_apis/$hostAbi/")))
+        runCurrent()
+        assertEquals(emptyList(), notices)
+        assertTrue(Files.exists(used.dir) && Files.exists(unused.dir))
+    }
+
+    @Test
+    fun `a delete that another view model asked for is followed to its end`() = runTest {
+        sdk()
+        val image = installImage(34)
+        avd("Other", "Other")
+        val disk = HeldDispatcher()
+        val launcher = launcher(ioContext = disk)
+        val first = CoroutineScope(backgroundScope.coroutineContext + Job())
+        viewModel(launcher, scope = first).deleteVersions(image)
+        runCurrent()
+        first.cancel()
+        val vm = viewModel(launcher)
+        assertEquals(setOf(image.sysdir), vm.state.value.deletingVersions)
+        assertEquals(emptyList(), vm.unused)
+        disk.release()
+        runCurrent()
+        assertEquals(emptyList(), vm.state.value.versions)
+        assertEquals(emptySet(), vm.state.value.deletingVersions)
+    }
+
+    @Test
+    fun `a version an emulator is being created on is in use, before and after the catalog is read`() = runTest {
+        sdk()
+        val image = installImage(34)
+        avd("Other", "Other")
+        val disk = HeldDispatcher()
+        val vm = viewModel(launcher(ioContext = disk))
+        val seen = mutableListOf<List<SystemImage>>()
+        vm.onEvent(EmulatorEvent.Create(newAvd(image)))
+        runCurrent()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { s -> seen += s.unused.map { it.image } } }
+        assertEquals(listOf("Pixel 9"), vm.state.value.versions.single().users)
+        disk.release()
+        runCurrent()
+        assertEquals(listOf("Pixel 9"), vm.state.value.versions.single().users)
+        assertTrue(seen.all { it.isEmpty() }, "$seen")
+    }
+
     @Test
     fun `a finished one is listed once`() = runTest {
         sdk()
@@ -1734,7 +1996,8 @@ class EmulatorsViewModelTest {
         val downloads = EmulatorDownloads(
             scope = backgroundScope, installPackage = { _, _, _, _, _ -> error("nothing is installed") },
             cleanSdk = { onClean() }, createAvd = { _, _ -> error("nothing is created") }, startAvd = launcher::start,
-            whileNoneStarts = launcher::whileNoneStarts, isRunning = { false }, processAlive = launcher.processAlive,
+            whileNoneStarts = launcher::whileNoneStarts, awaitDeletes = launcher::awaitDeletes, isRunning = { false },
+            processAlive = launcher.processAlive,
             os = OpenPlatform.Linux, io = queue,
         )
         val vm = viewModel(launcher, downloads = downloads)

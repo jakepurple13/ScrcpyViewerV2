@@ -79,6 +79,8 @@ class EmulatorDownloads internal constructor(
     private val startAvd: (avd: Avd, sdk: AndroidSdk, cold: Boolean) -> Unit,
     /** [EmulatorLauncher.whileNoneStarts]. */
     private val whileNoneStarts: suspend (action: suspend () -> Unit) -> Unit,
+    /** [EmulatorLauncher.awaitDeletes]. */
+    private val awaitDeletes: suspend () -> Unit,
     /** [emulatorsRunningFrom] an SDK. */
     private val isRunning: (Path) -> Boolean,
     /** [EmulatorLauncher.processAlive]: one that leaves is worth a look before [stopCheckMillis] are over. */
@@ -96,6 +98,7 @@ class EmulatorDownloads internal constructor(
         createAvd = { new, avdHome -> launcher.create(new, avdHome, failureNotice = false) },
         startAvd = launcher::start,
         whileNoneStarts = launcher::whileNoneStarts,
+        awaitDeletes = launcher::awaitDeletes,
         isRunning = { emulatorsRunningFrom(it) },
         processAlive = launcher.processAlive,
     )
@@ -417,6 +420,8 @@ class EmulatorDownloads internal constructor(
         install.job = scope.launch(start = CoroutineStart.LAZY) {
             install.result = try {
                 cleanUp(item.sdkRoot).join()
+                // One that is going would still pass for installed, or take the new files with it.
+                awaitDeletes()
                 installPackage(item.pkg, item.sdkRoot, item.target, { move -> replace(install, move) }) { step ->
                     show(
                         install,

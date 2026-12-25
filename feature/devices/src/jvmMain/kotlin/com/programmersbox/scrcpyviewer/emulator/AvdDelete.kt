@@ -11,6 +11,7 @@ import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 import kotlin.io.path.extension
 import kotlin.io.path.name
+import kotlin.io.path.nameWithoutExtension
 
 /** Whether an AVD is the only one on its Android version. [Unknown] when any other AVD can't be read. */
 enum class ImageUse { OnlyThis, Shared, Unknown }
@@ -57,28 +58,49 @@ private fun sysdirKey(sysdir: String): List<String>? {
     return parts.drop(parts.lastIndexOf("system-images").coerceAtLeast(0))
 }
 
+/** An AVD's [name], and the [sysdirKey] of each Android version it uses: null for one that can't be told. */
+private class AvdUse(val name: String, val sysdirs: List<List<String>?>)
+
 /**
- * Whether another AVD of [avdHome], Gradle managed devices included, uses [avd]'s Android version. Reads every `.ini`
- * itself, because [readAvds] hides the AVDs it can't read.
+ * What every AVD of [avdHome] uses, Gradle managed devices included, but not the one of [except]. Reads every `.ini`
+ * itself, because [readAvds] hides the AVDs it can't read. Null when a folder can't be listed.
  */
-internal fun imageUse(avd: Avd, avdHome: Path): ImageUse {
-    val own = avd.sysdir?.let(::sysdirKey) ?: return ImageUse.Unknown
-    val others = (allInis(avdHome) ?: return ImageUse.Unknown).filterNot { isSame(it, avd.ini) }
-    val used = others.mapNotNull { ini ->
+private fun avdUses(avdHome: Path, except: Path? = null): List<AvdUse>? =
+    allInis(avdHome)?.filterNot { except != null && isSame(it, except) }?.mapNotNull { ini ->
+        val id = ini.nameWithoutExtension
         runCatching {
             val folder = folderOf(ini) ?: return@mapNotNull null
             val config = parseIni(Files.readString(folder.resolve("config.ini")))
             // The emulator falls back to image.sysdir.2 for files the first one doesn't have.
             val sysdirs = config.filterKeys { it.startsWith("image.sysdir.") }.values.map(::sysdirKey)
-            sysdirs.ifEmpty { listOf(null) }
-        }.getOrDefault(listOf(null))
+            AvdUse(config["avd.ini.displayname"]?.takeIf { it.isNotBlank() } ?: id, sysdirs.ifEmpty { listOf(null) })
+        }.getOrDefault(AvdUse(id, listOf(null)))
     }
+
+/** Whether another AVD of [avdHome], Gradle managed devices included, uses [avd]'s Android version. */
+internal fun imageUse(avd: Avd, avdHome: Path): ImageUse {
+    val own = avd.sysdir?.let(::sysdirKey) ?: return ImageUse.Unknown
+    val used = (avdUses(avdHome, except = avd.ini) ?: return ImageUse.Unknown).map { it.sysdirs }
     return when {
         used.any { own in it } -> ImageUse.Shared
         used.any { null in it } -> ImageUse.Unknown
         else -> ImageUse.OnlyThis
     }
 }
+
+/**
+ * The names of the AVDs of [avdHome] on [image], Gradle managed devices included, as [userNames] has them. Null when any
+ * AVD can't be read, whatever the others use: that one could be on it too.
+ */
+internal fun imageUsers(image: SystemImage, avdHome: Path): List<String>? {
+    val own = sysdirKey(image.sysdir) ?: return null
+    val uses = avdUses(avdHome) ?: return null
+    if (uses.any { null in it.sysdirs }) return null
+    return userNames(uses.filter { own in it.sysdirs }.map { it.name })
+}
+
+/** [names] sorted like the emulators' rows, each once. */
+internal fun userNames(names: List<String>): List<String> = names.distinct().sortedWith(byName({ it }, { it }))
 
 /**
  * True when deleting [folder] would take [path] with it. Follows [path] both as written and to where its links lead,

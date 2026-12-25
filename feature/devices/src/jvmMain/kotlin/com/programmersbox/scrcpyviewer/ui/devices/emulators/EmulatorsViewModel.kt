@@ -38,8 +38,10 @@ import com.programmersbox.scrcpyviewer.emulator.packages.licenseHash
 import com.programmersbox.scrcpyviewer.emulator.hostAbis
 import com.programmersbox.scrcpyviewer.emulator.imageFolder
 import com.programmersbox.scrcpyviewer.emulator.imageUse
+import com.programmersbox.scrcpyviewer.emulator.imageUsers
 import com.programmersbox.scrcpyviewer.emulator.installedImages
 import com.programmersbox.scrcpyviewer.emulator.readAvdsOrNull
+import com.programmersbox.scrcpyviewer.emulator.userNames
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
@@ -82,6 +84,12 @@ data class EmulatorRow(
     val turnOn: TurnOnStatus = TurnOnStatus.NotAsked,
 )
 
+/**
+ * An Android version of the SDK, and the names of the emulators on it: Gradle managed devices and new emulators that wait
+ * for it too. [size] is null until measured.
+ */
+data class InstalledVersion(val image: SystemImage, val users: List<String>, val size: Long?)
+
 /** Where the lists of versions to download are. */
 enum class RemoteState { NotLoaded, Loading, Loaded, Failed }
 
@@ -121,6 +129,15 @@ data class EmulatorsUiState(
     val tools: EmulatorTools = EmulatorTools(),
     /** By AVD id, the emulators that wait for their tools to start. */
     val installing: Map<String, PendingState> = emptyMap(),
+    /** [images] with who uses them. When an AVD can't be read, only the users that are known. */
+    val versions: List<InstalledVersion> = emptyList(),
+    /**
+     * Those of [versions] that can be deleted: no emulator uses them, and they aren't being deleted. Empty while the size of
+     * one isn't known, when an AVD can't be read, and when nothing can be written in the SDK.
+     */
+    val unused: List<InstalledVersion> = emptyList(),
+    /** By [SystemImage.sysdir], those of [versions] that are being deleted. */
+    val deletingVersions: Set<String> = emptySet(),
 ) {
     /** What to download before anything can start: empty when nothing is missing, null as in [EmulatorTools]. */
     val toolsNeeded: List<RemotePackage>? get() = tools.needed
@@ -196,6 +213,9 @@ sealed interface EmulatorEvent {
 
     /** Delete emulator, once confirmed in the dialog. [withImage] also deletes the Android version only it used. */
     data class Delete(val avdId: String, val withImage: Boolean) : EmulatorEvent
+
+    /** Deletes Android versions, by [SystemImage.sysdir]. Only those in [EmulatorsUiState.unused] go. */
+    data class DeleteVersions(val sysdirs: Set<String>) : EmulatorEvent
     data class SetExpanded(val expanded: Boolean) : EmulatorEvent
     data class SdkChosen(val path: String) : EmulatorEvent
     data object Reload : EmulatorEvent
@@ -216,6 +236,14 @@ private data class Catalog(
     val withRemote: Boolean = false,
     /** [avds] are all there are: the folder they are in could be read. */
     val complete: Boolean = false,
+    /** By [SystemImage.sysdir], the names of the emulators on each of [images], as far as they could be read. */
+    val users: Map<String, List<String>> = emptyMap(),
+    /** Those of [images] that can be deleted once they have no users. None when an AVD can't be read: it could use any. */
+    val deletableVersions: Set<SystemImage> = emptySet(),
+    /** Being created without a download. Not read from the disk, so a read keeps it. */
+    val creating: List<NewAvd> = emptyList(),
+    /** The folders of the versions being deleted. One leaves with the first read that began after its delete ended. */
+    val deletingVersions: Set<Path> = emptySet(),
 )
 
 /** What comes from the catalog and from the new emulators, taken together so that a row never shows in both or neither. */
@@ -305,6 +333,11 @@ class EmulatorsViewModel(
             rowKeys[id] = new.key
             false
         }
+        val versions = cat.images.map { image ->
+            val coming = (pending.map { it.new } + cat.creating).filter { isSameVersion(it.image, image) }.map { it.name }
+            InstalledVersion(image, userNames(cat.users[image.sysdir].orEmpty() + coming), sizes[image.dir])
+        }
+        val unused = versions.filter { it.users.isEmpty() && it.image in cat.deletableVersions && it.image.dir !in cat.deletingVersions }
         EmulatorsUiState(
             sdk = cat.sdk,
             // Only catalog AVDs: the launcher's map may hold others (an emulator of a Gradle managed device).
@@ -336,6 +369,9 @@ class EmulatorsViewModel(
             supported = launched.supported,
             tools = cat.tools,
             installing = listing.installing,
+            versions = versions,
+            unused = unused.takeIf { all -> all.none { it.size == null } }.orEmpty(),
+            deletingVersions = cat.images.filter { it.dir in cat.deletingVersions }.mapTo(mutableSetOf()) { it.sysdir },
         )
     }.stateIn(
         viewModelScope, SharingStarted.Eagerly,
@@ -364,6 +400,15 @@ class EmulatorsViewModel(
                     if (ended || new.avdId != null) new.key to (new.avdId ?: new.state) else null
                 }
                 if ((now - before).isNotEmpty()) reload()
+                before = now
+            }
+        }
+        // Not only those asked for here: a view model that is gone by now can have asked too.
+        viewModelScope.launch {
+            var before = emptySet<Path>()
+            launcher.deletingImages.collect { now ->
+                catalog.update { it.copy(deletingVersions = it.deletingVersions + now) }
+                if (!now.containsAll(before)) reload()
                 before = now
             }
         }
@@ -409,6 +454,7 @@ class EmulatorsViewModel(
             is EmulatorEvent.CancelPending -> cancel(event.key)
             is EmulatorEvent.RetryPending -> downloads.retry(event.key)
             is EmulatorEvent.Delete -> delete(event.avdId, event.withImage)
+            is EmulatorEvent.DeleteVersions -> deleteVersions(event.sysdirs)
             is EmulatorEvent.SetExpanded -> settings.update { it.copy(emulatorsExpanded = event.expanded) }
             is EmulatorEvent.SdkChosen -> {
                 // Saved even when it is not an SDK: the section then says what it found there.
@@ -510,15 +556,19 @@ class EmulatorsViewModel(
             downloads.add(new, current.sdk?.sdkRoot ?: return, avdHome(env, home), tools)
             return
         }
+        catalog.update { it.copy(creating = it.creating + new) }
         val result = launcher.launchCreate(new, avdHome(env, home))
         viewModelScope.launch {
-            val avd = result.await().getOrNull() ?: return@launch
+            val avd = result.await().getOrNull()
+                ?: return@launch catalog.update { it.copy(creating = it.creating - new) }
             // Listed before the catalog is read again: the notice's Start looks it up here. A read that ended just now
             // can have it already.
             catalog.update { c ->
                 c.copy(
                     avds = (c.avds.filter { it.id != avd.id } + avd).sortedWith(avdOrder),
                     deletableImages = c.deletableImages.filterValues { it.sysdir != avd.sysdir },
+                    users = c.users + (new.image.sysdir to c.users[new.image.sysdir].orEmpty() + avd.name),
+                    creating = c.creating - new,
                 )
             }
             reload()
@@ -566,7 +616,7 @@ class EmulatorsViewModel(
         // One that stopped being deletable while the dialog was open is passed on too: the launcher keeps it and says why.
         val image = if (withImage) {
             (current.deletableImages[avdId] ?: current.images.firstOrNull { it.sysdir == avd.sysdir })
-                ?.takeUnless { isNeeded(it, downloads.pending.value.filter { new -> new.avdId == null }) }
+                ?.takeUnless(::isAwaited)
         } else {
             null
         }
@@ -586,6 +636,24 @@ class EmulatorsViewModel(
         }
     }
 
+    /** Runs and reports like [wipe]. The launcher checks each again, also against the new emulators that come meanwhile. */
+    private fun deleteVersions(sysdirs: Set<String>) {
+        val now = state.value
+        val root = now.sdk?.sdkRoot ?: return
+        val images = now.unused.map { it.image }.filter { it.sysdir in sysdirs }
+        if (images.isEmpty()) return
+        val result = launcher.launchDeleteImages(images, root, avdHome(env, home), ::isAwaited)
+        catalog.update { c -> c.copy(deletingVersions = c.deletingVersions + images.map { it.dir }) }
+        viewModelScope.launch {
+            // As in [delete].
+            val gone = result.await().map { it.dir }
+            sizeJob?.cancel()
+            sizes.update { known -> known.filterKeys { it !in gone } }
+            gone.forEach { measuredAs.remove(it) }
+            reload()
+        }
+    }
+
     /** Deleting a failed one needs no words: there was nothing left to cancel. */
     private fun cancel(key: Long) = announceCanceled(downloads.cancel(key))
 
@@ -599,7 +667,14 @@ class EmulatorsViewModel(
     }
 
     private fun isNeeded(image: SystemImage, pending: List<PendingEmulator>): Boolean =
-        pending.any { it.new.image.sysdir == image.sysdir }
+        pending.any { isSameVersion(it.new.image, image) }
+
+    /** Case is ignored, as Windows and macOS do: one name comes from Google's list, the other from the disk. */
+    private fun isSameVersion(a: SystemImage, b: SystemImage) = a.sysdir.equals(b.sysdir, ignoreCase = true)
+
+    /** A new emulator needs [image] and has no AVD yet that says so, also when it failed: it can be retried. */
+    private fun isAwaited(image: SystemImage): Boolean =
+        isNeeded(image, downloads.pending.value.filter { it.avdId == null }) || catalog.value.creating.any { isSameVersion(it.image, image) }
 
     /** Only looks: a folder that isn't there, or isn't an SDK, just has nothing in it. */
     private fun readCatalog(remote: List<RemotePackage>?): Catalog {
@@ -619,6 +694,8 @@ class EmulatorsViewModel(
                 ?.takeIf { imageUse(avd, avdHome) == ImageUse.OnlyThis }
                 ?.let { avd.id to it }
         }
+        // After the AVDs, so that one made in between is only missing as a row.
+        val users = images.associateWith { imageUsers(it, avdHome) }
         // Nothing is installed in a folder with other things in it or one that can't be written, so nothing is offered.
         val offered = root?.takeIf { folder is InstallFolder.Ready }
             ?.let { offeredImages(remote.orEmpty(), images, it, abis) }.orEmpty()
@@ -644,6 +721,11 @@ class EmulatorsViewModel(
             tools = tools,
             withRemote = remote != null,
             complete = listed != null,
+            users = users.entries.associate { (image, names) ->
+                image.sysdir to (names ?: avds.filter { it.sysdir == image.sysdir }.map { it.name })
+            },
+            deletableVersions = images.takeIf { folder is InstallFolder.Ready && null !in users.values }.orEmpty()
+                .filterTo(mutableSetOf()) { imageFolder(it.dir, root!!) != null },
         )
     }
 
@@ -666,8 +748,15 @@ class EmulatorsViewModel(
         // Only of these can the read say that they are gone: one created meanwhile may come too late for it.
         val created = downloads.pending.value.filter { it.avdId != null }
         loadJob = viewModelScope.launch {
+            // One whose delete ends during the read can still be in it.
+            val deleting = launcher.deletingImages.value
             val next = withContext(io) { readCatalog(remote) }
-            catalog.value = next
+            catalog.update { last ->
+                next.copy(
+                    creating = last.creating,
+                    deletingVersions = last.deletingVersions intersect (deleting + launcher.deletingImages.value),
+                )
+            }
             if (next.complete) created.filter { new -> next.avds.none { it.id == new.avdId } }.forEach { downloads.settled(it.key) }
             // After the catalog is out, so that whatever is added from here on is for its SDK.
             downloads.keepOnly(next.sdk?.sdkRoot).forEach {

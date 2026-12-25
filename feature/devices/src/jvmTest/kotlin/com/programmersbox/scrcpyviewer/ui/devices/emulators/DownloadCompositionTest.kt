@@ -116,7 +116,7 @@ class DownloadCompositionTest {
         val downloads = EmulatorDownloads(
             scope = scope, installPackage = { _, _, _, _, onStep -> report = onStep; awaitCancellation() }, cleanSdk = { false },
             createAvd = { _, _ -> error("not reached") }, startAvd = launcher::start, whileNoneStarts = launcher::whileNoneStarts,
-            isRunning = { false }, processAlive = launcher.processAlive, io = EmptyCoroutineContext,
+            awaitDeletes = launcher::awaitDeletes, isRunning = { false }, processAlive = launcher.processAlive, io = EmptyCoroutineContext,
         )
         val emulators = EmulatorsViewModel(
             launcher, settings, EmulatorEnvironment(env::get, tmp, { 1L }), downloads,

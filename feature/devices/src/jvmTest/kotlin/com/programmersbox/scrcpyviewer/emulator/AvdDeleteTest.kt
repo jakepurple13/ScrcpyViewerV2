@@ -415,6 +415,40 @@ class AvdDeleteTest {
         assertEquals(ImageUse.Unknown, imageUse(pixel, root.resolve("no such home")))
     }
 
+    @Test
+    fun `image users are the names of the avds on it, however they write it`() {
+        val image = image("android-34")
+        avd("b")
+        avd("C", sysdir = "$sdk\\${sysdir34.uppercase().replace('/', '\\')}")
+        avd("other", sysdir = "system-images/android-35/google_apis/arm64-v8a/\nimage.sysdir.2=$sysdir34")
+        avd("Tablet", sysdir = "system-images/android-35/google_apis/arm64-v8a/")
+        // A second one with the same name, and one without any.
+        Files.writeString(avd("b2").resolve("config.ini"), "avd.ini.displayname=b\nimage.sysdir.1=$sysdir34\n")
+        Files.writeString(avd("a_id").resolve("config.ini"), "image.sysdir.1=$sysdir34\n")
+        assertEquals(listOf("a_id", "b", "C", "other"), imageUsers(image, home))
+        assertEquals(emptyList(), imageUsers(image("android-36"), home))
+    }
+
+    @Test
+    fun `image users count gradle managed devices`() {
+        avd("dev34_Pixel_6", home = Files.createDirectories(home.resolve("gradle-managed")))
+        assertEquals(listOf("dev34_Pixel_6"), imageUsers(image("android-34"), home))
+    }
+
+    @Test
+    fun `image users are unknown when any avd cannot be read`() {
+        val image = image("android-34")
+        avd("Pixel")
+        val managed = Files.createDirectories(home.resolve("gradle-managed"))
+        for (where in listOf(home, managed)) {
+            ini("Broken", root.resolve("nowhere"), where)
+            assertEquals(null, imageUsers(image, home), where.name)
+            Files.delete(where.resolve("Broken.ini"))
+        }
+        assertEquals(listOf("Pixel"), imageUsers(image, home))
+        assertEquals(null, imageUsers(image, root.resolve("no such home")))
+    }
+
     // The Android version
 
     private fun image(folder: String, tag: String = "google_apis", sdk: Path = this.sdk): SystemImage {
