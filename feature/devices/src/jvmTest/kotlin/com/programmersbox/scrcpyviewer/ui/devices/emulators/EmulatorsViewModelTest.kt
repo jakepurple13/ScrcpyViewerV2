@@ -251,7 +251,7 @@ class EmulatorsViewModelTest {
     @Test
     fun `no sdk shows the platform default`() = runTest {
         val vm = viewModel()
-        assertEquals(SdkLookup.NotFound("~/Android/Sdk"), vm.state.value.sdk)
+        assertEquals(SdkLookup.NotFound("~/Android/Sdk", home.resolve("Android").resolve("Sdk")), vm.state.value.sdk)
         assertTrue(vm.state.value.rows.isEmpty())
     }
 

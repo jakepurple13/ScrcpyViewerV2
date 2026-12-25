@@ -66,10 +66,22 @@ class AndroidSdkTest {
     @Test
     fun `nothing found reports the default path`() {
         val home = tmp.resolve("empty-home")
-        assertEquals(SdkLookup.NotFound("~/Library/Android/sdk"), findSdk(null, env(), home, OpenPlatform.Mac))
-        assertEquals(SdkLookup.NotFound("~/Android/Sdk"), findSdk(null, env(), home, OpenPlatform.Linux))
         assertEquals(
-            SdkLookup.NotFound("%LOCALAPPDATA%\\Android\\Sdk"),
+            SdkLookup.NotFound("~/Library/Android/sdk", home.resolve("Library").resolve("Android").resolve("sdk")),
+            findSdk(null, env(), home, OpenPlatform.Mac),
+        )
+        assertEquals(
+            SdkLookup.NotFound("~/Android/Sdk", home.resolve("Android").resolve("Sdk")),
+            findSdk(null, env(), home, OpenPlatform.Linux),
+        )
+        val local = tmp.resolve("no-local")
+        assertEquals(
+            SdkLookup.NotFound("%LOCALAPPDATA%\\Android\\Sdk", local.resolve("Android").resolve("Sdk")),
+            findSdk(null, env("LOCALAPPDATA" to local.toString()), home, OpenPlatform.Windows),
+        )
+        // Without LOCALAPPDATA there is nowhere to install.
+        assertEquals(
+            SdkLookup.NotFound("%LOCALAPPDATA%\\Android\\Sdk", null),
             findSdk(null, env(), home, OpenPlatform.Windows),
         )
     }
