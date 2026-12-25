@@ -263,9 +263,17 @@ check('dark mode tile changes the phone', async p => {
   ok(await bg() !== before, 'the screen went dark');
 });
 
+/** Picks an Android version in the New emulator dialog. */
+const version = async (p, name) => {
+  await p.locator('.dlg').getByRole('button', { name: 'Android version' }).click();
+  await p.getByRole('menuitem', { name }).click();
+};
+
 check('emulators can be created and deleted', async p => {
   const add = p.getByRole('button', { name: 'New emulator' }), dlg = p.locator('.dlg');
   await add.click();
+  eq(await dlg.getByLabel('Name', { exact: true }).inputValue(), 'Pixel 9 Android 17');
+  await version(p, 'Android 16');
   eq(await dlg.getByLabel('Name', { exact: true }).inputValue(), 'Pixel 9 Android 16');
   await dlg.getByRole('radio', { name: 'Tablet' }).click();
   eq(await dlg.getByLabel('Name', { exact: true }).inputValue(), 'Pixel Tablet Android 16');
@@ -286,6 +294,58 @@ check('emulators can be created and deleted', async p => {
   await dlg.getByText('Frees 11.0 GB').waitFor();
   await dlg.getByRole('button', { name: 'Delete' }).click();
   await p.getByText('Deleted Pixel Tablet. Freed 11.0 GB.').waitFor();
+});
+
+check('a new emulator downloads its Android version first', async p => {
+  const add = p.getByRole('button', { name: 'New emulator' }), dlg = p.locator('.dlg').first(), create = dlg.getByRole('button', { name: 'Create' });
+  await add.click();
+  await dlg.getByText('Downloads 2.2 GB from Google first.').waitFor();
+  ok(await create.isDisabled(), 'Create waits for the license');
+  await dlg.getByRole('button', { name: 'Android SDK License' }).click();
+  await p.getByRole('dialog', { name: 'Android SDK License' }).getByRole('button', { name: 'Close' }).click();
+  await until(p, () => document.querySelectorAll('.dlg').length === 1);
+  await dlg.getByRole('checkbox').click();
+  await version(p, 'Android 16');
+  await dlg.getByText('Nothing to download.').waitFor();
+  eq(await dlg.getByRole('checkbox').count(), 0, 'no license for one that is here');
+  await version(p, 'Android 17');
+  ok(await create.isDisabled(), 'the tick is gone');
+  await dlg.getByRole('checkbox').click();
+  await create.click();
+  const row = p.locator('.emu', { hasText: 'Pixel 9 Android 17' });
+  await row.getByText(/Downloading .* of 2\.2 GB/).waitFor();
+  await row.getByRole('button', { name: 'Cancel download' }).click();
+  await p.getByText('Download canceled').waitFor();
+  await until(p, () => ![...document.querySelectorAll('.emu')].some(n => n.textContent.includes('Android 17')));
+  await add.click();
+  eq(await dlg.getByRole('checkbox').count(), 0, 'accepted once');
+  await create.click();
+  await row.getByRole('button', { name: 'Start' }).waitFor({ timeout: 15000 });
+});
+
+check('phones and tablets share a downloaded version, and a deleted one downloads again', async p => {
+  const add = p.getByRole('button', { name: 'New emulator' }), dlg = p.locator('.dlg').first(), create = dlg.getByRole('button', { name: 'Create' });
+  await add.click();
+  await dlg.getByRole('checkbox').click();
+  await create.click();
+  const row = p.locator('.emu', { hasText: 'Pixel 9 Android 17' });
+  await row.getByText(/Downloading/).waitFor();
+  await add.click();
+  await dlg.getByRole('radio', { name: 'Tablet' }).click();
+  await dlg.getByText('Already downloading. Yours is created after it.').waitFor();
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  await row.getByRole('button', { name: 'Start' }).waitFor({ timeout: 15000 });
+  await add.click();
+  await dlg.getByRole('radio', { name: 'Tablet' }).click();
+  await dlg.getByText('Nothing to download.').waitFor();
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  await p.getByRole('button', { name: 'More for Pixel 9 Android 17' }).click();
+  await p.getByRole('menuitem', { name: 'Delete emulator…' }).click();
+  await dlg.getByRole('checkbox').click();
+  await dlg.getByRole('button', { name: 'Delete' }).click();
+  await until(p, () => !document.querySelector('.dlg'));
+  await add.click();
+  await dlg.getByText('Downloads 2.2 GB from Google first.').waitFor();
 });
 
 check('launch from Apps opens on the phone', async p => {

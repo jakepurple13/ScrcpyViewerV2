@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
+import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.onEdt
@@ -27,6 +28,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.emulator.deviceProfiles
+import com.programmersbox.scrcpyviewer.emulator.PendingState
+import com.programmersbox.scrcpyviewer.emulator.PendingEmulator
+import com.programmersbox.scrcpyviewer.emulator.NewAvd
 import com.programmersbox.scrcpyviewer.emulator.AndroidSdk
 import com.programmersbox.scrcpyviewer.emulator.Avd
 import com.programmersbox.scrcpyviewer.emulator.AvdKind
@@ -594,46 +599,89 @@ class EmulatorSectionTest {
 
     @Test
     fun `New sits before the chevron and does not fold the section`() = onEdt {
-        for (width in listOf(240, 360, 700)) withSection(ui(row(pixel)).copy(images = images), width = width) {
+        for (width in listOf(240, 360, 700)) withSection(ui(row(pixel)).copy(offers = images), width = width) {
             val new = need("New emulator").boundsInRoot
             val chevron = need("Collapse").boundsInRoot
             assertTrue(new.width > 0 && new.right <= chevron.left && chevron.right <= width, "$new, $chevron at $width")
             click("New emulator")
             frames(40)
             assertNotNull(node("Create"), "the dialog is open")
-            assertEquals(emptyList(), events)
+            assertEquals(listOf<EmulatorEvent>(EmulatorEvent.LoadVersions), events)
         }
     }
 
     @Test
-    fun `New is off with no installed Android version`() = onEdt {
-        withSection(ui(row(pixel))) {
-            val new = need("New emulator")
-            assertTrue(new.off)
-            assertEquals("No Android versions on this computer yet", new.config.getOrNull(SemanticsProperties.StateDescription))
+    fun `a version whose license isn't accepted waits for the tick`() = onEdt {
+        val offer = testDownload(37)
+        val open = ui(row(pixel)).copy(offers = listOf(offer), remote = RemoteState.Loaded)
+        withSection(open.copy(licensesToAccept = mapOf(sdkLicense.id to sdkLicense))) {
             click("New emulator")
-            frames(20)
-            assertEquals(null, node("Create"))
-            assertEquals(emptyList(), events)
-            section = section.copy(images = images)
-            frames(5)
-            assertFalse(need("New emulator").off)
+            frames(60)
+            assertTrue(need("Create").off)
+            // On the box: the middle of the row is the link.
+            click(need("I accept the Android SDK License").boundsInRoot.centerLeft + Offset(12f, 0f))
+            frames(10)
+            assertFalse(need("Create").off)
+            click("Create")
+            frames(30)
+            val create = events.filterIsInstance<EmulatorEvent.Create>().single()
+            assertEquals(offer, create.new.image)
+            assertEquals(sdkLicense, create.acceptedLicense)
+        }
+        withSection(open) {
+            click("New emulator")
+            frames(60)
+            click("Create")
+            frames(30)
+            assertNull(events.filterIsInstance<EmulatorEvent.Create>().single().acceptedLicense, "none was asked for")
         }
     }
 
     @Test
-    fun `New is off when no installed version fits any kind`() = onEdt {
-        val pages16k = listOf(testImage(36, "google_apis_playstore_ps16k"))
-        withSection(ui(row(pixel)).copy(images = pages16k)) { assertTrue(need("New emulator").off) }
-        withSection(ui().copy(images = pages16k)) {
-            assertTrue(need("New emulator").off)
-            assertNotNull(node("No emulators yet. Create one in Android Studio's Device Manager."), "the card has no button either")
+    fun `the dialog gets the space, the emulator's version and the state of the lists`() = onEdt {
+        val open = ui(row(pixel)).copy(
+            offers = listOf(testDownload(37, minEmulator = Revision(36, 5)), testImage(36)), remote = RemoteState.Failed,
+            freeSpace = 1L shl 30, emulatorVersion = Revision(36, 1),
+        )
+        withSection(open) {
+            click("New emulator")
+            frames(60)
+            assertTrue(need("Create").off, "too little space")
+            assertNotNull(node("Needs emulator 36.5"))
+            assertNotNull(node("Couldn't load the versions to download."))
+        }
+    }
+
+    @Test
+    fun `New is on with no installed version`() = onEdt {
+        for (installed in listOf(emptyList(), listOf(testImage(36, "google_apis_playstore_ps16k")))) {
+            withSection(ui(row(pixel)).copy(offers = installed)) {
+                assertFalse(need("New emulator").off)
+                click("New emulator")
+                frames(40)
+                assertNotNull(node("Create"), "the dialog is open")
+            }
+            withSection(ui().copy(offers = installed)) {
+                assertNotNull(node("No emulators yet"))
+                assertNotNull(node("Create a virtual phone, tablet, watch or TV to use without a real device."))
+            }
+        }
+    }
+
+    @Test
+    fun `names of pending emulators are taken in the dialog`() = onEdt {
+        val pending = PendingEmulator(1, NewAvd("Pixel 9 Android 16", deviceProfiles.first(), images[0]), PendingState.Waiting)
+        withSection(ui(row(pixel)).copy(offers = images, pending = listOf(pending))) {
+            click("New emulator")
+            frames(40)
+            click("Create")
+            assertEquals("Pixel 9 Android 16 (2)", events.filterIsInstance<EmulatorEvent.Create>().single().new.name)
         }
     }
 
     @Test
     fun `New opens on Watch with only a watch version`() = onEdt {
-        withSection(ui(row(pixel)).copy(images = listOf(testImage(34, "android-wear", "Wear OS 5")))) {
+        withSection(ui(row(pixel)).copy(offers = listOf(testImage(34, "android-wear", "Wear OS 5")))) {
             click("New emulator")
             frames(40)
             click("Create")
@@ -643,7 +691,7 @@ class EmulatorSectionTest {
 
     @Test
     fun `Create makes the emulator and opens a folded section`() = onEdt {
-        for (expanded in listOf(true, false)) withSection(ui(row(pixel), expanded = expanded).copy(images = images)) {
+        for (expanded in listOf(true, false)) withSection(ui(row(pixel), expanded = expanded).copy(offers = images)) {
             click("New emulator")
             frames(40)
             click("Create")
@@ -656,7 +704,7 @@ class EmulatorSectionTest {
 
     @Test
     fun `with no emulators the section offers to make one`() = onEdt {
-        withSection(ui().copy(images = images)) {
+        withSection(ui().copy(offers = images)) {
             assertNotNull(node("No emulators yet"))
             // The header's button and the card's.
             val buttons = nodes().filter { SemanticsActions.OnClick in it.config && it.says("New emulator") }
@@ -665,7 +713,6 @@ class EmulatorSectionTest {
             frames(40)
             assertNotNull(node("Create"))
         }
-        withSection(ui()) { assertNotNull(node("No emulators yet. Create one in Android Studio's Device Manager.")) }
     }
 
     @Test
@@ -764,8 +811,8 @@ class EmulatorSectionTest {
 
     @Test
     fun `leaving rows keep their place, and one that comes back stays`() {
-        fun ids(entries: List<RowEntry>) = entries.joinToString { it.id.take(1) + if (it.present) "" else "-" }
-        fun rows(vararg ids: String) = ids.map { row(avd(it, it)) }
+        fun ids(entries: List<RowEntry>) = entries.joinToString { it.key.toString().take(1) + if (it.present) "" else "-" }
+        fun rows(vararg ids: String) = ids.map { ListedRow.Real(row(avd(it, it))) }
         val all = nextRowEntries(emptyList(), rows("a", "b", "c", "d"))
         val without = nextRowEntries(all, rows("c"))
         assertEquals("a-, b-, c, d-", ids(without))

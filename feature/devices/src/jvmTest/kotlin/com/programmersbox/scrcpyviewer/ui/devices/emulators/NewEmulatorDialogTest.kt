@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.programmersbox.scrcpyviewer.emulator.Avd
@@ -23,6 +24,8 @@ import com.programmersbox.scrcpyviewer.emulator.AvdState
 import com.programmersbox.scrcpyviewer.emulator.NewAvd
 import com.programmersbox.scrcpyviewer.emulator.SystemImage
 import com.programmersbox.scrcpyviewer.emulator.deviceProfiles
+import com.programmersbox.scrcpyviewer.emulator.packages.License
+import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.onEdt
@@ -45,13 +48,18 @@ class NewEmulatorDialogTest {
 
     private class Calls {
         val created = mutableListOf<NewAvd>()
+        val accepted = mutableListOf<License?>()
         val deleted = mutableListOf<Boolean>()
         var dismissed = 0
+        var loads = 0
     }
 
     private var visible by mutableStateOf(true)
     private var images by mutableStateOf(emptyList<SystemImage>())
     private var names by mutableStateOf(emptySet<String>())
+    private var remote by mutableStateOf(RemoteState.Loaded)
+    private var licenses by mutableStateOf(emptyMap<String, License>())
+    private var downloading by mutableStateOf(emptySet<Path>())
 
     /** The New emulator dialog, open over a plain surface; [block] drives it. */
     private fun newDialog(
@@ -61,14 +69,25 @@ class NewEmulatorDialogTest {
         height: Int = 1100,
         motion: Boolean = true,
         style: ThemeStyle = ThemeStyle.Material,
+        remote: RemoteState = RemoteState.Loaded,
+        licenses: List<License> = emptyList(),
+        freeSpace: Long? = null,
+        emulator: Revision? = null,
+        downloading: Set<Path> = emptySet(),
         block: SceneDriver.(Calls) -> Unit,
     ): Calls {
+        this.downloading = downloading
         this.images = images
         this.names = names
+        this.remote = remote
+        this.licenses = licenses.associateBy { it.id }
         return scene(width, height, style, block) { calls ->
             NewEmulatorDialog(
                 visible, this.images, this.names,
-                onCreate = { calls.created += it; visible = false },
+                emulator = emulator, remote = this.remote, freeSpace = freeSpace, licensesToAccept = this.licenses,
+                downloading = this.downloading,
+                onLoad = { calls.loads++ },
+                onCreate = { new, license -> calls.created += new; calls.accepted += license; visible = false },
                 onDismiss = { calls.dismissed++; visible = false },
                 motion = motion,
             )
@@ -214,7 +233,7 @@ class NewEmulatorDialogTest {
         newDialog {
             click("TV")
             frames(60)
-            assertNotNull(node("No Android TV version on this computer yet."))
+            assertNotNull(node("No Android TV version for this computer."))
             assertEquals(0, versions().size)
             assertTrue(need("Create").off)
             assertNull(node("Ready in a few seconds. Nothing to download."))
@@ -445,6 +464,447 @@ class NewEmulatorDialogTest {
         val tv: SceneDriver.() -> Unit = { nodes().first { it.says("TV") && SemanticsActions.OnClick in it.config }.config[SemanticsActions.OnClick].action?.invoke() }
         distances(motion = true, "More options", "Create", width = 360, change = tv).let { (from, v) -> assertGlides(from, v, "footer") }
         distances(motion = false, "More options", "Create", width = 360, change = tv).let { (from, v) -> assertSnaps(from, v, "footer") }
+    }
+
+    // --- Downloading a version ----------------------------------------------------------------------------------------
+
+    private val ready = "Ready in a few seconds. Nothing to download."
+    private val downloads = "Downloads 2.2 GB from Google first."
+    private val loading = "Loading more versions…"
+    private val failed = "Couldn't load the versions to download."
+    private fun accept(title: String = "Android SDK License") = "I accept the $title"
+    private fun SceneDriver.box() = nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.Role) == Role.Checkbox }
+    private fun SceneDriver.ticked() = box()?.config?.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On
+
+    /** On the box itself: the middle of the row is the link. */
+    private fun SceneDriver.tick() = click(assertNotNull(box()).boundsInRoot.centerLeft + Offset(12f, 0f))
+
+    @Test
+    fun `a version says it is on this computer or how big it is`() = onEdt {
+        newDialog(listOf(testDownload(37), testImage(36), testDownload(35, size = 800L shl 20))) {
+            assertTrue(need("Android 17").says("2.2 GB"))
+            assertTrue(need("Android 16").says("On this computer"))
+            assertTrue(need("Android 15").says("800.0 MB"))
+        }
+    }
+
+    @Test
+    fun `a version that needs a newer emulator is off and says so`() = onEdt {
+        val images = listOf(testDownload(37, minEmulator = Revision(36, 5)), testImage(36))
+        newDialog(images, emulator = Revision(36, 1)) {
+            val row = need("Android 17")
+            assertTrue(row.says("Needs emulator 36.5") && row.off && !row.says("2.2 GB"))
+            click("Android 17")
+            frames(40)
+            assertTrue(picked().says("Android 16"))
+            repeat(12) {
+                key(Key.Tab)
+                assertFalse(assertNotNull(focused()).says("Android 17"), "Tab passes it by")
+            }
+        }
+        newDialog(images, emulator = Revision(36, 5)) { assertFalse(need("Android 17").off) }
+    }
+
+    @Test
+    fun `Older versions hands focus to the first one that can be chosen`() = onEdt {
+        val old = testDownload(34, minEmulator = Revision(36, 5))
+        newDialog(five.take(3) + old + testImage(33), emulator = Revision(36, 1)) {
+            click("Older versions")
+            frames(60)
+            assertTrue(assertNotNull(focused()).says("Android 13"))
+        }
+    }
+
+    @Test
+    fun `more versions load, or fail with Retry`() = onEdt {
+        for (motion in listOf(true, false)) {
+            val calls = newDialog(five.take(2), remote = RemoteState.Loading, motion = motion) {
+                assertTrue(need(loading).boundsInRoot.top >= need("Android 16").boundsInRoot.bottom, "after the versions")
+                assertFalse(need("Create").off)
+                remote = RemoteState.Failed
+                frames(60)
+                assertNull(node(loading))
+                assertNotNull(node(failed))
+                click("Retry")
+                remote = RemoteState.Loading
+                frames(60)
+                assertNull(node(failed))
+                remote = RemoteState.Loaded
+                images = five.take(2) + testDownload(35)
+                frames(60)
+                assertNull(node(loading))
+                assertNotNull(node("Android 15"))
+            }
+            assertEquals(1, calls.loads)
+        }
+    }
+
+    @Test
+    fun `with no versions at all the loading and failure lines take the list's place`() = onEdt {
+        val none = "No Android version without the Play Store for this computer."
+        newDialog(emptyList(), remote = RemoteState.NotLoaded) {
+            assertNotNull(node(loading))
+            assertNull(node(none))
+            assertTrue(need("Create").off)
+            remote = RemoteState.Failed
+            frames(60)
+            assertNotNull(node(failed))
+            assertNull(node(none))
+            remote = RemoteState.Loaded
+            frames(60)
+            assertNotNull(node(none))
+        }
+    }
+
+    @Test
+    fun `the loading line has a spinner only with motion`() = onEdt {
+        for (motion in listOf(true, false)) newDialog(five.take(2), remote = RemoteState.Loading, motion = motion) {
+            assertNotNull(node(loading))
+            assertEquals(motion, nodes().any { SemanticsProperties.ProgressBarRangeInfo in it.config }, "motion $motion")
+        }
+    }
+
+    @Test
+    fun `lists that arrive move an untouched form to a version with a license, and Create waits for it`() = onEdt {
+        val calls = newDialog(listOf(testImage(36)), remote = RemoteState.Loading, licenses = listOf(sdkLicense)) {
+            assertFalse(need("Create").off)
+            assertNull(box())
+            images = listOf(testDownload(37)) + images
+            remote = RemoteState.Loaded
+            frames(60)
+            assertEquals("Pixel 9 Android 17", name())
+            assertNotNull(box())
+            assertTrue(need("Create").off)
+            click(nameField().boundsInRoot.center)
+            key(Key.Enter)
+            frames(30)
+        }
+        assertEquals(emptyList(), calls.created)
+    }
+
+    @Test
+    fun `lists that arrive keep the version of a form the user changed`() = onEdt {
+        val touches = mapOf<String, SceneDriver.() -> Unit>(
+            "name" to { type("Mine") },
+            "storage" to { click("More options"); frames(60); click("16 GB") },
+            "memory" to { click("More options"); frames(60); click("8 GB") },
+        )
+        for ((what, touch) in touches) newDialog(listOf(testImage(36)), remote = RemoteState.Loading, licenses = listOf(sdkLicense)) {
+            touch()
+            images = listOf(testDownload(37)) + images
+            remote = RemoteState.Loaded
+            frames(60)
+            assertNull(box(), "$what: still Android 16")
+            assertNotNull(node(ready), what)
+            assertFalse(need("Create").off, what)
+        }
+        // The tick was for this version.
+        newDialog(listOf(testDownload(36)), remote = RemoteState.Loading, licenses = listOf(sdkLicense)) {
+            tick()
+            images = listOf(testDownload(37)) + images
+            remote = RemoteState.Loaded
+            frames(60)
+            assertEquals("Pixel 9 Android 16", name())
+            assertFalse(need("Create").off)
+        }
+    }
+
+    @Test
+    fun `a new text of the license clears the tick by itself`() = onEdt {
+        newDialog(listOf(testDownload(37)), licenses = listOf(sdkLicense)) {
+            tick()
+            assertFalse(need("Create").off)
+            val changed = License(sdkLicense.id, "Other terms")
+            images = listOf(testDownload(37, license = changed))
+            licenses = mapOf(changed.id to changed)
+            frames(30)
+            assertTrue(need("Create").off)
+        }
+    }
+
+    @Test
+    fun `the license is read and accepted with the keyboard alone`() = onEdt {
+        val calls = newDialog(listOf(testDownload(37)), licenses = listOf(sdkLicense)) {
+            fun tabTo(what: String, found: () -> Boolean) {
+                repeat(20) { if (!found()) key(Key.Tab) }
+                assertTrue(found(), "Tab reaches $what")
+            }
+            tabTo("the box") { focused()?.config?.getOrNull(SemanticsProperties.Role) == Role.Checkbox }
+            key(Key.Spacebar)
+            assertEquals(ToggleableState.On, box()?.config?.getOrNull(SemanticsProperties.ToggleableState))
+            key(Key.Tab)
+            assertTrue(assertNotNull(focused()).says("Android SDK License"), "then the link")
+            key(Key.Enter)
+            frames(60)
+            assertNotNull(node("1. Introduction"))
+            tabTo("Close") { focused()?.says("Close") == true }
+            key(Key.Enter)
+            frames(60)
+            assertNull(node("1. Introduction"))
+            assertTrue(assertNotNull(focused()).says("Android SDK License"), "back on the link")
+            tabTo("Create") { focused()?.says("Create") == true }
+            key(Key.Enter)
+            frames(30)
+        }
+        assertEquals(1, calls.created.size)
+        assertEquals(listOf<License?>(sdkLicense), calls.accepted)
+    }
+
+    @Test
+    fun `focus stays on its version while more load`() = onEdt {
+        newDialog(listOf(testImage(36), testImage(35)), remote = RemoteState.Loading) {
+            click("Android 15")
+            assertTrue(assertNotNull(focused()).says("Android 15"))
+            images = listOf(testDownload(37)) + images
+            remote = RemoteState.Loaded
+            frames(60)
+            assertTrue(assertNotNull(focused()).says("Android 15"))
+        }
+    }
+
+    @Test
+    fun `the footer says what Create does`() = onEdt {
+        val versions = listOf(testDownload(37), testImage(36))
+        newDialog(versions, freeSpace = 100L shl 30) {
+            assertNotNull(node(downloads))
+            assertFalse(need("Create").off)
+            click("Android 16")
+            frames(40)
+            assertNotNull(node(ready))
+            assertNull(node(downloads))
+            assertFalse(need("Create").off)
+        }
+        val calls = newDialog(versions, freeSpace = 9L shl 30) {
+            assertNotNull(node("Needs about 11 GB free. This computer has 9.0 GB."))
+            assertNull(node(downloads))
+            assertTrue(need("Create").off)
+            click(nameField().boundsInRoot.center)
+            key(Key.Enter)
+            assertNotNull(node("New emulator"), "Enter doesn't get past it")
+            click("Android 16")
+            frames(40)
+            assertNotNull(node(ready))
+            assertFalse(need("Create").off)
+        }
+        assertEquals(emptyList(), calls.created)
+    }
+
+    @Test
+    fun `a version that is downloading for another emulator says so`() = onEdt {
+        val versions = listOf(testDownload(37), testDownload(36))
+        val shared = "Already downloading. Yours is created after it."
+        // Room for the emulator, not for another download.
+        newDialog(versions, freeSpace = 5L shl 30, licenses = listOf(sdkLicense), downloading = setOf(versions[0].dir)) {
+            assertNotNull(node(shared))
+            assertTrue(need("Android 17").says("Downloading"))
+            assertFalse(need("Android 17").says("2.2 GB"))
+            assertTrue(need("Android 16").says("2.2 GB"))
+            assertNotNull(box(), "its license is asked for like any other")
+            assertTrue(need("Create").off)
+            tick()
+            frames(40)
+            assertFalse(need("Create").off)
+            // The other one was canceled.
+            downloading = emptySet()
+            frames(60)
+            assertNull(node(shared))
+            assertTrue(need("Android 17").says("2.2 GB"))
+            assertTrue(need("Create").off)
+        }
+    }
+
+    @Test
+    fun `the size of a version fades to Downloading, with motion or not`() = onEdt {
+        val version = testDownload(37)
+        for (motion in listOf(true, false)) {
+            newDialog(listOf(version), motion = motion) {
+                downloading = setOf(version.dir)
+                frames(2)
+                need("Android 17").let { assertTrue(it.says("Downloading") && it.says("2.2 GB"), "motion $motion") }
+                frames(60)
+                need("Android 17").let { assertTrue(it.says("Downloading") && !it.says("2.2 GB"), "motion $motion") }
+            }
+        }
+    }
+
+    @Test
+    fun `the box shows only for a license not accepted yet`() = onEdt {
+        newDialog(listOf(testDownload(37), testDownload(36, armLicense), testImage(35)), licenses = listOf(sdkLicense)) {
+            assertTrue(assertNotNull(box()).says(accept()))
+            click("Android 16")
+            frames(60)
+            assertNull(box(), "accepted before")
+            assertFalse(need("Create").off)
+            click("Android 15")
+            frames(60)
+            assertNull(box(), "installed")
+        }
+    }
+
+    @Test
+    fun `Create is off until it is ticked`() = onEdt {
+        val calls = newDialog(listOf(testDownload(37)), licenses = listOf(sdkLicense)) {
+            assertTrue(need("Create").off)
+            click("Create")
+            click(nameField().boundsInRoot.center)
+            key(Key.Enter)
+            frames(30)
+            assertNotNull(node("New emulator"))
+            tick()
+            assertFalse(need("Create").off)
+            tick()
+            assertTrue(need("Create").off)
+            tick()
+            click("Create")
+        }
+        assertEquals(1, calls.created.size)
+    }
+
+    @Test
+    fun `another license clears the tick`() = onEdt {
+        val changed = sdkLicense.copy(text = "New terms")
+        val versions = listOf(testDownload(37), testDownload(36, armLicense), testImage(35), testDownload(34, changed))
+        newDialog(versions, licenses = listOf(sdkLicense, armLicense)) {
+            click("Older versions")
+            frames(60)
+            tick()
+            assertTrue(ticked())
+            click("Android 15")
+            frames(60)
+            click("Android 17")
+            frames(60)
+            assertTrue(ticked(), "still the same license")
+            for (other in listOf("Android 16", "Android 14")) {
+                click(other)
+                frames(60)
+                assertFalse(ticked(), other)
+                assertTrue(need("Create").off)
+                click("Android 17")
+                frames(60)
+                assertFalse(ticked(), "back from $other")
+                tick()
+            }
+        }
+    }
+
+    @Test
+    fun `closing the dialog clears the tick`() = onEdt {
+        newDialog(listOf(testDownload(37)), licenses = listOf(sdkLicense)) {
+            tick()
+            key(Key.Escape)
+            frames(30)
+            visible = true
+            frames(60)
+            assertFalse(ticked())
+            assertTrue(need("Create").off)
+        }
+    }
+
+    @Test
+    fun `its link shows the text, and Esc closes only that`() = onEdt {
+        val ways = mapOf<String, SceneDriver.() -> Unit>(
+            "Esc" to { key(Key.Escape) }, "Close" to { click("Close") }, "scrim" to { click(Offset(4f, 4f)) },
+        )
+        for ((way, close) in ways) {
+            val calls = newDialog(listOf(testDownload(37)), licenses = listOf(sdkLicense)) {
+                tick()
+                click("Android SDK License")
+                frames(60)
+                assertNotNull(node("Terms and Conditions"))
+                assertTrue(ticked(), "the link isn't the box")
+                close()
+                frames(60)
+                assertNull(node("Terms and Conditions"), way)
+                assertNotNull(node("New emulator"), way)
+                assertTrue(ticked())
+                assertTrue(assertNotNull(focused(), "$way: nothing is focused").says("Android SDK License"), way)
+                key(Key.Escape)
+                frames(30)
+                assertNull(node("New emulator"))
+            }
+            assertEquals(1, calls.dismissed)
+        }
+    }
+
+    @Test
+    fun `a long license opens in parts, and is all there soon after`() = onEdt {
+        val paragraphs = List(120) { "Paragraph $it. " + "All of this is part of the license. ".repeat(15).trim() }
+        val long = sdkLicense.copy(text = paragraphs.joinToString("\n\n"))
+        newDialog(listOf(testDownload(37, long)), licenses = listOf(long), width = 360, height = 480) {
+            fun laidOut() = paragraphs.count { node(it) != null }
+            click("Android SDK License")
+            assertTrue(laidOut() in 1..40, "at first: ${laidOut()}")
+            frames(60)
+            assertEquals(120, laidOut())
+            for (text in listOf("Close", "Android SDK License")) {
+                val at = nodes().last { it.says(text) }.boundsInRoot
+                assertTrue(at.height > 0 && at.top >= 0 && at.bottom <= 480 && at.left >= 0 && at.right <= 360, "$text at $at")
+            }
+            val first = nodes().first { it.says(paragraphs[0]) }.positionInRoot.y
+            key(Key.PageDown)
+            frames(60)
+            assertTrue(nodes().first { it.says(paragraphs[0]) }.positionInRoot.y < first, "Page Down scrolls")
+        }
+    }
+
+    @Test
+    fun `the footer with a license and a problem stays in view at 360 x 480`() = onEdt {
+        for (style in listOf(ThemeStyle.Material, ThemeStyle.Retro)) {
+            newDialog(listOf(testDownload(37, armLicense)), licenses = listOf(armLicense), freeSpace = 1L shl 30, width = 360, height = 480, style = style) {
+                val problem = "Needs about 11 GB free. This computer has 1.0 GB."
+                val tops = listOf("New emulator", problem, accept("Android SDK Arm DBT License"), "Create").map {
+                    val at = need(it).boundsInRoot
+                    assertTrue(at.height > 0 && at.top >= 0 && at.bottom <= 480 && at.left >= 0 && at.right <= 360, "$style: $it at $at")
+                    at.top
+                }
+                assertEquals(tops.sorted(), tops)
+                assertTrue(need("Android SDK Arm DBT License").boundsInRoot.right <= 360 - 16)
+            }
+        }
+    }
+
+    @Test
+    fun `the license row and the footer text move`() = onEdt {
+        val versions = listOf(testDownload(37), testImage(36))
+        for (width in listOf(360, 700)) for (motion in listOf(true, false)) {
+            var from = 0f
+            var values = emptyList<Float>()
+            newDialog(versions, licenses = listOf(sdkLicense), width = width, motion = motion) {
+                fun height() = need("Create").positionInRoot.y - need("More options").positionInRoot.y
+                from = height()
+                click(need("Android 16").boundsInRoot.center)
+                values = List(70) { frame(); height() }
+            }
+            if (motion) {
+                assertGlides(from, values, "license row at $width")
+            } else {
+                // Two snaps where the new note wraps, which depends on the font: the note, then the license once it faded.
+                val heights = (listOf(from) + values).distinct()
+                assertTrue(from != values.last() && heights.size <= 3, "license row at $width: moved through $heights")
+            }
+        }
+        for (motion in listOf(true, false)) newDialog(versions, freeSpace = 9L shl 30, motion = motion) {
+            need("Android 16").config[SemanticsActions.OnClick].action?.invoke()
+            frames(4)
+            assertNotNull(node(ready))
+            assertNotNull(node("Needs about 11 GB free. This computer has 9.0 GB."), "the old line fades out")
+            frames(40)
+            assertNull(node("Needs about 11 GB free. This computer has 9.0 GB."))
+        }
+    }
+
+    @Test
+    fun `the buttons keep their place from side to side while the license comes and goes`() = onEdt {
+        newDialog(listOf(testDownload(37), testImage(36)), licenses = listOf(sdkLicense), width = 700) {
+            val x = need("Create").positionInRoot.x
+            for (version in listOf("Android 16", "Android 17")) {
+                need(version).config[SemanticsActions.OnClick].action?.invoke()
+                repeat(70) {
+                    frame()
+                    assertEquals(x, need("Create").positionInRoot.x, 1f, "$version, frame $it")
+                }
+            }
+        }
     }
 
     // --- Delete emulator ----------------------------------------------------------------------------------------------

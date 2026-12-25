@@ -112,7 +112,7 @@ class EmulatorRowNarrowTest {
                             DevicesContent(
                                 devices, onSelect = {}, onOpen = {}, onQuery = {}, onGroup = {}, onToggle = { _, _ -> }, onValue = { _, _ -> },
                                 onSave = {}, onSaveAsNew = {}, onMirror = {}, panes = panes, motion = true,
-                                emulators = emulators,
+                                emulators = { emulators },
                                 onEmulator = { if (it is EmulatorEvent.SetExpanded) emulators = emulators.copy(expanded = it.expanded) },
                                 emulatorNow = { 10_000 },
                             )
@@ -180,7 +180,7 @@ class EmulatorRowNarrowTest {
         for (window in listOf(360, 520, 700, 1000)) {
             val image = testImage(36)
             val state = avds.copy(
-                rows = listOf(row(avd("Pixel_9", "Pixel 9"))), expanded = true, images = listOf(image), deletableImages = mapOf("Pixel_9" to image),
+                rows = listOf(row(avd("Pixel_9", "Pixel 9"))), expanded = true, offers = listOf(image), deletableImages = mapOf("Pixel_9" to image),
             )
             val driver = SceneDriver(ImageComposeScene(window, 800, Density(1f)) {
                 ScrcpyViewerTheme(ThemeMode.Light) {

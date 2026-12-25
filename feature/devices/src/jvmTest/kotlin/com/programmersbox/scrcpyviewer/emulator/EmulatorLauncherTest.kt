@@ -5,6 +5,9 @@ import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.adb.ProcessResult
+import com.programmersbox.scrcpyviewer.emulator.packages.License
+import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
+import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
 import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
@@ -1229,6 +1232,35 @@ class EmulatorLauncherTest {
         assertEquals(old.id, launcher.create(new, dir.resolve("new-avds")).getOrThrow().id)
         assertEquals(AvdState.Stopped, launcher.stateOf(old.id))
         assertEquals(setOf(tablet.id), settings.settings.value.emulatorPrefs.keys)
+    }
+
+    @Test
+    fun `create can leave its failure to the caller, but always says it succeeded`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val home = dir.resolve("new-avds")
+        val new = NewAvd("Pixel 9", deviceProfiles.first(), android14)
+        assertTrue(launcher.create(new, home, failureNotice = false).isFailure)
+        assertEquals(emptyList(), notices)
+        installAndroid14()
+        assertTrue(launcher.create(new, home, failureNotice = false).isSuccess)
+        assertEquals(listOf("Pixel 9 was created."), notices.map { it.text })
+    }
+
+    @Test
+    fun `a downloaded version writes the same files as an installed one`() = runTest {
+        installAndroid14()
+        val launcher = launcher()
+        val installed = installedImages(sdkRoot, listOf(android14.abi)).single()
+        // Google's lists name some tags otherwise than the image itself does.
+        val offered = installed.copy(
+            tagDisplay = "From the list",
+            download = RemotePackage("", Revision(1), "", License("", ""), "", 1, "", null, ""),
+        )
+        fun configOf(avd: Avd) = Files.readString(avd.dir.resolve("config.ini"))
+        val fromInstalled = launcher.create(NewAvd("Pixel 9", deviceProfiles.first(), installed), dir.resolve("a")).getOrThrow()
+        val fromOffered = launcher.create(NewAvd("Pixel 9", deviceProfiles.first(), offered), dir.resolve("b")).getOrThrow()
+        assertEquals(configOf(fromInstalled), configOf(fromOffered))
     }
 
     @Test

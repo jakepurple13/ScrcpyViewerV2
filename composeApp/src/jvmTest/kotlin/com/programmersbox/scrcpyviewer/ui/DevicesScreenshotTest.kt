@@ -74,6 +74,15 @@ import java.nio.file.Files
 import java.nio.file.Paths
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import com.programmersbox.scrcpyviewer.emulator.NewAvd
+import com.programmersbox.scrcpyviewer.emulator.PendingEmulator
+import com.programmersbox.scrcpyviewer.emulator.PendingState
+import com.programmersbox.scrcpyviewer.emulator.deviceProfiles
+import com.programmersbox.scrcpyviewer.emulator.packages.License
+import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
+import com.programmersbox.scrcpyviewer.emulator.packages.Revision
+import com.programmersbox.scrcpyviewer.ui.devices.emulators.LicenseDialog
+import com.programmersbox.scrcpyviewer.ui.devices.emulators.RemoteState
 
 /** Excluded from the default `jvmTest` run; run with `./gradlew :composeApp:jvmTest -Pscreenshots`. */
 class DevicesScreenshotTest {
@@ -126,7 +135,7 @@ class DevicesScreenshotTest {
                             state, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {},
                             panes = screenshotPanes(listWidthPx, pushed),
                             detailTab = detailTab, info = info,
-                            emulators = emulators, motion = true, emulatorNow = { emulatorNow },
+                            emulators = { emulators }, motion = true, emulatorNow = { emulatorNow },
                         )
                     }
                 }
@@ -525,7 +534,7 @@ class DevicesScreenshotTest {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                     DevicesContent(
                         withEmulators, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {},
-                        panes = screenshotPanes(460, false), emulators = allStates, motion = true, emulatorNow = { emulatorNow },
+                        panes = screenshotPanes(460, false), emulators = { allStates }, motion = true, emulatorNow = { emulatorNow },
                     )
                     dialog()
                 }
@@ -538,13 +547,91 @@ class DevicesScreenshotTest {
     fun `emulators new dialog`() {
         for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) for (width in listOf(360, 520, 1000)) {
             renderEmulatorDialog("emulators-${mode.name.lowercase()}-new-$width.png", mode, width, 760) {
-                NewEmulatorDialog(true, allStates.images, setOf("Pixel 9"), onCreate = {}, onDismiss = {}, motion = true)
+                NewEmulatorDialog(true, allStates.images, setOf("Pixel 9"), onCreate = { _, _ -> }, onDismiss = {}, motion = true)
             }
         }
         for (style in listOf(ThemeStyle.Glass, ThemeStyle.Soft, ThemeStyle.Retro)) {
             renderEmulatorDialog("emulators-light-new-${style.name.lowercase()}.png", ThemeMode.Light, 520, 760, style) {
-                NewEmulatorDialog(true, allStates.images, setOf("Pixel 9"), onCreate = {}, onDismiss = {}, motion = true)
+                NewEmulatorDialog(true, allStates.images, setOf("Pixel 9"), onCreate = { _, _ -> }, onDismiss = {}, motion = true)
             }
+        }
+    }
+
+    private val gib = 1L shl 30
+    private val license = License("android-sdk-arm-dbt-license", licenseText)
+    private val licenseText get() = List(40) {
+        "${it + 1}. The Android Software Development Kit is licensed to you subject to the terms of the License Agreement. " +
+            "The License Agreement forms a legally binding contract between you and Google in relation to your use of the SDK."
+    }.joinToString("\n\n", prefix = "Terms and Conditions\n\n")
+
+    private fun download(major: Int, bytes: Long, minEmulator: Revision? = null) = image(major, "google_apis_playstore").let {
+        it.copy(download = RemotePackage(it.sysdir, Revision(1), it.title, license, "https://dl.google.com/image.zip", bytes, "", minEmulator, ""))
+    }
+
+    private fun offers(minEmulator: Revision? = null) = listOf(
+        download(37, 2_326_003_186, minEmulator), image(36, "google_apis_playstore"), download(35, 1_932_735_283), download(34, 1_610_612_736),
+    )
+
+    /** The dialog with versions to download: with a license, too little space, a version that needs a newer emulator, and lists that load or failed. */
+    @Test
+    fun `emulators new dialog with downloads`() {
+        class Case(
+            val name: String, val images: List<SystemImage> = offers(), val remote: RemoteState = RemoteState.Loaded,
+            val freeSpace: Long = 100 * gib, val licenses: Map<String, License> = mapOf(license.id to license), val emulator: Revision? = null,
+        )
+        val installed = listOf(image(36, "google_apis_playstore"), image(34, "google_apis_playstore"))
+        val cases = listOf(
+            Case("license"), Case("accepted", licenses = emptyMap()), Case("space", freeSpace = 4_402_341_478),
+            Case("old-emulator", offers(Revision(36, 5, 11)), emulator = Revision(36, 1)),
+            Case("loading", installed, RemoteState.Loading), Case("failed", installed, RemoteState.Failed),
+            Case("failed-none", emptyList(), RemoteState.Failed),
+        )
+        for (case in cases) for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) for (width in listOf(360, 1000)) {
+            renderEmulatorDialog("emulators-${mode.name.lowercase()}-new-${case.name}-$width.png", mode, width, 820) {
+                NewEmulatorDialog(
+                    true, case.images, setOf("Pixel 9"), onCreate = { _, _ -> }, onDismiss = {}, motion = true, emulator = case.emulator,
+                    remote = case.remote, freeSpace = case.freeSpace, licensesToAccept = case.licenses,
+                )
+            }
+        }
+        for (style in listOf(ThemeStyle.Glass, ThemeStyle.Soft, ThemeStyle.Retro)) {
+            renderEmulatorDialog("emulators-light-new-license-${style.name.lowercase()}.png", ThemeMode.Light, 520, 820, style) {
+                NewEmulatorDialog(
+                    true, offers(), setOf("Pixel 9"), onCreate = { _, _ -> }, onDismiss = {}, motion = true, licensesToAccept = mapOf(license.id to license),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `emulators license text`() {
+        for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) for (width in listOf(360, 1000)) {
+            renderEmulatorDialog("emulators-${mode.name.lowercase()}-license-$width.png", mode, width, 640) {
+                LicenseDialog(true, license, motion = true, onDismiss = {})
+            }
+        }
+    }
+
+    /** New emulators in every state, between real ones. */
+    @Test
+    fun `emulators pending rows`() {
+        fun pending(key: Long, name: String, state: PendingState, major: Int = 37, device: String = "Pixel 9") =
+            PendingEmulator(key, NewAvd(name, deviceProfiles.first { it.name == device }, download(major, 2_326_003_186)), state)
+        val states = allStates.copy(
+            rows = listOf(emuRow(pixel9, AvdState.Running("emulator-5554")), emuRow(wear, AvdState.Stopped, 3_650_722_201)),
+            pending = listOf(
+                pending(1, "Pixel 9 Android 17", PendingState.Downloading(1_131_000_000, 2_326_003_186)),
+                pending(2, "Pixel Tablet Android 15", PendingState.Waiting, 35, "Pixel Tablet"),
+                pending(3, "Pixel 8a Android 14", PendingState.Failed("Download stopped. Check your connection."), 34),
+                pending(4, "Pixel 9 Pro Android 17", PendingState.Creating),
+            ),
+        )
+        for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) {
+            renderEmulators("emulators-${mode.name.lowercase()}-pending.png", mode, states)
+            render(
+                "emulators-${mode.name.lowercase()}-pending-360.png", mode, withEmulators.copy(advanced = false, errors = emptyMap()),
+                width = 360, emulators = states,
+            )
         }
     }
 
@@ -566,7 +653,7 @@ class DevicesScreenshotTest {
                     DevicesContent(
                         withEmulators, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {},
                         panes = screenshotPanes(460, false),
-                        emulators = allStates.copy(hiddenSerials = setOf("emulator-5556")), motion = true,
+                        emulators = { allStates.copy(hiddenSerials = setOf("emulator-5556")) }, motion = true,
                         emulatorNow = { emulatorNow },
                     )
                     // Pixel Tablet is the stopped one in [allStates].
@@ -732,7 +819,7 @@ class DevicesScreenshotTest {
                     DevicesContent(
                         state.copy(devices = state.devices.take(1)), {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {},
                         panes = screenshotPanes(560, false),
-                        emulators = emulators, motion = true, emulatorNow = { 9_000 },
+                        emulators = { emulators }, motion = true, emulatorNow = { 9_000 },
                     )
                 }
             }

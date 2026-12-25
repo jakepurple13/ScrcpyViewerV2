@@ -14,6 +14,7 @@ import com.programmersbox.scrcpyviewer.ui.navigation.*
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
@@ -728,7 +729,7 @@ class NarrowWidthsTest {
                 ScrcpyViewerTheme(ThemeMode.Light) {
                     Surface(Modifier.fillMaxSize()) {
                         com.programmersbox.scrcpyviewer.ui.devices.emulators.NewEmulatorDialog(
-                            visible = true, images = images, names = emptySet(), onCreate = {}, onDismiss = {}, motion = false,
+                            visible = true, images = images, names = emptySet(), onCreate = { _, _ -> }, onDismiss = {}, motion = false,
                         )
                     }
                 }
@@ -743,6 +744,84 @@ class NarrowWidthsTest {
             }
         }
     }
+
+    @Test
+    fun `New emulator dialog - a download with a license at every window width`() {
+        val license = com.programmersbox.scrcpyviewer.emulator.packages.License("android-sdk-arm-dbt-license", "Terms")
+        val images = listOf(37, 36, 35, 34).map { emulatorDownload(it, license) }
+        for (window in windows) for (freeSpace in listOf(100L shl 30, 1L shl 30)) onEdt {
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    Surface(Modifier.fillMaxSize()) {
+                        com.programmersbox.scrcpyviewer.ui.devices.emulators.NewEmulatorDialog(
+                            visible = true, images = images, names = emptySet(), onCreate = { _, _ -> }, onDismiss = {}, motion = false,
+                            freeSpace = freeSpace, licensesToAccept = mapOf(license.id to license),
+                            remote = com.programmersbox.scrcpyviewer.ui.devices.emulators.RemoteState.Failed,
+                        )
+                    }
+                }
+            })
+            try {
+                d.frames(60)
+                for (label in listOf("Create", "Android SDK Arm DBT License", "Retry")) check(d, label, window, "New emulator dialog at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // A new emulator's row while its Android version downloads, and one that failed.
+
+    @Test
+    fun `Emulators - a downloading and a failed row at every window width`() {
+        val license = com.programmersbox.scrcpyviewer.emulator.packages.License("android-sdk-license", "Terms")
+        fun pending(key: Long, name: String, state: com.programmersbox.scrcpyviewer.emulator.PendingState) =
+            com.programmersbox.scrcpyviewer.emulator.PendingEmulator(
+                key,
+                com.programmersbox.scrcpyviewer.emulator.NewAvd(name, com.programmersbox.scrcpyviewer.emulator.deviceProfiles.first(), emulatorDownload(37, license)),
+                state,
+            )
+        val sdk = Paths.get("sdk")
+        val state = com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorsUiState(
+            sdk = com.programmersbox.scrcpyviewer.emulator.SdkLookup.Found(
+                com.programmersbox.scrcpyviewer.emulator.AndroidSdk(sdk, sdk.resolve("emulator"), "36.5.11"),
+            ),
+            pending = listOf(
+                pending(1, "Pixel 9 Android 17", com.programmersbox.scrcpyviewer.emulator.PendingState.Downloading(1_131_000_000, 2_326_003_186)),
+                pending(2, "Pixel 9 Pro", com.programmersbox.scrcpyviewer.emulator.PendingState.Failed("Download stopped. Check your connection.")),
+            ),
+        )
+        for (window in windows) onEdt {
+            val d = SceneDriver(ImageComposeScene(window, 500, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    Surface(Modifier.fillMaxSize()) {
+                        // The list pane: the window less the rail, and no wider than this beside a detail.
+                        Box(Modifier.width(minOf(window - RAIL, 460).dp).padding(horizontal = 12.dp)) {
+                            com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorSection(state, {}, {}, motion = false, now = { 0 })
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(60)
+                for (label in listOf("Retry", "Downloading 1.1 of 2.2 GB", "Pixel 9 Android 17")) check(d, label, window, "Pending rows at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    private fun emulatorDownload(major: Int, license: com.programmersbox.scrcpyviewer.emulator.packages.License) =
+        com.programmersbox.scrcpyviewer.emulator.ApiLevel(major).let { api ->
+            val tag = "google_apis_playstore"
+            val revision = com.programmersbox.scrcpyviewer.emulator.packages.Revision(1)
+            com.programmersbox.scrcpyviewer.emulator.SystemImage(
+                api, tag, tag, "x86_64", Paths.get("sdk", "system-images", api.folder, tag, "x86_64"),
+                com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage(
+                    "android-$major", revision, "An image", license, "https://dl.google.com/image.zip", 2_326_003_186, "", null, "",
+                ),
+            )
+        }
 
     // Settings › Repro: the Keep the last choice beside the sidebar at every width.
 

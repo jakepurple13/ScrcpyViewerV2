@@ -73,6 +73,14 @@ class SystemImagesTest {
     }
 
     @Test
+    fun `a version with an empty system img is skipped`() {
+        image("android-34")
+        image("android-35")
+        Files.write(sdk.resolve("system-images/android-35/google_apis/arm64-v8a/system.img"), ByteArray(0))
+        assertEquals(listOf("34"), installedImages(sdk, listOf("arm64-v8a")).map { it.api.label })
+    }
+
+    @Test
     fun `a missing system-images folder lists nothing`() {
         assertEquals(emptyList(), installedImages(sdk, listOf("arm64-v8a")))
     }

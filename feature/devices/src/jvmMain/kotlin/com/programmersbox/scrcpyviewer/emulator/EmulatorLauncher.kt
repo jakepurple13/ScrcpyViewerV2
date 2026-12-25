@@ -188,6 +188,11 @@ class EmulatorLauncher(
 
     val notices: SharedFlow<EmulatorNotice> = _notices.asSharedFlow()
 
+    /** A notice about an emulator that this launcher doesn't know yet, such as one that is still downloading. */
+    internal fun announce(text: String) {
+        _notices.tryEmit(EmulatorNotice(text))
+    }
+
     /** AVD ids whose data is being wiped: they cannot start until it finishes. */
     val wiping: StateFlow<Set<String>> = _wiping.asStateFlow()
 
@@ -301,8 +306,11 @@ class EmulatorLauncher(
 
     private suspend fun runWipe(avd: Avd): Result<Unit> = whileUnused(avd, _wiping) { wipeData(avd.dir) }
 
-    /** Writes the files of a new AVD into [avdHome], and says how it went in a notice that offers to start it. */
-    internal suspend fun create(new: NewAvd, avdHome: Path): Result<Avd> {
+    /**
+     * Writes the files of a new AVD into [avdHome], and says how it went in a notice that offers to start it. Without
+     * [failureNotice] only a success is announced: the caller shows the failure itself.
+     */
+    internal suspend fun create(new: NewAvd, avdHome: Path, failureNotice: Boolean = true): Result<Avd> {
         val result = try {
             Result.success(createLock.withLock { withContext(ioContext) { createFiles(new, avdHome) } })
         } catch (e: CancellationException) {
@@ -310,11 +318,12 @@ class EmulatorLauncher(
         } catch (e: Exception) {
             Result.failure(e)
         }
-        val notice = result.fold(
-            onSuccess = { EmulatorNotice("${it.name} was created.", startAvdId = it.id) },
-            onFailure = { EmulatorNotice("Couldn't create ${new.name}: ${failureText(it)}") },
+        result.fold(
+            onSuccess = { _notices.tryEmit(EmulatorNotice("${it.name} was created.", startAvdId = it.id)) },
+            onFailure = {
+                if (failureNotice) _notices.tryEmit(EmulatorNotice("Couldn't create ${new.name}: ${failureText(it)}"))
+            },
         )
-        _notices.tryEmit(notice)
         return result
     }
 
@@ -326,8 +335,10 @@ class EmulatorLauncher(
         if (!Files.isRegularFile(new.image.dir.resolve("source.properties"))) {
             throw AvdRefused("${new.image.title} is no longer on this computer")
         }
+        // Google's lists name some tags otherwise than the image does, and the image is what an AVD goes by.
+        val image = if (new.image.download == null) new.image else installedImage(new.image)
         // One deleted elsewhere, as in Android Studio, can have left its state under the same id.
-        return createAvd(new, avdHome).also { forget(it.id) }
+        return createAvd(new.copy(image = image), avdHome).also { forget(it.id) }
     }
 
     /** Drops the saved [EmulatorPrefs] and failed start of [avdId], which a new AVD with the same id must not get. */
@@ -724,7 +735,7 @@ internal fun heldAvdLock(root: Path, alive: (Long) -> Boolean = ::pidAlive): Str
 internal class AvdRefused(message: String) : Exception(message)
 
 /** The end of "Couldn't create <name>: …", and the same for wipe and delete, for [e], with a full stop. */
-private fun failureText(e: Throwable): String {
+internal fun failureText(e: Throwable): String {
     val text = when (e) {
         is AvdRefused -> e.message.orEmpty()
         is FileSystemException -> listOfNotNull(e.file?.let { runCatching { Path.of(it).fileName?.toString() }.getOrNull() ?: it }, e.reason ?: plainReason(e))

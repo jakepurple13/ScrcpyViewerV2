@@ -102,7 +102,7 @@ class DeviceRowTest {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                     DevicesContent(
                         state, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {},
-                        emulators = emulators, motion = motion,
+                        emulators = { emulators }, motion = motion,
                     )
                 }
             }
@@ -150,7 +150,7 @@ class DeviceRowTest {
         val d = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                    DevicesContent(state, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, emulators = emulators, motion = motion)
+                    DevicesContent(state, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, emulators = { emulators }, motion = motion)
                 }
             }
         })
@@ -259,7 +259,7 @@ class DeviceRowTest {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                     DevicesContent(
                         state, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {},
-                        emulators = emulators, motion = motion,
+                        emulators = { emulators }, motion = motion,
                     )
                 }
             }

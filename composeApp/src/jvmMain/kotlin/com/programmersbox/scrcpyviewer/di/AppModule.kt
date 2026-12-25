@@ -78,8 +78,11 @@ import com.programmersbox.scrcpyviewer.apps.AppIconCacheDir
 import com.programmersbox.scrcpyviewer.apps.DeviceApps
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.capture.CertAuthority
+import com.programmersbox.scrcpyviewer.emulator.EmulatorDownloads
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
+import com.programmersbox.scrcpyviewer.emulator.packages.PackageInstaller
+import com.programmersbox.scrcpyviewer.emulator.packages.RemoteImages
 import com.programmersbox.scrcpyviewer.info.DeviceInfoReader
 import com.programmersbox.scrcpyviewer.links.LinkStore
 import com.programmersbox.scrcpyviewer.media.AudioPlayer
@@ -159,6 +162,12 @@ object ScrcpyKoinApp
 fun interface AdbClientFactory {
     fun create(adbPath: () -> Path): AdbClient
 }
+
+/**
+ * The HTTP client for Google's Android versions. A type of its own, so that nothing else gets this client by asking for
+ * an [HttpClient].
+ */
+class AndroidVersionsClient(val http: HttpClient)
 
 /** Discovery root: the modules below, each feature module's own, plus the `@KoinViewModel`s and `@Singleton`s still under `ui`. */
 @Module(
@@ -419,6 +428,26 @@ class AdbModule {
         scope = scope,
         telemetry = telemetry,
     )
+
+    /** No request timeout, as an Android version is 1 to 2 GB; connect and read stalls still fail. */
+    @Singleton
+    fun androidVersionsClient(): AndroidVersionsClient = AndroidVersionsClient(
+        HttpClient(CIO) {
+            install(HttpTimeout) {
+                connectTimeoutMillis = 15_000
+                socketTimeoutMillis = 30_000
+            }
+        },
+    )
+
+    /** The Android versions Google offers; app-wide so the lists are only loaded once in a session. */
+    @Singleton
+    fun remoteImages(client: AndroidVersionsClient): RemoteImages = RemoteImages(client.http)
+
+    /** New emulators and the downloads they wait for; app-wide so a download carries on whatever screen is shown. */
+    @Singleton
+    fun emulatorDownloads(client: AndroidVersionsClient, launcher: EmulatorLauncher, scope: AppScope): EmulatorDownloads =
+        EmulatorDownloads(PackageInstaller(client.http), launcher, scope)
 
     /** Bug reports being taken; app-wide so a report carries on whatever window or screen is shown. */
     @Singleton

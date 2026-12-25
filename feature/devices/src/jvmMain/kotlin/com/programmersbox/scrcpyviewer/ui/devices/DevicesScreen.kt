@@ -1,5 +1,8 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
@@ -15,7 +18,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.Crossfade
 import androidx.compose.runtime.movableContentOf
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.graphicsLayer
 import com.programmersbox.scrcpyviewer.ui.window.launch.launchEntrance
 import androidx.compose.ui.layout.LookaheadScope
@@ -252,7 +254,7 @@ fun DevicesScreen(
         info = info,
         onInfoActive = onInfoActive,
         onInfoRetry = onInfoRetry,
-        emulators = emulators,
+        emulators = { emulators },
         onEmulator = emulatorsViewModel::onEvent,
         onChooseSdk = {
             picker.launch(pickerScope) {
@@ -332,8 +334,11 @@ fun DevicesContent(
     /** True while the Info tab is on screen; the Info view model polls only then. */
     onInfoActive: (Boolean) -> Unit = {},
     onInfoRetry: () -> Unit = {},
-    /** The Emulators section under the connected devices; null leaves it out. */
-    emulators: EmulatorsUiState? = null,
+    /**
+     * The Emulators section under the connected devices; null leaves it out. It is read only where it is shown, as it
+     * changes about ten times a second while an Android version downloads.
+     */
+    emulators: () -> EmulatorsUiState? = { null },
     onEmulator: (EmulatorEvent) -> Unit = {},
     onChooseSdk: () -> Unit = {},
     motion: Boolean = !LocalReduceMotion.current,
@@ -351,6 +356,7 @@ fun DevicesContent(
     onSelectEvent: (DevicesEvent) -> Unit = {},
 ) {
     val rowActions = RowActions(onOpen = onOpen, onConnectWifi = onConnectWifi, onDisconnect = onDisconnect, canMirror = canMirror)
+    val avdNames = remember(emulators) { derivedStateOf { emulators()?.avdNames.orEmpty() } }
     // The detail pane's view switch has a motion of its own; an emulator's title change follows this one.
     val titleMotion = motion
     Column(modifier.fillMaxSize()) {
@@ -376,7 +382,7 @@ fun DevicesContent(
                     },
                     onSelect, rowActions, onPairWifi,
                     contextMenuSerial, onRestartAdb, restartSucceeded, pairAnchor,
-                    emulators, onEmulator, onChooseSdk, motion, emulatorNow, onSelectEvent,
+                    emulators, avdNames, onEmulator, onChooseSdk, motion, emulatorNow, onSelectEvent,
                 )
             },
             detail = { onBack ->
@@ -428,7 +434,7 @@ fun DevicesContent(
                                     shown, onPreset, onMirror, onConnectWifi,
                                     onAdvanced = { onAdvanced(true) }, onBack = null, presetMenuOpen = presetMenuOpen,
                                     motion = motion,
-                                    avdName = emulators?.avdNames?.get(shown.selectedSerial),
+                                    avdName = avdNames.value[shown.selectedSerial],
                                     titleMotion = titleMotion,
                                     reportJob = shown.selectedSerial?.let(reportJobs::get),
                                     onTakeBugReport = onTakeBugReport,
@@ -475,6 +481,19 @@ class RowActions(
     val canMirror: (String) -> Boolean,
 )
 
+/** The Emulators section, in a scope of its own: it alone is composed again when their state changes. */
+@Composable
+private fun CurrentEmulators(
+    emulators: () -> EmulatorsUiState?,
+    onEvent: (EmulatorEvent) -> Unit,
+    onChooseSdk: () -> Unit,
+    motion: Boolean,
+    now: () -> Long,
+) {
+    val state = emulators() ?: return
+    EmulatorSection(state, onEvent, onChooseSdk, modifier = Modifier.padding(top = 4.dp, bottom = 6.dp), motion = motion, now = now)
+}
+
 @Composable
 private fun DeviceColumn(
     state: DevicesUiState,
@@ -487,7 +506,8 @@ private fun DeviceColumn(
     onRestartAdb: () -> Unit,
     restartSucceeded: Boolean?,
     pairAnchor: PairDialogAnchor?,
-    emulators: EmulatorsUiState?,
+    emulators: () -> EmulatorsUiState?,
+    avdNames: State<Map<String, String>>,
     onEmulator: (EmulatorEvent) -> Unit,
     onChooseSdk: () -> Unit,
     motion: Boolean,
@@ -506,7 +526,7 @@ private fun DeviceColumn(
     val density = LocalDensity.current
     val barRoom by layoutDp(if (barShown) with(density) { barHeight.toDp() } else 0.dp, motion)
     // Emulators still booting are left out until they are ready; they then arrive like any new device.
-    val hidden = emulators?.hiddenSerials.orEmpty()
+    val hidden by remember(emulators) { derivedStateOf { emulators()?.hiddenSerials.orEmpty() } }
     val devices = remember(state.devices, hidden) { connectedRows(state.devices, hidden) }
     val list = rememberDeviceEntries(devices, live)
     val entries = list.entries
@@ -578,7 +598,7 @@ private fun DeviceColumn(
                             switching = device.serial in state.switching,
                             glow = glow,
                             highlight = highlight,
-                            avdName = emulators?.avdNames?.get(device.serial),
+                            avdName = avdNames.value[device.serial],
                             motion = motion,
                             // Icon unfold's launch: the rows fade up in a stagger as the window appears.
                             modifier = Modifier.padding(bottom = 6.dp),
@@ -593,12 +613,7 @@ private fun DeviceColumn(
                     }
                 }
             }
-            if (emulators != null) {
-                EmulatorSection(
-                    emulators, onEmulator, onChooseSdk,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 6.dp), motion = motion, now = emulatorNow,
-                )
-            }
+            CurrentEmulators(emulators, onEmulator, onChooseSdk, motion, emulatorNow)
             // Room under the last rows for the selection bar, which covers the list's foot (the Pair button below
             // gives some of it back).
             Spacer(Modifier.height((barRoom - PairButtonRoom).coerceAtLeast(0.dp)))

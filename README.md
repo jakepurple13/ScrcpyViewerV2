@@ -41,9 +41,12 @@ so you do not need to install scrcpy, adb or FFmpeg.
   their API level and size. **Start** boots one with no emulator window of its own, so Scrcpy Vwr is its window, and
   shows each boot stage. **Stop** works on any running emulator, including ones started elsewhere. The ⋮ menu has Cold
   boot, Mirror when ready, Show emulator window, Show in Finder (Show in folder on Windows and Linux), Wipe data and
-  Delete emulator. **New** creates a phone, tablet, watch or TV emulator from an Android version already on your
-  computer, without Android Studio. Deleting an emulator can also remove an Android version no other emulator uses.
-  The app finds the Android SDK through `ANDROID_HOME`, `ANDROID_SDK_ROOT` or a folder you choose.
+  Delete emulator. **New** creates a phone, tablet, watch or TV emulator without opening Android Studio, from an Android
+  version already on your computer or one to download. The list of versions and the download come from Google
+  (`dl.google.com`). A version is only downloaded when you press **Create**, after you accept its license; its row then
+  shows the progress and can be canceled. Deleting an emulator can also remove an Android version no other emulator uses.
+  For now this needs an Android SDK with the Android Emulator already on your computer. The app finds it through
+  `ANDROID_HOME`, `ANDROID_SDK_ROOT` or a folder you choose.
 
 ### Options and presets
 - **Every scrcpy 5.2 option** as a checkbox. Options that take a value add a text field or dropdown.

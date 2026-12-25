@@ -60,13 +60,13 @@ import com.programmersbox.scrcpyviewer.emulator.DeviceProfile
 import com.programmersbox.scrcpyviewer.emulator.NewAvd
 import com.programmersbox.scrcpyviewer.emulator.SystemImage
 import com.programmersbox.scrcpyviewer.emulator.deviceProfiles
-import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
+import com.programmersbox.scrcpyviewer.emulator.packages.License
+import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveSegmentedButtons
 import com.programmersbox.scrcpyviewer.ui.common.ControlSize
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.SegmentOption
 import com.programmersbox.scrcpyviewer.ui.common.dialogWidth
-import com.programmersbox.scrcpyviewer.ui.theme.Button
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
@@ -76,6 +76,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
+import java.nio.file.Path
 import kotlinx.coroutines.flow.takeWhile
 
 /** Narrower than this, the four kinds of device show their icons only. */
@@ -84,53 +85,77 @@ private val KIND_LABELS_MIN_WIDTH = 380.dp
 private val STORAGE_CHOICES = listOf(6, 16, 32)
 
 /** The form while the dialog is open. */
-private class NewEmulatorState(private var images: List<SystemImage>, private var names: Set<String>) {
-    var form by mutableStateOf(newEmulatorForm(images, names))
+private class NewEmulatorState(private var known: Known) {
+    var form by mutableStateOf(newEmulatorForm(known.images, known.names, known.emulator))
     var allVersions by mutableStateOf(false)
 
     /** Keeps the choices that are still possible when the catalog changes under the open dialog. */
-    fun update(images: List<SystemImage>, names: Set<String>) {
-        if (images == this.images && names == this.names) return
-        this.images = images
-        this.names = names
-        val next = form.withPlayStore(form.playStore, images, names)
-        // A name the user just cleared stays empty.
-        form = if (form.name.isBlank()) next.copy(name = form.name) else next
+    fun update(next: Known) {
+        val same = next.images == known.images && next.names == known.names && next.emulator == known.emulator
+        known = next
+        if (!same) form = form.refreshed(next.images, next.names, next.emulator)
     }
 }
 
-/** What the form goes by. */
-private data class Known(val images: List<SystemImage>, val names: Set<String>)
+/** What the dialog goes by. */
+private data class Known(
+    val images: List<SystemImage>,
+    val names: Set<String>,
+    val emulator: Revision?,
+    val remote: RemoteState,
+    val freeSpace: Long?,
+    val licensesToAccept: Map<String, License>,
+    val downloading: Set<Path>,
+)
 
 /**
- * The New emulator dialog: one form that opens filled in, so Create works straight away. [images] are the installed
- * Android versions and [names] the names emulators already have; both may change while it is open. Only the middle
- * scrolls: the title and the footer stay in view. Each opening starts fresh.
+ * The New emulator dialog: one form that opens filled in, so Create works straight away. [images] are the Android
+ * versions, installed or to download, and [names] the names emulators already have; [emulator] is the installed
+ * emulator's version. All may change while it is open. Create is off until a license in [licensesToAccept] (by its id)
+ * that the chosen version comes with is accepted; a caller that doesn't know which are gets all of them asked.
+ * [downloading] are the folders ([SystemImage.dir]) of the versions that another new emulator is downloading.
+ * [onCreate] also gets the license that was accepted here, if one was asked for. [onLoad] loads the versions to
+ * download again after it failed.
+ *
+ * Only the middle scrolls: the title and the footer stay in view. Each opening starts fresh.
  */
 @Composable
 fun NewEmulatorDialog(
     visible: Boolean,
     images: List<SystemImage>,
     names: Set<String>,
-    onCreate: (NewAvd) -> Unit,
+    onCreate: (NewAvd, License?) -> Unit,
     onDismiss: () -> Unit,
     motion: Boolean = !LocalReduceMotion.current,
+    emulator: Revision? = null,
+    remote: RemoteState = RemoteState.Loaded,
+    freeSpace: Long? = null,
+    licensesToAccept: Map<String, License> = images.mapNotNull { it.download?.license }.associateBy { it.id },
+    downloading: Set<Path> = emptySet(),
+    onLoad: () -> Unit = {},
 ) {
     // While it closes after Create, the new emulator's own name must not turn up as taken.
-    val known = heldWhileLeaving(visible, Known(images, names))
+    val known = heldWhileLeaving(visible, Known(images, names, emulator, remote, freeSpace, licensesToAccept, downloading))
     EmulatorDialog(visible, onDismiss, Modifier.dialogWidth(460.dp), motion) { close ->
-        val state = remember { NewEmulatorState(known.images, known.names) }
-        state.update(known.images, known.names)
+        val state = remember { NewEmulatorState(known) }
+        state.update(known)
         val form = state.form
         val nameError = form.nameError(known.names)
-        val image = form.image.takeIf { nameError == null }
+        val license = form.image?.download?.license?.takeIf { it.id in known.licensesToAccept }
+        // A tick is for the text it was put under: another license, or a new text of the same one, clears it.
+        val asked = heldWhileLeaving(license != null, license)
+        var accepted by remember(asked) { mutableStateOf(false) }
+        val note = footerNote(form, known.freeSpace, known.downloading)
+        val image = form.image.takeIf { nameError == null && note?.problem != true && (license == null || accepted) }
+        var reading by remember { mutableStateOf(false) }
         val create = {
             if (image != null) {
-                close { onCreate(NewAvd(form.name.trim(), form.device, image, form.storageGb, form.memoryMb)) }
+                close { onCreate(NewAvd(form.name.trim(), form.device, image, form.storageGb, form.memoryMb), license) }
             }
         }
         // Focus starts on the title, which shows nothing: Esc works at once and Tab goes on to the first field.
         val titleFocus = remember { FocusRequester() }
+        val linkFocus = remember { FocusRequester() }
         LaunchedEffect(Unit) { runCatching { titleFocus.requestFocus() } }
         Column {
             Text(
@@ -138,8 +163,25 @@ fun NewEmulatorDialog(
                 Modifier.padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 6.dp).focusRequester(titleFocus).focusable().semantics { heading() },
                 style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface,
             )
-            Fields(state, known, nameError, create, motion, Modifier.weight(1f, fill = false))
-            Footer(ready = form.image != null, canCreate = image != null, create, onCancel = { close(onDismiss) }, motion)
+            Fields(state, known, onLoad, nameError, create, motion, Modifier.weight(1f, fill = false))
+            NewEmulatorFooter(
+                note, license, accepted,
+                onAccept = {
+                    accepted = it
+                    state.form = state.form.copy(picked = true)
+                },
+                onRead = { reading = true }, linkFocus,
+                canCreate = image != null, create, onCancel = { close(onDismiss) }, motion,
+            )
+        }
+        if (asked != null) {
+            LicenseDialog(
+                reading, asked, motion,
+                onDismiss = {
+                    reading = false
+                    runCatching { linkFocus.requestFocus() }
+                },
+            )
         }
     }
 }
@@ -148,13 +190,15 @@ fun NewEmulatorDialog(
 private fun Fields(
     state: NewEmulatorState,
     known: Known,
+    onLoad: () -> Unit,
     nameError: String?,
     onEnter: () -> Unit,
     motion: Boolean,
     modifier: Modifier,
 ) {
     val form = state.form
-    val (images, names) = known
+    val images = known.images
+    val names = known.names
     val scroll = rememberScrollState()
     val more = remember { MutableTransitionState(false) }
     // More options is last, so it opens below the edge of a small window: follow it while it grows.
@@ -176,7 +220,7 @@ private fun Fields(
         Labelled("Android version") {
             VersionList(
                 form, images, state.allVersions, onOlder = { state.allVersions = true },
-                onPick = { state.form = form.withImage(it, names) }, motion,
+                onPick = { state.form = form.withImage(it, names) }, known.remote, onLoad, motion, known.downloading,
             )
         }
         AnimatedVisibility(form.kind.hasPlayStoreChoice, enter = growEnter(motion), exit = shrinkExit(motion)) {
@@ -312,10 +356,10 @@ private fun MoreOptions(form: NewEmulatorForm, open: MutableTransitionState<Bool
     AnimatedVisibility(open, enter = growEnter(motion), exit = shrinkExit(motion)) {
         Column {
             Labelled("Storage") {
-                GigabyteChoice(STORAGE_CHOICES, form.storageGb) { onChange(form.copy(storageGb = it)) }
+                GigabyteChoice(STORAGE_CHOICES, form.storageGb) { onChange(form.copy(storageGb = it, picked = true)) }
             }
             Labelled("Memory") {
-                GigabyteChoice(form.memoryChoices().map { it / 1024 }, form.memoryMb / 1024) { onChange(form.copy(memoryMb = it * 1024)) }
+                GigabyteChoice(form.memoryChoices().map { it / 1024 }, form.memoryMb / 1024) { onChange(form.copy(memoryMb = it * 1024, picked = true)) }
             }
         }
     }
@@ -325,27 +369,3 @@ private fun MoreOptions(form: NewEmulatorForm, open: MutableTransitionState<Bool
 private fun GigabyteChoice(choices: List<Int>, selected: Int, onPick: (Int) -> Unit) = AdaptiveSegmentedButtons(
     choices.map { SegmentOption(it, "$it GB") }, selected, onPick, ControlSize.Full, fillWidth = true,
 )
-
-/** What Create will do, Cancel and Create. The text goes above the buttons when it would get too narrow beside them. */
-@Composable
-private fun Footer(ready: Boolean, canCreate: Boolean, onCreate: () -> Unit, onCancel: () -> Unit, motion: Boolean) {
-    AdaptiveRow(
-        text = {
-            AnimatedVisibility(ready, enter = growEnter(motion), exit = shrinkExit(motion)) {
-                Text(
-                    "Ready in a few seconds. Nothing to download.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        },
-        control = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onCancel) { Text("Cancel", maxLines = 1) }
-                Button(onCreate, enabled = canCreate) { Text("Create", maxLines = 1) }
-            }
-        },
-        modifier = Modifier.fillMaxWidth().padding(start = 24.dp, top = 12.dp, end = 24.dp, bottom = 20.dp),
-        textMin = 150.dp,
-        fillControlWhenStacked = true,
-    )
-}

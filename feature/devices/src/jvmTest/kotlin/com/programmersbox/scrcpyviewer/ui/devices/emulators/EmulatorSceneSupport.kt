@@ -15,6 +15,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.programmersbox.scrcpyviewer.emulator.ApiLevel
 import com.programmersbox.scrcpyviewer.emulator.SystemImage
+import com.programmersbox.scrcpyviewer.emulator.packages.License
+import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
+import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import java.nio.file.Path
 import kotlin.test.assertEquals
@@ -75,6 +78,24 @@ internal fun SceneDriver.key(key: Key) {
 internal fun testImage(major: Int, tag: String = "google_apis_playstore", tagDisplay: String = tag, minor: Int = 0): SystemImage {
     val api = ApiLevel(major, minor)
     return SystemImage(api, tag, tagDisplay, "x86_64", Path.of("sdk", "system-images", api.folder, tag, "x86_64"))
+}
+
+internal val sdkLicense = License("android-sdk-license", "Terms and Conditions\n\n1. Introduction")
+internal val armLicense = License("android-sdk-arm-dbt-license", "Arm Terms and Conditions\n\n1. Introduction")
+
+/** A version Google offers: 2.2 GB, like the real one of Android 17. */
+internal fun testDownload(
+    major: Int,
+    license: License = sdkLicense,
+    minEmulator: Revision? = null,
+    size: Long = 2_326_003_186,
+    tag: String = "google_apis_playstore",
+): SystemImage = testImage(major, tag).let {
+    it.copy(
+        download = RemotePackage(
+            it.sysdir, Revision(1), it.title, license, "https://dl.google.com/$major.zip", size, "", minEmulator, "<remotePackage/>",
+        ),
+    )
 }
 
 /** With motion [values] pass strictly between [from] and the last one for a few frames, and end settled. */
