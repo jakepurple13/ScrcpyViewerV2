@@ -47,10 +47,10 @@ On an Apple silicon Mac, 2026-12-25, in a temporary folder: emulator 37.3.10 and
 Google as zips, booted a hand-written AVD in 20 seconds without Java.
 
 - The emulator refuses an SDK root with no `platform-tools` folder. The working run also had an empty `platforms` folder.
-- The Android 14 image was one already installed. A freshly downloaded image is **not tested**.
+- That run used an Android 14 image already installed. A second run used an Android 17 (API 37.2) image downloaded from Google:
+  2.3 GB, 4.3 GB unpacked, checksum matched, booted in 13 seconds.
+- The emulator raised that Android 17 AVD's memory from 2 GB to 4 GB by itself.
 - Windows and Linux are **not tested**. Neither is turning on Windows Hypervisor Platform.
-
-The build starts by testing a freshly downloaded image.
 
 ## Create
 
@@ -75,7 +75,8 @@ The dialog opens filled in. Its fields, in order:
    use. On by default. A version without the chosen kind of image isn't listed.
 5. **Name:** follows the choices ("Pixel 9 Android 17", then "(2)") until the user types. Empty or already used names show
    an error under the field.
-6. **More options**, folded: storage 6, 16 or 32 GB (6) and memory 2, 4 or 8 GB (2).
+6. **More options**, folded: storage 6, 16 or 32 GB (6) and memory 2, 4 or 8 GB (2). From API 37
+   the choices are 4 or 8 GB (4), since the emulator raises 2 GB itself (call).
 
 The footer always stays in view. It holds the download size or "Nothing to download", the license checkbox when needed,
 Cancel and Create. Create is disabled with a reason when the disk is too full.
@@ -176,7 +177,7 @@ changes snap or fade.
 
 ## Order of work
 
-1. Test a freshly downloaded image, then create from installed Android versions, and delete.
+1. Create from installed Android versions, and delete.
 2. Downloading Android versions, with licenses.
 3. Installing the SDK and emulator from nothing, and the Windows and Linux checks.
 
