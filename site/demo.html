@@ -209,6 +209,10 @@ svg.i.s18{width:18px; height:18px} svg.i.s16{width:16px; height:16px} svg.i.s20{
 .dev .nm{font-weight:500; font-size:15px; line-height:22px} .dev .mono{font-size:11px; line-height:16px}
 .emu{padding:8px 4px 8px 12px; background:var(--card-row); border-radius:var(--r-m); position:relative; overflow:hidden}
 .emu .prog{position:absolute; left:0; bottom:0; height:2px; background:var(--warn); transition:width .9s linear}
+.emu .prog.get{height:3px; background:var(--primary); transition:width .15s linear} .emu .prog.get.any{width:40%; animation:emu-sweep 1.5s ease-in-out infinite}
+.emu .num{font-variant-numeric:tabular-nums} @keyframes emu-sweep{from{left:-40%} to{left:100%}}
+@media (prefers-reduced-motion:reduce){.emu .prog.get.any{left:30%; animation:none}}
+.emu-lic button{color:var(--primary); text-decoration:underline; border:0; background:none; padding:0; cursor:pointer}
 .sect{display:flex; align-items:center; gap:8px; width:100%; padding:12px 4px 6px; font-weight:500}
 .fold .i{transition:transform .35s var(--spring)} .fold[aria-expanded="false"] .i{transform:rotate(-90deg)}
 .d-top{display:flex; justify-content:center; padding:12px 56px 4px; position:relative; flex:none} .d-top .back-btn{position:absolute; left:8px; top:10px} .d-top .seg{width:240px}
@@ -1097,10 +1101,10 @@ const AVDS = [
   {id: 'avd-pixel', name: 'Medium Phone', api: 'API 36 · Android 16', gb: 7.2, port: 5554, icon: 'phone_android', size: [1080, 2400]},
   {id: 'avd-tablet', name: 'Pixel Tablet', api: 'API 35 · Android 15', gb: 6.9, port: 5556, icon: 'tablet_android', size: [1600, 2560]},
 ];
-/** What a new emulator can be: name, icon, devices ([name, inches, width, height]) and the Android versions on this computer ([title, Android, API, GB]). */
+/** What a new emulator can be: name, icon, devices ([name, inches, width, height]) and the Android versions ([title, Android, API, GB, GB to download when it is not on this computer]). */
 const NEW_AVD = {
-  phone: {label: 'Phone', icon: 'phone_android', devices: [['Pixel 9', 6.3, 1080, 2424], ['Pixel 9 Pro', 6.3, 1280, 2856], ['Pixel 8a', 6.1, 1080, 2400]], versions: [['Android 16', 16, 36, 4.3], ['Android 15', 15, 35, 4.1]]},
-  tablet: {label: 'Tablet', icon: 'tablet_android', devices: [['Pixel Tablet', '11.0', 2560, 1600], ['Medium tablet', 10.1, 2560, 1600]], versions: [['Android 16', 16, 36, 4.3], ['Android 15', 15, 35, 4.1]]},
+  phone: {label: 'Phone', icon: 'phone_android', devices: [['Pixel 9', 6.3, 1080, 2424], ['Pixel 9 Pro', 6.3, 1280, 2856], ['Pixel 8a', 6.1, 1080, 2400]], versions: [['Android 17', 17, 37, 4.6, 2.2], ['Android 16', 16, 36, 4.3], ['Android 15', 15, 35, 4.1]]},
+  tablet: {label: 'Tablet', icon: 'tablet_android', devices: [['Pixel Tablet', '11.0', 2560, 1600], ['Medium tablet', 10.1, 2560, 1600]], versions: [['Android 17', 17, 37, 4.6, 2.2], ['Android 16', 16, 36, 4.3], ['Android 15', 15, 35, 4.1]]},
   watch: {label: 'Watch', icon: 'watch', devices: [['Large round watch', 1.4, 454, 454], ['Small round watch', 1.2, 384, 384]], versions: [['Wear OS 5', 14, 34, 3.1]]},
   tv: {label: 'TV', icon: 'tv', devices: [['TV 1080p', 55, 1920, 1080], ['TV 4K', 55, 3840, 2160]], versions: [['Android TV 14', 14, 34, 2.6]]},
 };
@@ -1118,7 +1122,7 @@ const devicesChanged = new Set();
 let mirrored = false;
 
 screens.devices = {label: 'Devices', icon: 'phone_android', build() {
-  let sel = 'pixel', tab = 'options', view = 'simple', group = 'All', query = '', emuOpen = true;
+  let sel = 'pixel', tab = 'options', view = 'simple', group = 'All', query = '', emuOpen = true, licensed = false;
   const head = el('div', {class: 't-s grow cut'}), list = el('div', {class: 'dev-list'}), emus = el('div', {class: 'dev-list'}), emuCount = el('span', {class: 'badge'}, String(AVDS.length));
   const emuNone = el('div', {class: 'b-s dim', style: {padding: '4px'}, hidden: true}, 'No emulators yet');
   const emuBox = el('div', {style: {overflow: 'hidden'}}, emus, emuNone, el('div', {class: 'rowx g4 b-s dim', style: {padding: '8px 4px 0', flexWrap: 'wrap'}}, icon('folder', 's16'), el('span', {class: 'mono brk'}, '~/Library/Android/sdk'), btn('Change', {kind: 'text sm'})));
@@ -1152,6 +1156,7 @@ screens.devices = {label: 'Devices', icon: 'phone_android', build() {
     keyed(emus, AVDS, a => a.id, a => {
       const n = el('div', {class: 'emu rowx g8'}); n._a = a; return n;
     }, (n, a) => {
+      if (a.pend) return drawPending(n, a);
       const st = a.stage || 'off'; if (n._st === st) return;
       n._st = st;
       const booting = st !== 'off' && st !== 'Running' && st !== 'Stopping';
@@ -1166,6 +1171,38 @@ screens.devices = {label: 'Devices', icon: 'phone_android', build() {
       anim(n, {opacity: [.4, 1]}, 240);
     });
   }
+  /** The row of an emulator that isn't there yet: its Android version downloads first. */
+  function drawPending(n, a) {
+    const getting = a.pend === 'Downloading';
+    if (n._st !== 'new ' + a.pend) {
+      n._st = 'new ' + a.pend;
+      n._txt = el('span', {class: 'b-s dim cut num'}, a.pend);
+      n._bar = el('span', {class: 'prog get' + (getting || a.queued ? '' : ' any'), role: 'progressbar', 'aria-label': 'Progress'});
+      if (!getting && a.queued) n._bar.hidden = true;
+      fill(n, icon(a.icon, 's20'), el('span', {class: 'col grow'}, el('span', {class: 't-s cut'}, a.name), n._txt),
+        a.pend !== 'Creating…' && ib('close', 'Cancel download', () => { AVDS.splice(AVDS.indexOf(a), 1); drawList(); snack('Download canceled'); }, {cls: 'sm'}), n._bar);
+      anim(n, {opacity: [.4, 1]}, 240);
+    }
+    if (!getting) return;
+    const pct = Math.floor(a.got / a.need * 100);
+    setText(n._txt, `Downloading ${a.got.toFixed(1)} of ${a.need.toFixed(1)} GB`);
+    n._bar.style.width = pct + '%'; n._bar.setAttribute('aria-valuenow', pct);
+  }
+  /** Pretends to download version v for the new emulator a, one at a time. Nothing is loaded. */
+  async function download(a, v, done) {
+    const step = async (pend, ms) => { a.pend = pend; drawList(); await sleep(ms); return AVDS.includes(a); };
+    a.need = v[4]; a.got = 0;
+    if (!await step('Waiting', 500)) return;
+    while (AVDS.some(x => x !== a && x.pend && x.pend !== 'Waiting')) { await sleep(200); if (!AVDS.includes(a)) return; }
+    // The one before it may have brought the same version.
+    if (v[4]) {
+      for (; a.got < a.need; a.got = Math.min(a.need, a.got + a.need / 40)) if (!await step('Downloading', 120)) return;
+      if (!await step('Unpacking…', 900)) return;
+      v[4] = 0;
+    }
+    if (!await step('Creating…', 700)) return;
+    a.pend = null; drawList(); done();
+  }
   function newEmulator() {
     let kind = 'phone', dev, ver, typed = false;
     const auto = () => { const b = `${dev[0]} ${ver[0]}`; let n = b, i = 2; while (AVDS.some(a => a.name === n)) n = `${b} (${i++})`; return n; };
@@ -1178,23 +1215,38 @@ screens.devices = {label: 'Devices', icon: 'phone_android', build() {
       return el('div', {class: 'col g12'}, labelled('Device', select('Device', k.devices.map(line), line(dev), l => { dev = k.devices.find(d => line(d) === l); sync(); })),
         labelled('Android version', select('Android version', k.versions.map(v => v[0]), ver[0], t => { ver = k.versions.find(v => v[0] === t); sync(); })));
     };
-    const sync = () => { if (!typed) name.input.value = auto(); check(); };
+    // The license is asked for once, like in the app: a version that is here has had its own accepted.
+    const accept = cb(false, 'I accept the Android SDK License', () => check()), note = el('div', {class: 'b-s dim'});
+    const lic = el('div', {class: 'rowx g12 emu-lic', hidden: true, onclick: () => accept.click()}, accept, el('div', null, 'I accept the ',
+      el('button', {type: 'button', onclick: e => { e.stopPropagation(); dialog(emuHead, 'Android SDK License', el('div', {class: 'dim'}, "The app shows Google's license here, to read before you accept it."), [{label: 'Close'}]); }}, 'Android SDK License')));
+    const foot = el('div', {class: 'col g12'}, note, lic);
+    const sync = () => {
+      if (!typed) name.input.value = auto();
+      const t = ver[4] ? `Downloads ${ver[4].toFixed(1)} GB from Google first.` : 'Ready in a few seconds. Nothing to download.';
+      if (note.textContent !== t) glideHeight(foot, () => { setText(note, t); lic.hidden = !ver[4] || licensed; if (!ver[4]) accept.set(false); });
+      check();
+    };
     const check = () => {
       const v = name.input.value.trim(), bad = !v ? 'Give it a name.' : AVDS.some(a => a.name.toLowerCase() === v.toLowerCase()) ? 'You already have an emulator with this name.' : '';
       setText(err, bad); name.classList.toggle('bad', !!bad);
-      const go = form.closest('.dlg')?.querySelector('.acts button:last-child'); if (go) go.disabled = !!bad;
-      return !bad;
+      const go = form.closest('.dlg')?.querySelector('.acts button:last-child'); const can = !bad && (lic.hidden || accept.on);
+      if (go) go.disabled = !can;
+      return can;
     };
     const create = () => {
       const [, , w, h] = dev, a = {id: 'avd-' + Date.now(), name: name.input.value.trim(), api: `API ${ver[2]} · Android ${ver[1]}`, port: Math.max(5554, ...AVDS.map(x => x.port)) + 2, icon: NEW_AVD[kind].icon, size: [w, h]};
+      const made = () => snack(`${a.name} was created.`, {action: 'Start', onAction: () => { if (AVDS.includes(a) && !a.stage) boot(a); }});
+      if (ver[4]) { a.pend = 'Waiting'; a.queued = AVDS.some(x => x.pend); }
       AVDS.push(a); AVDS.sort((x, y) => x.name.localeCompare(y.name)); fold(true); drawList();
-      snack(`${a.name} was created.`, {action: 'Start', onAction: () => { if (AVDS.includes(a) && !a.stage) boot(a); }});
+      if (!ver[4]) return made();
+      licensed = true; download(a, ver, made);
     };
     const picks = el('div', {class: 'host'});
     add(form, [seg(Object.entries(NEW_AVD).map(([id, k]) => ({id, label: k.label})), kind, id => { kind = id; glideHeight(picks, () => picks.replaceChildren(parts())); }, {label: 'Kind of device', cls: 'tight'}),
-      picks, labelled('Name', name), err, el('div', {class: 'b-s dim'}, 'Ready in a few seconds. Nothing to download.')]);
+      picks, labelled('Name', name), err, foot]);
     picks.append(parts());
     const close = dialog(emuHead, 'New emulator', form, [{label: 'Cancel'}, {label: 'Create', kind: '', on: create}]);
+    check();
   }
   function deleteEmulator(a) {
     const version = a.api.match(/Android \d+/)[0], shared = AVDS.some(x => x !== a && x.api === a.api);
