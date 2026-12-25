@@ -2,6 +2,9 @@
 
 Status: approved by the user on 2026-12-25. Mockup: https://claude.ai/artifact/MEPeDPWPZfETFMkmz7FH7b
 
+Unused Android versions and AI agents were added and approved the same day. Mockup:
+https://claude.ai/artifact/XZc47LTdCpK3b2brZfmvZt (option B)
+
 "User" marks what the user decided on 2026-12-25. "Call" marks a choice made while writing this, open to correction.
 
 ## Why
@@ -15,9 +18,11 @@ downloadable from it, including the Android SDK and its emulator.
 - Create a phone, tablet, watch or TV emulator from the Devices screen, on a computer with no Android SDK and no Java.
 - Delete an emulator, and optionally the Android version only it used.
 - What the app installs is a normal SDK that Android Studio also recognizes.
+- Get back the space of Android versions that no emulator uses.
+- Let an AI agent list, create, start, stop and delete emulators, within what the user allows.
 
 Not in scope: editing an existing emulator, foldable postures, cars, desktops and XR, preview, beta and canary Android
-versions, 16 KB page size images, SDK updates for their own sake, and agent (MCP) tools for any of this.
+versions, 16 KB page size images, and SDK updates for their own sake.
 
 It has failed if it damages an SDK or emulator the user already had, or leaves a half-installed package that later
 looks installed.
@@ -111,6 +116,53 @@ too, with its size. A line shows the space freed.
   AVD's folder outside the AVD home is deleted only when it holds a `config.ini`.
 - It takes the same locks as wipe, so an emulator started elsewhere can't be deleted while in use.
 
+## Unused Android versions
+
+A notice under the emulator rows (user), shown only while a version is unused: "Android 14 isn't used by any emulator. It
+takes 3.1 GB." or "2 Android versions aren't used by any emulator. They take 6.8 GB.", with **Review**. It folds away with
+the section. It has no way to hide it for good (call).
+
+Review opens "Android versions": every installed version that runs on this computer, newest first, with "Play Store" or
+"Google APIs", its size, and "Used by <names>" or "Not used". An unused one has a bin, which asks in the row with Keep and
+Delete. The footer has the total size, Close, and "Delete 2 unused, 6.8 GB".
+
+- Unused means what the delete dialog's checkbox means: every AVD in the AVD home was read, Gradle managed devices
+  included, and none uses it. If one can't be read there is no notice.
+- A version that a new emulator is waiting for or downloading is in use. The notice waits until the sizes are measured (call).
+- Each delete checks again just before it starts. One that is in use by then is kept, and the snackbar says so.
+
+## AI agents
+
+Agents get these tools, in a new Emulators group on Settings › AI › Phone. Levels are the user's.
+
+| Tool | Switch | Starts as |
+|---|---|---|
+| `list_emulators`, `list_android_versions` | See emulators | On |
+| `start_emulator`, `stop_emulator` | Start and stop emulators | Allow |
+| `create_emulator` | Create emulators | Ask |
+| `delete_emulator` | Delete emulators | Off |
+
+**The question.** Today's questions show in a phone's mirror window. These show as a dialog in the main window, since a
+stopped emulator has none. Esc and a click outside refuse this once; Don't allow refuses for a minute; no answer in 60
+seconds refuses.
+
+- **Create** asks for each emulator, and names it and what it downloads, with the size.
+- **Start or stop** asks once; Allow holds until the agent disconnects.
+- **Delete** asks every time, also on Allow. Its button says Delete.
+- With another app in front, or the main window hidden, a system notification asks as well. Clicking it opens the question.
+  Delete has no Allow button there, only the dialog can allow it (call).
+
+**Limits.**
+
+- An agent never accepts a Google license. When one is missing, `create_emulator` is refused and says that the user has to
+  create an emulator in Scrcpy Vwr once.
+- It never installs the SDK, installs or updates the emulator, wipes data, or deletes an Android version.
+- It goes through the same checks as the dialogs: name, disk space, a running emulator, files outside the AVD home.
+- `create_emulator` answers at once. The agent follows the download with `list_emulators`, then calls `start_emulator`. The
+  download carries on if the agent disconnects, and the user can cancel it (call).
+- `start_emulator` opens neither the emulator's window nor a mirror window, whatever the row's menu says.
+  `start_session` then follows the user's session mode, as for a phone (call).
+
 ## Downloads
 
 **Source:** `https://dl.google.com/android/repository/`. `repository2-3.xml` lists `emulator` and `platform-tools`;
@@ -158,6 +210,8 @@ all four licenses compared from the image and tool lists.
 - `:feature:devices`: the package list reader, the installer, the license store, AVD create and delete, the device list, and the
   dialogs and row states. The download logic follows `TraceProcessorTool`; whether to share code is the builder's choice.
 - The installer is app-wide, not owned by the screen's view model.
+- Creating, starting and deleting move from the screen's view model to an app-wide class that the agent tools share.
+- `:feature:agent` for the tools and the question, `:core:common` for the switches, and the AI skill.
 - `androidVersion()` stops at API 36 and must know 37. API levels can now be "37.2", which `Avd.api` (an `Int`) loses.
 - README, licenses text if needed, and `site/demo.html`.
 
@@ -180,6 +234,9 @@ changes snap or fade.
 1. Create from installed Android versions, and delete.
 2. Downloading Android versions, with licenses.
 3. Installing the SDK and emulator from nothing, and the Windows and Linux checks.
+4. Unused Android versions, and the agent tools.
+
+A release waits for all four (user).
 
 ## Left to the builder
 
