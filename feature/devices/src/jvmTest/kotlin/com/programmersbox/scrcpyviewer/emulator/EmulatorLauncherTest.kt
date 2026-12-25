@@ -31,6 +31,7 @@ import java.util.concurrent.Executors
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -372,6 +373,41 @@ class EmulatorLauncherTest {
         launcher.start(pixel, sdk)
         assertEquals(AvdState.Failed("Couldn't start the emulator: Permission denied", cold = false), launcher.stateOf(pixel.id))
         assertEquals(listOf<TelemetryEvent>(EmulatorStarted(coldBoot = false, success = false, bootSeconds = 0)), telemetry.events)
+    }
+
+    @Test
+    fun `nothing starts while the emulator is being replaced`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val moved = CompletableDeferred<Unit>()
+        val replacing = backgroundScope.launch { launcher.whileNoneStarts { moved.await() } }
+        runCurrent()
+        launcher.start(pixel, sdk)
+        assertEquals(emptyList(), starter.started)
+        assertEquals(AvdState.Stopped, launcher.stateOf(pixel.id))
+        assertEquals(listOf(EmulatorNotice("Android Emulator is being updated. Try again in a moment.")), notices)
+        moved.complete(Unit)
+        replacing.join()
+        launcher.start(pixel, sdk)
+        assertEquals(1, starter.started.size)
+        assertEquals(1, notices.size)
+    }
+
+    @Test
+    fun `starts are allowed again after a replacement that failed or was canceled, but not before the last ended`() = runTest {
+        val launcher = launcher()
+        assertTrue(runCatching { launcher.whileNoneStarts { throw java.io.IOException("Full") } }.isFailure)
+        val canceled = backgroundScope.launch { launcher.whileNoneStarts { awaitCancellation() } }
+        runCurrent()
+        canceled.cancel()
+        runCurrent()
+        launcher.start(pixel, sdk)
+        assertEquals(1, starter.started.size)
+        launcher.whileNoneStarts {
+            launcher.whileNoneStarts { }
+            launcher.start(tablet, sdk)
+        }
+        assertEquals(1, starter.started.size)
     }
 
     @Test

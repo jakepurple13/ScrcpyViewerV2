@@ -409,7 +409,7 @@ private fun buttonKind(listed: ListedRow): ButtonKind = when (listed) {
         is AvdState.Failed -> ButtonKind.Retry
     }
     is ListedRow.Pending -> when (listed.new.state) {
-        PendingState.Waiting, is PendingState.Downloading, PendingState.Unpacking -> ButtonKind.Cancel
+        PendingState.Waiting, is PendingState.Downloading, is PendingState.Unpacking, PendingState.WaitingForStop -> ButtonKind.Cancel
         PendingState.Creating -> ButtonKind.None
         is PendingState.Failed -> ButtonKind.Retry
     }

@@ -42,7 +42,8 @@ internal fun pendingSubtitle(state: PendingState): Subtitle = when (state) {
     PendingState.Waiting -> Subtitle("Waiting")
     // The numbers change in place: only the words before them would be worth a fade.
     is PendingState.Downloading -> Subtitle("Downloading ${downloadedOf(state)}", group = "downloading")
-    PendingState.Unpacking -> Subtitle("Unpacking…")
+    is PendingState.Unpacking -> Subtitle("Unpacking…")
+    PendingState.WaitingForStop -> Subtitle("Stop all emulators to update Android Emulator.")
     PendingState.Creating -> Subtitle("Creating…")
     is PendingState.Failed -> Subtitle(state.reason, error = true, lines = 4)
 }

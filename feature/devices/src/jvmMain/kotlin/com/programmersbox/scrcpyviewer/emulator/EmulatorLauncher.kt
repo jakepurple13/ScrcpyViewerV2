@@ -179,6 +179,8 @@ class EmulatorLauncher(
     // Stopped, and their AVD cannot be wiped (the emulator may still be saving its snapshot).
     private val live = HashMap<String, String>()
     private val _alive = MutableStateFlow<Set<String>>(emptySet())
+    /** How many [whileNoneStarts] run. */
+    private var startBlocks = 0
 
     /** By AVD id; Stopped AVDs are absent. */
     val states: StateFlow<Map<String, AvdState>> = _states.asStateFlow()
@@ -213,7 +215,8 @@ class EmulatorLauncher(
 
     /**
      * Starts [avd] unless it is already booting, running or stopping. [cold] adds `-no-snapshot-load`. Refused, with a
-     * notice, while it is being wiped or deleted: it would boot on half-deleted images.
+     * notice, while it is being wiped or deleted: it would boot on half-deleted images. So are all during
+     * [whileNoneStarts].
      */
     internal fun start(avd: Avd, sdk: AndroidSdk, cold: Boolean = false): Unit = synchronized(lock) {
         val current = stateOf(avd.id)
@@ -224,6 +227,10 @@ class EmulatorLauncher(
         }
         if (avd.id in _deleting.value) {
             _notices.tryEmit(EmulatorNotice("${avd.name} is being deleted."))
+            return
+        }
+        if (startBlocks > 0) {
+            _notices.tryEmit(EmulatorNotice("Android Emulator is being updated. Try again in a moment."))
             return
         }
         val taken = devices.value.map { it.serial }.toSet() + sessions.values.map { it.serial } + live.keys
@@ -254,6 +261,19 @@ class EmulatorLauncher(
                 live -= session.serial
                 _alive.value = live.values.toSet()
             }
+        }
+    }
+
+    /**
+     * Runs [action], which replaces the emulator's own files, while [start] refuses every AVD. A start that came just
+     * before has made its process by the time [action] runs, so that can still find it.
+     */
+    internal suspend fun whileNoneStarts(action: suspend () -> Unit) {
+        synchronized(lock) { startBlocks++ }
+        try {
+            action()
+        } finally {
+            synchronized(lock) { startBlocks-- }
         }
     }
 

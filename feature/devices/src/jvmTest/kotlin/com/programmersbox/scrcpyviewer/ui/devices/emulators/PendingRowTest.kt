@@ -114,7 +114,8 @@ class PendingRowTest {
             PendingState.Waiting to "Waiting",
             downloading(0.5) to "Downloading 1.1 of 2.2 GB",
             PendingState.Downloading(5L shl 20, 763L shl 20) to "Downloading 5.0 of 763.0 MB",
-            PendingState.Unpacking to "Unpacking…",
+            PendingState.Unpacking() to "Unpacking…",
+            PendingState.WaitingForStop to "Stop all emulators to update Android Emulator.",
             PendingState.Creating to "Creating…",
             failed to "Download stopped. Check your connection.",
         )
@@ -130,7 +131,7 @@ class PendingRowTest {
     fun `the bar is spoken as progress in whole percent`() {
         withSection(ui(pending(PendingState.Downloading(12_345, 100_000)))) {
             assertEquals(ProgressBarRangeInfo(0.12f, 0f..1f), progress())
-            for (state in listOf(PendingState.Waiting, PendingState.Unpacking, PendingState.Creating)) {
+            for (state in listOf(PendingState.Waiting, PendingState.Unpacking(), PendingState.Creating)) {
                 section = ui(pending(state))
                 frames(40)
                 assertEquals(ProgressBarRangeInfo.Indeterminate, progress(), "$state")
@@ -149,7 +150,7 @@ class PendingRowTest {
             .filter { it.queued }.map { it.name }
         assertEquals(listOf("Other"), queued(pending(PendingState.Waiting), other, same))
         assertEquals(listOf("Other"), queued(pending(downloading(0.1)), other))
-        assertEquals(listOf("Other"), queued(other, pending(PendingState.Unpacking)), "a retried one keeps its place")
+        assertEquals(listOf("Other"), queued(other, pending(PendingState.Unpacking())), "a retried one keeps its place")
         assertEquals(emptyList(), queued(pending(failed), other))
         assertEquals(emptyList(), queued(pending(PendingState.Creating), other))
         withSection(ui(pending(downloading(0.2)), other)) {
@@ -160,7 +161,7 @@ class PendingRowTest {
 
     @Test
     fun `Cancel is one press until it is being created`() {
-        for (state in listOf(PendingState.Waiting, downloading(0.4), PendingState.Unpacking)) withSection(ui(pending(state))) {
+        for (state in listOf(PendingState.Waiting, downloading(0.4), PendingState.Unpacking())) withSection(ui(pending(state))) {
             assertNull(node("More"))
             click("Cancel download")
             assertEquals(listOf<EmulatorEvent>(EmulatorEvent.CancelPending(1)), events, "$state")
@@ -218,7 +219,7 @@ class PendingRowTest {
 
     @Test
     fun `without bytes the bar sweeps, or stands still without motion`() {
-        for (state in listOf(PendingState.Waiting, PendingState.Unpacking, PendingState.Creating)) {
+        for (state in listOf(PendingState.Waiting, PendingState.Unpacking(), PendingState.Creating)) {
             withSection(ui(pending(state)), endless = true) {
                 assertTrue(List(20) { filled() }.distinct().size > 10, "$state moves")
             }
@@ -330,7 +331,7 @@ class PendingRowTest {
 
     @Test
     fun `the row's states fade into each other`() {
-        val states = listOf(PendingState.Waiting, downloading(0.5), PendingState.Unpacking, PendingState.Creating)
+        val states = listOf(PendingState.Waiting, downloading(0.5), PendingState.Unpacking(), PendingState.Creating)
         for (motion in listOf(true, false)) withSection(ui(pending(states[0])), motion = motion) {
             for ((from, to) in (states + failed).zipWithNext()) {
                 val old = subtitle(ListedRow.Pending(pending(from))).text

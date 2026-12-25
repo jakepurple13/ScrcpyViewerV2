@@ -48,9 +48,13 @@ internal fun findSdk(override: String?, env: (String) -> String?, home: Path, os
     )
     val root = candidates.firstOrNull { Files.isDirectory(it) }
         ?: return SdkLookup.NotFound(defaultDisplay(os), defaultSdk(env, home, os))
+    return sdkIn(root, os)?.let { SdkLookup.Found(it) } ?: SdkLookup.NoEmulator(root)
+}
+
+/** The SDK in [root], or null when it holds no emulator binary. */
+internal fun sdkIn(root: Path, os: OpenPlatform): AndroidSdk? {
     val binary = root.resolve("emulator").resolve(if (os == OpenPlatform.Windows) "emulator.exe" else "emulator")
-    if (!Files.isRegularFile(binary)) return SdkLookup.NoEmulator(root)
-    return SdkLookup.Found(AndroidSdk(root, binary, emulatorVersion(root)))
+    return if (Files.isRegularFile(binary)) AndroidSdk(root, binary, emulatorVersion(root)) else null
 }
 
 /** `Pkg.Revision` from `<sdk>/emulator/source.properties`; no process is run. */

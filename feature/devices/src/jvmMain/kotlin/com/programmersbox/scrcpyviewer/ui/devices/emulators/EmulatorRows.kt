@@ -52,8 +52,9 @@ internal fun listedRows(rows: List<EmulatorRow>, pending: List<PendingEmulator>,
 /** One version is downloaded at a time, for all that need it: the running one, else that of the first that waits. */
 private fun isQueued(new: PendingEmulator, all: List<PendingEmulator>): Boolean {
     if (new.state != PendingState.Waiting) return false
-    val now = all.firstOrNull { it.state is PendingState.Downloading || it.state == PendingState.Unpacking }
-        ?: all.first { it.state == PendingState.Waiting }
+    val now = all.firstOrNull {
+        it.state is PendingState.Downloading || it.state is PendingState.Unpacking || it.state == PendingState.WaitingForStop
+    } ?: all.first { it.state == PendingState.Waiting }
     return now.new.image.dir != new.new.image.dir
 }
 

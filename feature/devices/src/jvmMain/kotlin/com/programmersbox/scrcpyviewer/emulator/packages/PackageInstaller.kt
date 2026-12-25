@@ -90,13 +90,15 @@ class PackageInstaller internal constructor(
      *
      * [beforeReplace] is only called to replace a tool, even an incomplete one, since that can be running too. It is called
      * once the new package is ready, and must call `move`, which replaces it. It may wait first, until nothing uses the old one, and is still in charge when that has to go back.
+     * Without it, the old one is replaced at once.
      * [onStep] is called on a background thread.
      */
     suspend fun install(
         pkg: RemotePackage,
         sdkRoot: Path,
         target: Path,
-        beforeReplace: suspend (move: suspend () -> Unit) -> Unit = { it() },
+        // Not "= { it() }": the Kotlin 2.4.21 compiler crashes on that when only tests leave it out.
+        beforeReplace: (suspend (move: suspend () -> Unit) -> Unit)? = null,
         onStep: (InstallStep) -> Unit,
     ) = withContext(Dispatchers.IO) {
         val made = mutableListOf<Path>()
@@ -113,7 +115,7 @@ class PackageInstaller internal constructor(
                 // First, since they take up space, and what one puts back may do.
                 deleteInstallFolders(sdkRoot)
                 // The one that held the lock may have installed the same package.
-                if (!kind.hasAtLeast(pkg.revision, sdkRoot)) installLocked(pkg, kind, sdkRoot, beforeReplace, onStep)
+                if (!kind.hasAtLeast(pkg.revision, sdkRoot)) installLocked(pkg, kind, sdkRoot, beforeReplace ?: { it() }, onStep)
             }
         } catch (e: Exception) {
             // Only empty ones go. Once the lock was there, its file stays and keeps them.

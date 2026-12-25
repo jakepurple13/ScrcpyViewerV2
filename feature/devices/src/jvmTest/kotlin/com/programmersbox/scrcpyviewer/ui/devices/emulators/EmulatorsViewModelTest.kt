@@ -101,14 +101,18 @@ class EmulatorsViewModelTest {
 
     private fun TestScope.downloads(launcher: EmulatorLauncher) = EmulatorDownloads(
         scope = backgroundScope,
-        installVersion = { _, _, target, onStep ->
+        installPackage = { pkg, _, target, _, onStep ->
             installs.add(target)
-            onStep(InstallStep.Downloading(1, 2))
+            onStep(InstallStep.Downloading(1, pkg.size))
             installGate.await()
             putImage(target)
         },
         cleanSdk = { cleaned.add(it) },
         createAvd = { new, avdHome -> launcher.create(new, avdHome, failureNotice = false).also { createGate?.await() } },
+        startAvd = launcher::start,
+        whileNoneStarts = launcher::whileNoneStarts,
+        isRunning = { false },
+        processAlive = launcher.processAlive,
         io = EmptyCoroutineContext,
     )
 
@@ -986,7 +990,7 @@ class EmulatorsViewModelTest {
         vm.onEvent(EmulatorEvent.Create(newAvd(download(37), "There")))
         runCurrent()
         assertEquals(listOf("There"), vm.state.value.pending.map { it.new.name })
-        assertEquals(PendingState.Downloading(1, 2), vm.state.value.pending.single().state)
+        assertEquals(PendingState.Downloading(1, GB), vm.state.value.pending.single().state)
         assertEquals(listOf(download(37).dir), installs)
     }
 
@@ -1145,7 +1149,7 @@ class EmulatorsViewModelTest {
         vm.onEvent(EmulatorEvent.Create(newAvd(download(37), "Downloading")))
         vm.onEvent(EmulatorEvent.Create(newAvd(download(36), "Waiting")))
         runCurrent()
-        assertEquals(listOf(PendingState.Downloading(1, 2), PendingState.Waiting), vm.state.value.pending.map { it.state })
+        assertEquals(listOf(PendingState.Downloading(1, GB), PendingState.Waiting), vm.state.value.pending.map { it.state })
         vm.onEvent(EmulatorEvent.SdkChosen(otherSdk().toString()))
         runCurrent()
         assertEquals(emptyList(), vm.state.value.pending)

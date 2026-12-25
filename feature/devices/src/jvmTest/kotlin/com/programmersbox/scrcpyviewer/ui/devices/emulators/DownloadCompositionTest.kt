@@ -109,8 +109,9 @@ class DownloadCompositionTest {
         )
         var report: (InstallStep) -> Unit = { error("not downloading") }
         val downloads = EmulatorDownloads(
-            scope = scope, installVersion = { _, _, _, onStep -> report = onStep; awaitCancellation() }, cleanSdk = {},
-            createAvd = { _, _ -> error("not reached") }, io = EmptyCoroutineContext,
+            scope = scope, installPackage = { _, _, _, _, onStep -> report = onStep; awaitCancellation() }, cleanSdk = {},
+            createAvd = { _, _ -> error("not reached") }, startAvd = launcher::start, whileNoneStarts = launcher::whileNoneStarts,
+            isRunning = { false }, processAlive = launcher.processAlive, io = EmptyCoroutineContext,
         )
         val emulators = EmulatorsViewModel(
             launcher, settings, EmulatorEnvironment(env::get, tmp, { 1L }), downloads,
@@ -138,17 +139,18 @@ class DownloadCompositionTest {
             for (name in outside) assertNotNull(opening[name], "$name: $opening")
             val version = testDownload(37).let { it.copy(dir = sdk.resolve(it.sysdir)) }
             emulators.onEvent(EmulatorEvent.Create(NewAvd("Mine", deviceProfiles.first(), version)))
-            report(InstallStep.Downloading(0, 1000))
+            val size = version.download!!.size
+            report(InstallStep.Downloading(0, size))
             d.frames(90)
             for (name in listOf("Alpha", "Mine", "Zulu")) assertNotNull(d.node(name), "$name is listed")
             val steps = 5
             val counts = compositions {
                 for (step in 1..steps) {
-                    report(InstallStep.Downloading(step * 100L, 1000))
+                    report(InstallStep.Downloading(size * step / 10, size))
                     d.frames(12)
                 }
             }
-            assertNotNull(d.node("50%") ?: d.node("Downloading 0.0 of 0.0 MB"))
+            assertNotNull(d.node("50%") ?: d.node("Downloading 1.1 of 2.2 GB"))
             assertEquals(steps, counts["EmulatorRowItem"], "only the row that downloads: $counts")
             for (name in outside) assertNull(counts[name], "$name: $counts")
         } finally {

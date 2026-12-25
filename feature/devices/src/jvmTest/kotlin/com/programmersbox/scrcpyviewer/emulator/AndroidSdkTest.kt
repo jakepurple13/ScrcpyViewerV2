@@ -116,4 +116,12 @@ class AndroidSdkTest {
         assertEquals(user.resolve("avd"), avdHome(env("ANDROID_USER_HOME" to user.toString()), home))
         assertEquals(home.resolve(".android").resolve("avd"), avdHome(env(), home))
     }
+
+    @Test
+    fun `the SDK in a folder is there once its emulator is`() {
+        val root = sdk("later", withEmulator = false)
+        assertNull(sdkIn(root, OpenPlatform.Mac))
+        sdk("later")
+        assertEquals(AndroidSdk(root, root.resolve("emulator").resolve("emulator"), null), sdkIn(root, OpenPlatform.Mac))
+    }
 }

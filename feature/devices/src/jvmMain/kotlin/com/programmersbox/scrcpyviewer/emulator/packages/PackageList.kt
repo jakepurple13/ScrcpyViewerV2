@@ -51,6 +51,9 @@ data class RemotePackage(
     val tagDisplay: String? = null,
 )
 
+/** Whether it is one of Google's tools, not an image. */
+internal val RemotePackage.isTool: Boolean get() = path in tools
+
 /** The oldest Android that scrcpy mirrors. */
 private const val MIN_API = 21
 
