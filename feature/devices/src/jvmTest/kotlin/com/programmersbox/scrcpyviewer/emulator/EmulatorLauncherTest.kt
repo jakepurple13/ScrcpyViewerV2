@@ -124,6 +124,7 @@ class EmulatorLauncherTest {
     private fun TestScope.launcher(
         wipeData: (suspend (Path) -> Unit)? = null,
         deleteAvd: suspend (Avd, List<Path>) -> Unit = { avd, keep -> deleteAvdFiles(avd, keep) },
+        deleteImage: (SystemImage, Path, List<Path>) -> Unit = { image, root, keep -> deleteSystemImage(image, root, keep) },
     ) = EmulatorLauncher(
         adb = adb,
         devices = devices,
@@ -139,6 +140,7 @@ class EmulatorLauncherTest {
         wipeData = wipeData ?: { wipeAvdData(it) },
         telemetry = telemetry,
         deleteAvd = deleteAvd,
+        deleteImage = deleteImage,
         sizeOf = { sizeOf(it) },
         ioContext = EmptyCoroutineContext,
     ).also { runCurrent() }
@@ -1096,15 +1098,49 @@ class EmulatorLauncherTest {
     }
 
     @Test
+    fun `a half deleted image says what is left and where`() = runTest {
+        val launcher = launcher(
+            deleteImage = { image, root, keep ->
+                deleteSystemImage(image, root, keep) {
+                    if (it.endsWith("system.img")) throw java.io.IOException("system.img is in use") else Files.delete(it)
+                }
+            },
+        )
+        val notices = notices(launcher)
+        savedAvd(pixel)
+        installAndroid14()
+        assertEquals(Result.success(3L shl 30), launcher.deletePixel(android14))
+        assertFalse(exists(pixel.dir))
+        assertEquals(
+            listOf("Deleted Pixel 9. Android 14 wasn't fully removed: system.img is in use. What's left is in ${android14.dir}."),
+            notices.map { it.text },
+        )
+    }
+
+    @Test
+    fun `an emulator that starts while the size is measured is not deleted`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val d = savedAvd(pixel)
+        sizeOf = { Files.writeString(d.resolve(PID_LOCK), ProcessHandle.current().pid().toString()); 1024 }
+        assertTrue(launcher.deletePixel().isFailure)
+        assertEquals("Couldn't delete Pixel 9: it's running (hardware-qemu.ini.lock is held).", notices.last().text)
+        assertTrue(exists(d.resolve("userdata-qemu.img")) && exists(pixel.ini))
+    }
+
+    @Test
     fun `a corrupt ini cannot delete the sdk or the avd home`() = runTest {
         val launcher = launcher()
         val notices = notices(launcher)
         installAndroid14()
+        val measured = mutableListOf<Path>()
+        sizeOf = { measured.add(it); 1024 }
         for (folder in listOf(dir, sdkRoot, sdkRoot.resolve("system-images"))) {
             Files.writeString(folder.resolve("config.ini"), "")
             assertTrue(launcher.delete(pixel.copy(dir = folder, ini = pixel.ini), null, sdkRoot, dir).isFailure)
             assertTrue("holds more than this emulator" in notices.last().text, notices.last().text)
         }
+        assertEquals(emptyList(), measured, "a corrupt path could be the whole disk")
         assertTrue(exists(android14.dir.resolve("system.img")))
     }
 

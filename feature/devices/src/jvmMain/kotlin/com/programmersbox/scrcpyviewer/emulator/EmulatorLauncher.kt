@@ -120,6 +120,8 @@ class EmulatorLauncher(
     private val telemetry: Telemetry = Telemetry.Noop,
     /** Deletes an AVD's files for [delete], but no folder that holds one of the given paths. Tests can hold it midway. */
     private val deleteAvd: suspend (Avd, List<Path>) -> Unit = { avd, keep -> deleteAvdFiles(avd, keep) },
+    /** Deletes an image of an SDK root for [delete], unless it holds one of the given paths. Tests make it fail. */
+    private val deleteImage: (SystemImage, Path, List<Path>) -> Unit = { image, sdkRoot, keep -> deleteSystemImage(image, sdkRoot, keep) },
     /** A folder's size on disk in bytes, or null: what [delete] says it freed. */
     private val sizeOf: (Path) -> Long? = { avdSize(it) },
     /** Where [delete] measures and deletes. Tests stay on their own thread. */
@@ -305,17 +307,20 @@ class EmulatorLauncher(
     private class Deleted(val freed: Long, val notice: String)
 
     private suspend fun deleteFiles(avd: Avd, image: SystemImage?, sdkRoot: Path, avdHome: Path): Deleted {
-        // The real path: `du` measures a link as the link itself.
-        val avdBytes = runCatching { sizeOf(avd.dir.toRealPath()) }.getOrNull()
-        val imageBytes = image?.let { sizeOf(it.dir) }
-        deleteAvd(avd, listOf(avdHome, sdkRoot, sdkRoot.resolve("system-images")))
+        val keep = listOf(avdHome, sdkRoot, sdkRoot.resolve("system-images"))
+        // Checked before measuring, since a corrupt path can be the whole disk. Measuring can take long enough for an
+        // emulator to start elsewhere, so [deleteAvd] checks everything again, its locks included.
+        val folder = checkedAvdFolder(avd, keep)
+        val avdBytes = sizeOf(folder)
+        val imageBytes = image?.let { imageFolder(it.dir, sdkRoot) }?.let(sizeOf)
+        deleteAvd(avd, keep)
         settings.update { it.copy(emulatorPrefs = it.emulatorPrefs - avd.id) }
         synchronized(lock) {
             // A new AVD can get the same id, and must not show this one's failed start.
             if (stateOf(avd.id) is AvdState.Failed) set(avd.id, AvdState.Stopped)
         }
 
-        val imageStays = image?.let { deleteImage(avd, it, sdkRoot, avdHome) }
+        val imageStays = image?.let { deleteUnusedImage(avd, it, sdkRoot, avdHome) }
         if (imageStays != null) return Deleted(avdBytes ?: 0, "Deleted ${avd.name}. $imageStays")
         val sizes = if (image == null) listOf(avdBytes) else listOf(avdBytes, imageBytes)
         val freed = sizes.sumOf { it ?: 0 }
@@ -324,13 +329,17 @@ class EmulatorLauncher(
     }
 
     /** Deletes [image] unless an AVD other than the deleted [avd] may use it. Returns why it stays, or null. */
-    private fun deleteImage(avd: Avd, image: SystemImage, sdkRoot: Path, avdHome: Path): String? =
+    private fun deleteUnusedImage(avd: Avd, image: SystemImage, sdkRoot: Path, avdHome: Path): String? =
         // Asked about the image that would go, whatever the AVD said it used.
         when (imageUse(avd.copy(sysdir = image.sysdir), avdHome)) {
             ImageUse.Shared -> "${image.title} was kept: another emulator uses it."
             ImageUse.Unknown -> "${image.title} was kept: couldn't tell if another emulator uses it."
-            ImageUse.OnlyThis -> runCatching { deleteSystemImage(image, sdkRoot, keep = listOf(avdHome)) }
-                .exceptionOrNull()?.let { "Couldn't delete ${image.title}: ${failureText(it)}" }
+            ImageUse.OnlyThis -> runCatching { deleteImage(image, sdkRoot, listOf(avdHome)) }
+                .exceptionOrNull()?.let {
+                    if (it is AvdRefused) "Couldn't delete ${image.title}: ${failureText(it)}"
+                    // No longer listed as installed, so the app can't delete the rest: the user needs to know where it is.
+                    else "${image.title} wasn't fully removed: ${failureText(it)} What's left is in ${image.dir}."
+                }
         }
 
     /**

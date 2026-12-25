@@ -1,11 +1,14 @@
 package com.programmersbox.scrcpyviewer.emulator
 
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.StandardOpenOption
 import kotlin.io.path.extension
 import kotlin.io.path.name
 
@@ -22,10 +25,25 @@ private fun allInis(avdHome: Path): List<Path>? = runCatching {
         .flatMap { home -> Files.list(home).use { s -> s.filter { it.extension.lowercase() == "ini" }.toList() } }
 }.getOrNull()
 
-/** The folder [ini] names, or null when it can't be read. */
-private fun folderOf(ini: Path): Path? = runCatching {
-    parseIni(Files.readString(ini))["path"]?.takeIf { it.isNotBlank() }?.let { Paths.get(it) }
-}.getOrNull()
+/**
+ * The folder [ini] names, or null when it has no `path=`: then it isn't an AVD's (Windows keeps a `desktop.ini` in some
+ * folders). Throws when it can't be read, or names something that isn't a path.
+ */
+private fun folderOf(ini: Path): Path? {
+    val bytes = Files.readAllBytes(ini)
+    val text = try {
+        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+    } catch (e: CharacterCodingException) {
+        // Windows also writes UTF-16. Enough to see whether there is a path, not to trust what it says.
+        val utf16 = bytes.take(2).let { it == listOf<Byte>(-1, -2) || it == listOf<Byte>(-2, -1) }
+        if ("path" in parseIni(String(bytes, if (utf16) Charsets.UTF_16 else Charsets.ISO_8859_1))) throw e
+        return null
+    }
+    // A byte order mark would hide a path on the first line.
+    val path = parseIni(text.removePrefix("\uFEFF"))["path"] ?: return null
+    if (path.isBlank()) throw IOException("${ini.name} has an empty path")
+    return Paths.get(path)
+}
 
 private fun isSame(a: Path, b: Path): Boolean = runCatching { Files.isSameFile(a, b) }.getOrDefault(false)
 
@@ -46,16 +64,18 @@ private fun sysdirKey(sysdir: String): List<String>? {
 internal fun imageUse(avd: Avd, avdHome: Path): ImageUse {
     val own = avd.sysdir?.let(::sysdirKey) ?: return ImageUse.Unknown
     val others = (allInis(avdHome) ?: return ImageUse.Unknown).filterNot { isSame(it, avd.ini) }
-    val used = others.map { ini ->
+    val used = others.mapNotNull { ini ->
         runCatching {
-            val config = parseIni(Files.readString(folderOf(ini)!!.resolve("config.ini")))
+            val folder = folderOf(ini) ?: return@mapNotNull null
+            val config = parseIni(Files.readString(folder.resolve("config.ini")))
             // The emulator falls back to image.sysdir.2 for files the first one doesn't have.
-            config.filterKeys { it.startsWith("image.sysdir.") }.values.map { sysdirKey(it)!! }.ifEmpty { null }
-        }.getOrNull()
+            val sysdirs = config.filterKeys { it.startsWith("image.sysdir.") }.values.map(::sysdirKey)
+            sysdirs.ifEmpty { listOf(null) }
+        }.getOrDefault(listOf(null))
     }
     return when {
-        used.any { it != null && own in it } -> ImageUse.Shared
-        null in used -> ImageUse.Unknown
+        used.any { own in it } -> ImageUse.Shared
+        used.any { null in it } -> ImageUse.Unknown
         else -> ImageUse.OnlyThis
     }
 }
@@ -69,17 +89,26 @@ private fun holds(folder: Path, path: Path): Boolean {
     return spellings.any { start -> generateSequence(start) { it.parent }.any { isSame(it, folder) } }
 }
 
+private fun list(dir: Path): List<Path> = Files.list(dir).use { it.toList() }
+
+/** The folders of the other AVDs beside [avd]. An [AvdRefused] when one of them can't be told. */
+private fun otherFolders(avd: Avd, avdHome: Path): List<Path> {
+    val inis = allInis(avdHome) ?: throw AvdRefused("couldn't check the other emulators. Nothing was deleted")
+    return inis.filterNot { isSame(it, avd.ini) }.mapNotNull { ini ->
+        try {
+            folderOf(ini)
+        } catch (_: Exception) {
+            throw AvdRefused("couldn't read ${ini.name}. Nothing was deleted")
+        }
+    }
+}
+
 /**
- * Deletes [avd]'s folder and `.ini`. Every check comes before the first deletion, and a refusal is an [AvdRefused].
- *
- * The `.ini` can name any folder, so this one must hold a `config.ini`, must hold no other AVD, and must not hold the
- * AVD home or anything in [keep]. `config.ini` and then the `.ini` go last: a delete that fails leaves the AVD listed,
- * and can be run again. That is also why an empty folder needs no `config.ini`.
- *
- * Links inside are deleted, never followed. If the folder itself is a link, the link goes and the folder it points at
- * is left empty. [delete] deletes one file or empty folder; tests make it fail.
+ * The real path of [avd]'s folder when it can be deleted, or an [AvdRefused]. The `.ini` can name any folder, so this
+ * one must hold a `config.ini` (unless it is empty: see [deleteAvdFiles]), must hold no other AVD, and must not hold
+ * the AVD home or anything in [keep].
  */
-internal fun deleteAvdFiles(avd: Avd, keep: List<Path> = emptyList(), delete: (Path) -> Unit = { Files.delete(it) }) {
+internal fun checkedAvdFolder(avd: Avd, keep: List<Path>): Path {
     val root = try {
         avd.dir.toRealPath()
     } catch (_: NoSuchFileException) {
@@ -91,19 +120,45 @@ internal fun deleteAvdFiles(avd: Avd, keep: List<Path> = emptyList(), delete: (P
     if (root.parent == null || (homes + keep).any { holds(root, it) }) {
         throw AvdRefused("its .ini names a folder that holds more than this emulator. Nothing was deleted")
     }
-    val others = allInis(avdHome).orEmpty().filterNot { isSame(it, avd.ini) }.mapNotNull(::folderOf)
-    if (others.any { holds(root, it) }) throw AvdRefused("another emulator uses its folder. Nothing was deleted")
-    val entries = Files.list(root).use { it.toList() }
-    val config = root.resolve("config.ini")
-    if (entries.isNotEmpty() && !Files.isRegularFile(config, LinkOption.NOFOLLOW_LINKS)) {
+    if (otherFolders(avd, avdHome).any { holds(root, it) }) {
+        throw AvdRefused("another emulator uses its folder. Nothing was deleted")
+    }
+    if (!Files.isRegularFile(root.resolve("config.ini"), LinkOption.NOFOLLOW_LINKS) && list(root).isNotEmpty()) {
         throw AvdRefused("its folder has no config.ini. Nothing was deleted")
     }
     heldAvdLock(root)?.let { throw AvdRefused("it's running ($it is held)") }
+    return root
+}
 
+/**
+ * Deletes [avd]'s folder and `.ini`, once [checkedAvdFolder] has passed.
+ *
+ * `config.ini` and then the `.ini` go last, and `config.ini` is put back if the folder won't go: a delete that fails
+ * leaves the AVD listed, and can be run again. If the app dies in between, the folder is empty, which is why an empty
+ * one needs no `config.ini`.
+ *
+ * Links inside are deleted, never followed. If the folder itself is a link, the link goes and the folder it points at
+ * is left empty. [delete] deletes one file or empty folder; tests make it fail.
+ */
+internal fun deleteAvdFiles(avd: Avd, keep: List<Path> = emptyList(), delete: (Path) -> Unit = { Files.delete(it) }) {
+    val root = checkedAvdFolder(avd, keep)
+    val config = root.resolve("config.ini")
     // Snapshots first, as in a wipe: an AVD that survives a failed delete must not load one over missing data.
-    entries.filter { it.name != "config.ini" }.sortedBy { it.name != "snapshots" }.forEach { deleteEntry(it, delete) }
-    if (entries.isNotEmpty()) delete(config)
-    delete(if (isLink(avd.dir)) avd.dir else root)
+    list(root).filter { it != config }.sortedBy { it.name != "snapshots" }.forEach { deleteEntry(it, delete) }
+    requireNothingBut(config, root)
+    if (Files.exists(config, LinkOption.NOFOLLOW_LINKS)) {
+        // Without its text an empty one still marks the folder as an AVD's.
+        val text = runCatching { Files.readAllBytes(config) }.getOrDefault(ByteArray(0))
+        delete(config)
+        try {
+            deleteEmptyFolder(avd.dir, root, delete)
+        } catch (e: Exception) {
+            runCatching { Files.write(config, text, StandardOpenOption.CREATE_NEW) }
+            throw e
+        }
+    } else {
+        deleteEmptyFolder(avd.dir, root, delete)
+    }
     try {
         if (Files.exists(avd.ini, LinkOption.NOFOLLOW_LINKS)) delete(avd.ini)
     } catch (e: IOException) {
@@ -113,10 +168,26 @@ internal fun deleteAvdFiles(avd: Avd, keep: List<Path> = emptyList(), delete: (P
     }
 }
 
+/** Throws when [root] holds anything but [config]: something wrote to it during the delete. */
+private fun requireNothingBut(config: Path, root: Path) {
+    val left = list(root).firstOrNull { it != config } ?: return
+    throw IOException("${left.name} appeared in its folder during the delete. Try again")
+}
+
+/** Deletes [dir], or only the link when it is one. A link goes even from a full folder, so [root] is looked at first. */
+private fun deleteEmptyFolder(dir: Path, root: Path, delete: (Path) -> Unit) {
+    if (isLink(dir)) {
+        requireNothingBut(root.resolve("config.ini"), root)
+        delete(dir)
+    } else {
+        delete(root)
+    }
+}
+
 /** The real path of [dir] when it is a `system-images/<api>/<tag>/<abi>` folder of [sdkRoot], with no link after the SDK. */
-private fun imageFolder(dir: Path, sdkRoot: Path): Path? {
-    val parts = dir.toList().takeLast(4)
-    val above = generateSequence(dir) { it.parent }.elementAtOrNull(4) ?: return null
+internal fun imageFolder(dir: Path, sdkRoot: Path): Path? {
+    val parts = dir.toAbsolutePath().toList().takeLast(4)
+    val above = generateSequence(dir.toAbsolutePath()) { it.parent }.elementAtOrNull(4) ?: return null
     if (parts.first().name != "system-images" || !isSame(above, sdkRoot)) return null
     return runCatching {
         // Built again from the SDK's real path: it is only its own real path when no part of it is a link or "..".
@@ -136,7 +207,7 @@ internal fun deleteSystemImage(
     keep: List<Path> = emptyList(),
     delete: (Path) -> Unit = { Files.delete(it) },
 ) {
-    val target = imageFolder(image.dir.toAbsolutePath(), sdkRoot)
+    val target = imageFolder(image.dir, sdkRoot)
     if (target == null || keep.any { holds(target, it) }) throw AvdRefused("it isn't an Android version of this SDK")
     // These go first, so a delete that fails halfway leaves nothing that we or Android Studio take for installed.
     listOf("package.xml", "source.properties").map(target::resolve)

@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.emulator
 
+import com.programmersbox.scrcpyviewer.Os
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -203,6 +204,106 @@ class AvdDeleteTest {
         refused("another emulator uses its folder") { deleteAvdFiles(read("Pixel")) }
     }
 
+    /** `desktop.ini` as Windows writes it: plain text, or UTF-16, which is not valid UTF-8. */
+    private val desktopInis = listOf("[.ShellClassInfo]\r\nIconIndex=0\r\n".toByteArray(), "[.ShellClassInfo]\r\nIconIndex=0\r\n".toByteArray(Charsets.UTF_16))
+
+    @Test
+    fun `an ini without a path is not an avd`() {
+        for (bytes in desktopInis) {
+            val folder = avd("Pixel")
+            Files.write(home.resolve("desktop.ini"), bytes)
+            assertEquals(ImageUse.OnlyThis, imageUse(read("Pixel"), home))
+            deleteAvdFiles(read("Pixel"))
+            assertFalse(exists(folder))
+            assertTrue(exists(home.resolve("desktop.ini")))
+        }
+    }
+
+    @Test
+    fun `delete refuses when the other emulators cannot be checked`() {
+        avd("Pixel")
+        val managed = Files.writeString(home.resolve("gradle-managed"), "not a folder")
+        refused("couldn't check the other emulators. Nothing was deleted") { deleteAvdFiles(read("Pixel")) }
+        Files.delete(managed)
+        val broken = Files.createDirectory(home.resolve("Broken.ini"))
+        refused("couldn't read Broken.ini. Nothing was deleted") { deleteAvdFiles(read("Pixel")) }
+        Files.delete(broken)
+        // It names a folder, but not one we can make out.
+        Files.write(home.resolve("Broken.ini"), "path=/avd/caf\u00e9.avd\n".toByteArray(Charsets.ISO_8859_1))
+        val e = assertFailsWith<AvdRefused> { deleteAvdFiles(read("Pixel")) }
+        assertEquals("couldn't read Broken.ini. Nothing was deleted", e.message)
+        assertTrue(exists(home.resolve("Pixel.avd").resolve("userdata-qemu.img")))
+    }
+
+    /** Runs a delete in which [late] appears just before [step] is deleted, then one that nothing disturbs. */
+    private fun appearsBefore(step: String, folder: Path, late: Path) {
+        val config = Files.readString(folder.resolve("config.ini"))
+        assertFailsWith<IOException>(step) {
+            deleteAvdFiles(read("Pixel"), delete = { if (it.name == step) Files.writeString(late, "late"); Files.delete(it) })
+        }
+        assertEquals("late", Files.readString(late))
+        assertEquals(config, Files.readString(folder.resolve("config.ini")), "still an AVD folder ($step)")
+        assertEquals(listOf("Pixel"), readAvds(home).map { it.id }, step)
+        deleteAvdFiles(read("Pixel"))
+        assertFalse(exists(home.resolve("Pixel.avd")) || exists(home.resolve("Pixel.ini")), step)
+    }
+
+    @Test
+    fun `a file that appears during a delete leaves it retryable`() {
+        for (step in listOf("userdata-qemu.img", "config.ini", "Pixel.avd")) {
+            val folder = avd("Pixel")
+            appearsBefore(step, folder, folder.resolve("late.log"))
+        }
+    }
+
+    @Test
+    fun `a linked folder keeps its link while something is left in it`() {
+        val real = Files.createDirectories(root.resolve("big-disk"))
+        val link = home.resolve("Pixel.avd")
+        for (step in listOf("userdata-qemu.img", "config.ini")) {
+            if (!symlink(link, real)) return
+            avd("Pixel", folder = link)
+            appearsBefore(step, link, real.resolve("late.log"))
+            assertEquals(listOf(""), snapshot(real).keys.toList())
+        }
+    }
+
+    /** Only Windows has junctions, and they need no rights. */
+    private fun junction(link: Path, target: Path) {
+        val process = ProcessBuilder("cmd", "/c", "mklink", "/J", link.toString(), target.toString()).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals(0, process.waitFor(), output)
+    }
+
+    @Test
+    fun `a junction inside the avd is removed, its target kept`() {
+        if (!Os.isWindows) return
+        val outside = Files.createDirectories(root.resolve("outside"))
+        Files.writeString(outside.resolve("precious.img"), "keep")
+        val folder = avd("Pixel")
+        junction(folder.resolve("shared"), outside)
+        junction(folder.resolve("snapshots").resolve("deep"), outside)
+        deleteAvdFiles(read("Pixel"))
+        assertFalse(exists(folder) || exists(home.resolve("Pixel.ini")))
+        assertEquals("keep", Files.readString(outside.resolve("precious.img")))
+    }
+
+    @Test
+    fun `an avd folder that is a junction loses its content and the junction`() {
+        if (!Os.isWindows) return
+        val disk = Files.createDirectories(root.resolve("big-disk"))
+        Files.writeString(disk.resolve("precious.img"), "keep")
+        val real = Files.createDirectories(disk.resolve("Pixel"))
+        val link = home.resolve("Pixel.avd")
+        junction(link, real)
+        avd("Pixel", folder = link)
+        junction(link.resolve("shared"), disk)
+        deleteAvdFiles(read("Pixel"))
+        assertFalse(exists(link) || exists(home.resolve("Pixel.ini")))
+        assertEquals(listOf(""), snapshot(real).keys.toList(), "the folder it pointed at stays, empty")
+        assertEquals("keep", Files.readString(disk.resolve("precious.img")))
+    }
+
     // Who uses an image
 
     @Test
@@ -240,6 +341,14 @@ class AvdDeleteTest {
     }
 
     @Test
+    fun `image use sees a path after a byte order mark`() {
+        avd("Pixel")
+        val tablet = avd("Tablet")
+        Files.writeString(home.resolve("Tablet.ini"), "\uFEFFpath=$tablet\n")
+        assertEquals(ImageUse.Shared, imageUse(read("Pixel"), home))
+    }
+
+    @Test
     fun `image use counts gradle managed devices`() {
         avd("Pixel")
         avd("dev34_Pixel_6", home = Files.createDirectories(home.resolve("gradle-managed")))
@@ -268,8 +377,10 @@ class AvdDeleteTest {
             unknown("no config.ini")
             other.toFile().deleteRecursively()
             unknown("no folder")
-            Files.writeString(where.resolve("Other.ini"), "target=android-34\n")
-            unknown("no path")
+            Files.delete(where.resolve("Other.ini"))
+            // A folder by that name fails to read on every OS.
+            Files.createDirectory(where.resolve("Other.ini"))
+            unknown("an .ini that can't be read")
             Files.delete(where.resolve("Other.ini"))
         }
         assertEquals(ImageUse.OnlyThis, imageUse(pixel, home))
