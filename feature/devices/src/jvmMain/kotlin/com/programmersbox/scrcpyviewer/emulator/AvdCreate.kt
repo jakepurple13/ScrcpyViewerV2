@@ -96,6 +96,8 @@ internal fun createAvd(
     var madeIni = false
     try {
         write(dir.resolve("config.ini"), avdConfig(new, id, cores))
+        // Without it Android draws for a square screen. Google's tools write the same file.
+        if (new.device.round) write(dir.resolve("boot.prop"), "ro.emulator.circular=true\n")
         Files.createFile(ini)
         madeIni = true
         write(

@@ -28,17 +28,28 @@ private const val FIRST_4_GB_API = 37
 /** Watches and TVs have one set of images, so there is nothing to choose. */
 internal val AvdKind.hasPlayStoreChoice: Boolean get() = this == AvdKind.Phone || this == AvdKind.Tablet
 
-/** The form as it opens: the first phone on the newest version. [names] are the names emulators already have. */
-internal fun newEmulatorForm(images: List<SystemImage>, names: Set<String>): NewEmulatorForm = NewEmulatorForm(
-    kind = AvdKind.Phone,
-    device = firstDevice(AvdKind.Phone),
+/**
+ * The form as it opens: the newest version for the first device of the first kind that has one, or a phone when none has.
+ * [names] are the names emulators already have.
+ */
+internal fun newEmulatorForm(images: List<SystemImage>, names: Set<String>): NewEmulatorForm {
+    val forms = AvdKind.entries.map { blankForm(it, images) }
+    return (forms.firstOrNull { it.choices(images).isNotEmpty() } ?: forms.first()).refit(images, names)
+}
+
+private fun blankForm(kind: AvdKind, images: List<SystemImage>): NewEmulatorForm = NewEmulatorForm(
+    kind = kind,
+    device = firstDevice(kind),
     image = null,
     playStore = images.any { it.tag == PLAY_STORE_TAG },
     name = "",
     nameEdited = false,
     storageGb = 6,
     memoryMb = 2048,
-).refit(images, names)
+)
+
+/** Whether any kind has a version among [images]. Some installed ones fit none, such as those with 16 KB pages. */
+internal fun canCreateFrom(images: List<SystemImage>): Boolean = newEmulatorForm(images, emptySet()).image != null
 
 /** The images to choose from, one for each version row, newest first. */
 internal fun NewEmulatorForm.choices(images: List<SystemImage>): List<SystemImage> {

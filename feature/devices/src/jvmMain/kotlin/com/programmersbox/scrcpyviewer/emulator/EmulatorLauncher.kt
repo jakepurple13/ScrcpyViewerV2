@@ -326,7 +326,16 @@ class EmulatorLauncher(
         if (!Files.isRegularFile(new.image.dir.resolve("source.properties"))) {
             throw AvdRefused("${new.image.title} is no longer on this computer")
         }
-        return createAvd(new, avdHome)
+        // One deleted elsewhere, as in Android Studio, can have left its state under the same id.
+        return createAvd(new, avdHome).also { forget(it.id) }
+    }
+
+    /** Drops the saved [EmulatorPrefs] and failed start of [avdId], which a new AVD with the same id must not get. */
+    private fun forget(avdId: String) {
+        settings.update { it.copy(emulatorPrefs = it.emulatorPrefs - avdId) }
+        synchronized(lock) {
+            if (stateOf(avdId) is AvdState.Failed) set(avdId, AvdState.Stopped)
+        }
     }
 
     /**
@@ -362,11 +371,7 @@ class EmulatorLauncher(
         val imageBytes = image?.let { imageFolder(it.dir, sdkRoot) }?.let(sizeOf)
         val imageStays = createLock.withLock {
             deleteAvd(avd, keep)
-            settings.update { it.copy(emulatorPrefs = it.emulatorPrefs - avd.id) }
-            synchronized(lock) {
-                // A new AVD can get the same id, and must not show this one's failed start.
-                if (stateOf(avd.id) is AvdState.Failed) set(avd.id, AvdState.Stopped)
-            }
+            forget(avd.id)
             image?.let { deleteUnusedImage(avd, it, sdkRoot, avdHome) }
         }
         if (imageStays != null) return Deleted(avdBytes ?: 0, "Deleted ${avd.name}. $imageStays")

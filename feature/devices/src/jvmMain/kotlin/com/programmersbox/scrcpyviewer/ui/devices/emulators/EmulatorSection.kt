@@ -123,6 +123,7 @@ fun EmulatorSection(
     now: () -> Long = System::currentTimeMillis,
 ) {
     val found = state.sdk is SdkLookup.Found
+    val canCreate = remember(state.images) { canCreateFrom(state.images) }
     var creating by remember { mutableStateOf(false) }
     NewEmulatorDialog(
         visible = creating,
@@ -144,14 +145,14 @@ fun EmulatorSection(
             onToggle = { onEvent(EmulatorEvent.SetExpanded(!state.expanded)) },
             onNew = { creating = true },
             // Said only once the SDK has been read.
-            newOff = "No Android versions on this computer yet".takeIf { state.sdk != null && state.images.isEmpty() },
-            newEnabled = state.images.isNotEmpty(),
+            newOff = "No Android versions on this computer yet".takeIf { state.sdk != null && !canCreate },
+            newEnabled = canCreate,
             motion = motion,
         )
         val visible = remember { MutableTransitionState(state.expanded) }
         visible.targetState = state.expanded
         AnimatedVisibility(visible, enter = foldEnter(motion), exit = foldExit(motion)) {
-            SectionBody(state, onEvent, onNew = { creating = true }, onChooseSdk, motion, now)
+            SectionBody(state, canCreate, onEvent, onNew = { creating = true }, onChooseSdk, motion, now)
         }
     }
 }
@@ -232,6 +233,7 @@ private fun bodyKind(state: EmulatorsUiState): BodyKind = when (state.sdk) {
 @Composable
 private fun SectionBody(
     state: EmulatorsUiState,
+    canCreate: Boolean,
     onEvent: (EmulatorEvent) -> Unit,
     onNew: () -> Unit,
     onChooseSdk: () -> Unit,
@@ -262,7 +264,7 @@ private fun SectionBody(
                     button = "Choose SDK folder", icon = Icons.Filled.Folder, onClick = onChooseSdk,
                 )
                 BodyKind.NoAvds -> {
-                    if (state.images.isNotEmpty()) EmptyCard(
+                    if (canCreate) EmptyCard(
                         title = "No emulators yet",
                         body = "Create a virtual phone, tablet, watch or TV to use without a real device.",
                         button = "New emulator", icon = Icons.Filled.Add, onClick = onNew,
@@ -428,7 +430,7 @@ internal fun EmulatorRowItem(
     val elapsed = rememberElapsedSeconds(booting?.startedAt, now)
     var confirmWipe by remember { mutableStateOf(false) }
     WipeDialog(
-        visible = confirmWipe,
+        visible = confirmWipe && !row.deleting,
         name = row.avd.name,
         onConfirm = {
             confirmWipe = false
@@ -439,7 +441,12 @@ internal fun EmulatorRowItem(
     )
     var confirmDelete by remember { mutableStateOf(false) }
     // One deleted from elsewhere (or whose row is leaving) has nothing left to ask, also if that delete fails.
-    LaunchedEffect(row.deleting) { if (row.deleting) confirmDelete = false }
+    LaunchedEffect(row.deleting) {
+        if (row.deleting) {
+            confirmWipe = false
+            confirmDelete = false
+        }
+    }
     DeleteEmulatorDialog(
         visible = confirmDelete && !row.deleting,
         row = row,

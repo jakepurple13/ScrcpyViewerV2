@@ -53,6 +53,35 @@ class AvdCreateTest {
     }
 
     @Test
+    fun `only a round device gets a boot prop`() {
+        for (device in deviceProfiles) {
+            val prop = createAvd(new(device.id, device.id), home).dir.resolve("boot.prop")
+            if (device.id in setOf("wearos_large_round", "wearos_small_round")) {
+                assertEquals("ro.emulator.circular=true\n", Files.readString(prop), device.id)
+            } else {
+                assertFalse(Files.exists(prop), device.id)
+            }
+        }
+    }
+
+    @Test
+    fun `the ini comes after everything else`() {
+        val written = mutableListOf<String>()
+        createAvd(new(deviceId = "wearos_large_round"), home) { file, text -> written += file.name; Files.writeString(file, text) }
+        assertEquals(listOf("config.ini", "boot.prop", "X.ini"), written)
+    }
+
+    @Test
+    fun `an avd on an x86 image is x86`() {
+        val image = image("android-30", "android-wear", "x86")
+        val created = createAvd(new(deviceId = "wearos_large_round", image = image), home)
+        val config = parseIni(Files.readString(created.dir.resolve("config.ini")))
+        assertEquals("x86", config["abi.type"])
+        assertEquals("x86", config["hw.cpu.arch"])
+        assertEquals("system-images/android-30/android-wear/x86/", created.sysdir)
+    }
+
+    @Test
     fun `a created avd reads back through readAvds`() {
         val image = image("android-36.1", "google_apis_playstore")
         val created = createAvd(new("テスト", "pixel_tablet", image), home, cores = 8)

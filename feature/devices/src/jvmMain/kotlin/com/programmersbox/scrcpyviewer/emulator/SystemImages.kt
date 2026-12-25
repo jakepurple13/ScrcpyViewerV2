@@ -38,18 +38,24 @@ data class SystemImage(val api: ApiLevel, val tag: String, val tagDisplay: Strin
         }
 }
 
-/** The ABI that runs with hardware acceleration on this computer. */
-internal fun hostAbi(arch: String = System.getProperty("os.arch")): String =
-    if (arch.lowercase() in setOf("aarch64", "arm64")) "arm64-v8a" else "x86_64"
+/**
+ * The ABIs that run with hardware acceleration on this computer, the preferred one first. Most Android TV and old Wear
+ * images only come as x86, which an x86_64 computer runs too.
+ */
+internal fun hostAbis(arch: String = System.getProperty("os.arch")): List<String> =
+    if (arch.lowercase() in setOf("aarch64", "arm64")) listOf("arm64-v8a") else listOf("x86_64", "x86")
 
 private fun folders(dir: Path): List<Path> =
     runCatching { Files.list(dir).use { s -> s.filter { Files.isDirectory(it) }.toList() } }.getOrDefault(emptyList())
 
-/** The images of [sdkRoot] for [abi], newest first. A half-downloaded folder (a file missing) is skipped. */
-internal fun installedImages(sdkRoot: Path, abi: String): List<SystemImage> =
+/**
+ * The images of [sdkRoot], newest first: for each version and tag, the first of [abis] it has. A half-downloaded folder
+ * (a file missing) is skipped.
+ */
+internal fun installedImages(sdkRoot: Path, abis: List<String>): List<SystemImage> =
     folders(sdkRoot.resolve("system-images")).flatMap { apiDir ->
         val api = parseApiFolder(apiDir.fileName.toString()) ?: return@flatMap emptyList()
-        folders(apiDir).mapNotNull { tagDir -> readImage(api, tagDir.resolve(abi), abi) }
+        folders(apiDir).mapNotNull { tagDir -> abis.firstNotNullOfOrNull { readImage(api, tagDir.resolve(it), it) } }
     }.sortedWith(compareByDescending<SystemImage> { it.api }.thenBy { it.sysdir })
 
 private fun readImage(api: ApiLevel, dir: Path, abi: String): SystemImage? {

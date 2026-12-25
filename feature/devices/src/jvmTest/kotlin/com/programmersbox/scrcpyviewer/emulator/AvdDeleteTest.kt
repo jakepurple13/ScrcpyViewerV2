@@ -97,6 +97,33 @@ class AvdDeleteTest {
     }
 
     @Test
+    fun `delete refuses an avd whose ini changed since it was read`() {
+        avd("Pixel")
+        val moved = avd("Moved", home = Files.createDirectories(root.resolve("elsewhere")))
+        val pixel = read("Pixel")
+        val reason = "it changed on disk. Nothing was deleted"
+        ini("Pixel", moved)
+        refused(reason) { deleteAvdFiles(pixel) }
+        ini("Pixel", root.resolve("nowhere"))
+        refused(reason) { deleteAvdFiles(pixel) }
+        Files.writeString(pixel.ini, "target=android-34\n")
+        refused(reason) { deleteAvdFiles(pixel) }
+        // Not a snapshot: it can't read this one either.
+        Files.write(pixel.ini, "path=/avd/caf\u00e9.avd\n".toByteArray(Charsets.ISO_8859_1))
+        assertEquals(reason, assertFailsWith<AvdRefused> { deleteAvdFiles(pixel) }.message)
+        assertTrue(exists(pixel.dir.resolve("userdata-qemu.img")) && exists(moved.resolve("userdata-qemu.img")) && exists(pixel.ini))
+    }
+
+    @Test
+    fun `an avd whose ini is gone can still be deleted`() {
+        val folder = avd("Pixel")
+        val pixel = read("Pixel")
+        Files.delete(pixel.ini)
+        deleteAvdFiles(pixel)
+        assertFalse(exists(folder))
+    }
+
+    @Test
     fun `delete refuses while a lock is held`() {
         val folder = avd("Pixel")
         Files.writeString(folder.resolve(PID_LOCK), ProcessHandle.current().pid().toString())
@@ -422,7 +449,7 @@ class AvdDeleteTest {
         assertFailsWith<IOException> { deleteSystemImage(image, sdk, delete = failingOn("system.img")) }
         assertTrue(exists(image.dir.resolve("system.img")))
         assertFalse(exists(image.dir.resolve("package.xml")), "nor by Android Studio")
-        assertEquals(emptyList(), installedImages(sdk, "arm64-v8a"))
+        assertEquals(emptyList(), installedImages(sdk, listOf("arm64-v8a")))
     }
 
     @Test
@@ -465,7 +492,7 @@ class AvdDeleteTest {
 
         val linkedSdk = root.resolve("linked-sdk")
         assertTrue(symlink(linkedSdk, sdk))
-        deleteSystemImage(installedImages(linkedSdk, "arm64-v8a").first { "android-34" in it.sysdir }, linkedSdk)
+        deleteSystemImage(installedImages(linkedSdk, listOf("arm64-v8a")).first { "android-34" in it.sysdir }, linkedSdk)
         assertFalse(exists(real.dir))
     }
 

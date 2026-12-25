@@ -19,7 +19,7 @@ import com.programmersbox.scrcpyviewer.emulator.SystemImage
 import com.programmersbox.scrcpyviewer.emulator.avdFingerprint
 import com.programmersbox.scrcpyviewer.emulator.deleteAvdFiles
 import com.programmersbox.scrcpyviewer.emulator.deviceProfiles
-import com.programmersbox.scrcpyviewer.emulator.hostAbi
+import com.programmersbox.scrcpyviewer.emulator.hostAbis
 import com.programmersbox.scrcpyviewer.emulator.installedImages
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
@@ -68,6 +68,7 @@ class EmulatorsViewModelTest {
     private val adb = FakeAdb()
     private val starter = FakeStarter()
     private val measured = mutableListOf<String>()
+    private val hostAbi = hostAbis().first()
 
     init {
         Files.createDirectories(home)
@@ -135,11 +136,10 @@ class EmulatorsViewModelTest {
 
     /** Installs an Android version this computer can run, and returns it as the app reads it. */
     private fun installImage(api: Int): SystemImage {
-        val abi = hostAbi()
-        val dir = Files.createDirectories(sdkRoot.resolve("system-images").resolve("android-$api").resolve("google_apis").resolve(abi))
+        val dir = Files.createDirectories(sdkRoot.resolve("system-images").resolve("android-$api").resolve("google_apis").resolve(hostAbi))
         Files.writeString(dir.resolve("system.img"), "img")
         Files.writeString(dir.resolve("source.properties"), "SystemImage.TagId=google_apis\n")
-        return installedImages(sdkRoot, abi).first { it.api.major == api }
+        return installedImages(sdkRoot, hostAbis()).first { it.api.major == api }
     }
 
     private fun newAvd(image: SystemImage, name: String = "Pixel 9") = NewAvd(name, deviceProfiles.first(), image)
@@ -666,7 +666,7 @@ class EmulatorsViewModelTest {
         sdk()
         val image = installImage(34)
         val kept = installImage(35)
-        avd("Pixel_9", "Pixel 9", api = 34, abi = hostAbi())
+        avd("Pixel_9", "Pixel 9", api = 34, abi = hostAbi)
         val launcher = launcher()
         val notices = notices(launcher)
         val vm = viewModel(launcher)
@@ -682,7 +682,7 @@ class EmulatorsViewModelTest {
     fun `an image that was deleted is measured again once it is back`() = runTest {
         sdk()
         installImage(34)
-        avd("Pixel_9", "Pixel 9", api = 34, abi = hostAbi())
+        avd("Pixel_9", "Pixel 9", api = 34, abi = hostAbi)
         val vm = viewModel(fingerprintOf = { "same" })
         vm.onEvent(EmulatorEvent.Delete("Pixel_9", withImage = true))
         runCurrent()
@@ -690,19 +690,19 @@ class EmulatorsViewModelTest {
         installImage(34)
         vm.onEvent(EmulatorEvent.Reload)
         runCurrent()
-        assertEquals(listOf(hostAbi()), measured)
+        assertEquals(listOf(hostAbi), measured)
     }
 
     @Test
     fun `an image another emulator uses by now is kept, and the notice says so`() = runTest {
         sdk()
         val image = installImage(34)
-        avd("Pixel_9", "Pixel 9", api = 34, abi = hostAbi())
+        avd("Pixel_9", "Pixel 9", api = 34, abi = hostAbi)
         val launcher = launcher()
         val notices = notices(launcher)
         val vm = viewModel(launcher)
         // Made while the delete dialog was open.
-        avd("Tablet", "Tablet", api = 34, abi = hostAbi())
+        avd("Tablet", "Tablet", api = 34, abi = hostAbi)
         vm.onEvent(EmulatorEvent.Reload)
         runCurrent()
         assertEquals(emptyMap(), vm.state.value.deletableImages)
@@ -717,8 +717,8 @@ class EmulatorsViewModelTest {
         sdk()
         val image = installImage(34)
         val other = installImage(35)
-        avd("Alone", "Alone", api = 34, abi = hostAbi())
-        avd("Other", "Other", api = 35, abi = hostAbi())
+        avd("Alone", "Alone", api = 34, abi = hostAbi)
+        avd("Other", "Other", api = 35, abi = hostAbi)
         val disk = HeldDispatcher()
         val vm = viewModel(io = disk)
         disk.release()
@@ -761,10 +761,10 @@ class EmulatorsViewModelTest {
         sdk()
         val android14 = installImage(34)
         installImage(36)
-        avd("Alone", "Alone", api = 34, abi = hostAbi())
-        avd("Shared_1", "Shared 1", abi = hostAbi())
-        avd("Shared_2", "Shared 2", abi = hostAbi())
-        avd("Not_installed", "Not installed", api = 30, abi = hostAbi())
+        avd("Alone", "Alone", api = 34, abi = hostAbi)
+        avd("Shared_1", "Shared 1", abi = hostAbi)
+        avd("Shared_2", "Shared 2", abi = hostAbi)
+        avd("Not_installed", "Not installed", api = 30, abi = hostAbi)
         val vm = viewModel()
         assertEquals(mapOf("Alone" to android14), vm.state.value.deletableImages)
 
@@ -776,16 +776,30 @@ class EmulatorsViewModelTest {
     }
 
     @Test
+    fun `deletableImages leaves out images behind a link`() = runTest {
+        sdk()
+        installImage(34)
+        avd("Alone", "Alone", api = 34, abi = hostAbi)
+        val images = sdkRoot.resolve("system-images")
+        val real = Files.move(images, tmp.resolve("big-disk"))
+        // Windows without developer mode has no right to make one.
+        if (runCatching { Files.createSymbolicLink(images, real) }.isFailure) return@runTest
+        val vm = viewModel()
+        assertEquals(1, vm.state.value.images.size, "it can still be used")
+        assertEquals(emptyMap(), vm.state.value.deletableImages)
+    }
+
+    @Test
     fun `image sizes come after the list, and unchanged images are not measured again`() = runTest {
         sdk()
         val image = installImage(34)
         avd("Pixel_9", "Pixel 9")
         val vm = viewModel(sizeOf = { measured += it.fileName.toString(); if (it == image.dir) 3L else null })
         assertEquals(mapOf(image.sysdir to 3L), vm.state.value.imageSizes)
-        assertEquals(listOf("Pixel_9.avd", hostAbi()), measured)
+        assertEquals(listOf("Pixel_9.avd", hostAbi), measured)
         measured.clear()
         vm.onEvent(EmulatorEvent.Reload)
         runCurrent()
-        assertFalse(hostAbi() in measured)
+        assertFalse(hostAbi in measured)
     }
 }

@@ -53,7 +53,7 @@ class SystemImagesTest {
         image("android-36")
         image("android-35", abi = "x86_64")
         image("android-38.0-beta2")
-        val images = installedImages(sdk, "arm64-v8a")
+        val images = installedImages(sdk, listOf("arm64-v8a"))
         assertEquals(listOf("37", "36.1", "36", "34"), images.map { it.api.label })
         val newest = images.first()
         assertEquals("system-images/android-37.0/google_apis/arm64-v8a/", newest.sysdir)
@@ -61,7 +61,7 @@ class SystemImagesTest {
         assertEquals("Google APIs", newest.tagDisplay)
         assertEquals("arm64-v8a", newest.abi)
         assertEquals(sdk.resolve("system-images/android-37.0/google_apis/arm64-v8a"), newest.dir)
-        assertEquals(listOf("35"), installedImages(sdk, "x86_64").map { it.api.label })
+        assertEquals(listOf("35"), installedImages(sdk, listOf("x86_64")).map { it.api.label })
     }
 
     @Test
@@ -69,12 +69,12 @@ class SystemImagesTest {
         image("android-34")
         image("android-35", systemImg = false)
         image("android-36", properties = null)
-        assertEquals(listOf("34"), installedImages(sdk, "arm64-v8a").map { it.api.label })
+        assertEquals(listOf("34"), installedImages(sdk, listOf("arm64-v8a")).map { it.api.label })
     }
 
     @Test
     fun `a missing system-images folder lists nothing`() {
-        assertEquals(emptyList(), installedImages(sdk, "arm64-v8a"))
+        assertEquals(emptyList(), installedImages(sdk, listOf("arm64-v8a")))
     }
 
     @Test
@@ -90,10 +90,24 @@ class SystemImagesTest {
     }
 
     @Test
-    fun `host abi`() {
-        assertEquals("arm64-v8a", hostAbi("aarch64"))
-        assertEquals("arm64-v8a", hostAbi("arm64"))
-        assertEquals("x86_64", hostAbi("amd64"))
-        assertEquals("x86_64", hostAbi("x86_64"))
+    fun `host abis`() {
+        for (arch in listOf("aarch64", "arm64")) assertEquals(listOf("arm64-v8a"), hostAbis(arch), arch)
+        for (arch in listOf("amd64", "x86_64")) assertEquals(listOf("x86_64", "x86"), hostAbis(arch), arch)
+    }
+
+    @Test
+    fun `an x86_64 computer also lists x86 images, but x86_64 wins`() {
+        image("android-34", "android-tv", "x86")
+        image("android-33", "android-tv", "x86")
+        image("android-33", "android-tv", "x86_64")
+        // Half downloaded, so it can't stand in for the x86 one.
+        image("android-31", "android-tv", "x86")
+        image("android-31", "android-tv", "x86_64", systemImg = false)
+        assertEquals(
+            listOf("34" to "x86", "33" to "x86_64", "31" to "x86"),
+            installedImages(sdk, hostAbis("amd64")).map { it.api.label to it.abi },
+        )
+        assertEquals("system-images/android-34/android-tv/x86/", installedImages(sdk, hostAbis("amd64")).first().sysdir)
+        assertEquals(emptyList(), installedImages(sdk, hostAbis("aarch64")))
     }
 }

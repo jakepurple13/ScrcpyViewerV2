@@ -66,6 +66,26 @@ class NewEmulatorFormTest {
     }
 
     @Test
+    fun `it opens on the first kind that has a version`() {
+        fun kind(vararg images: SystemImage) = newEmulatorForm(images.toList(), emptySet()).kind
+        assertEquals(AvdKind.Phone, kind(tv(36), wear(34), plain(33)))
+        assertEquals(AvdKind.Watch, kind(tv(36), wear(34)))
+        assertEquals(AvdKind.Tv, kind(tv(36)))
+        val watch = newEmulatorForm(listOf(wear(34)), emptySet())
+        assertEquals(device("wearos_large_round"), watch.device)
+        assertEquals(wear(34), watch.image)
+        assertEquals("Large round watch Wear OS 5", watch.name)
+    }
+
+    @Test
+    fun `there is something to create only when a kind has a version`() {
+        val pages16k = image(ApiLevel(36), "google_apis_playstore_ps16k")
+        assertFalse(canCreateFrom(emptyList()))
+        assertFalse(canCreateFrom(listOf(pages16k)))
+        for (image in listOf(play(36), apis(36), plain(36), wear(34), tv(34))) assertTrue(canCreateFrom(listOf(pages16k, image)), image.tag)
+    }
+
+    @Test
     fun `Play Store off offers google_apis, then default`() {
         val images = listOf(plain(33), plain(34), apis(34), apis(36, 1), play(35), apis(36))
         val form = newEmulatorForm(images, emptySet()).withPlayStore(false, images, emptySet())

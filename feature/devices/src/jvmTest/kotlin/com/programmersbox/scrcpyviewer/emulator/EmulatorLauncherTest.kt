@@ -1209,6 +1209,29 @@ class EmulatorLauncherTest {
     }
 
     @Test
+    fun `create forgets an emulator with the same id that was deleted elsewhere`() = runTest {
+        installAndroid14()
+        val launcher = launcher()
+        val old = pixel.copy(id = "Pixel_9")
+        settings.update {
+            it.copy(emulatorPrefs = mapOf(old.id to EmulatorPrefs(showWindow = true), tablet.id to EmulatorPrefs(showWindow = true)))
+        }
+        launcher.start(old, sdk)
+        runCurrent()
+        starter.started.single().process.exit.complete(1)
+        runCurrent()
+        val new = NewAvd("Pixel 9", deviceProfiles.first(), android14)
+        // A create that fails forgets nothing.
+        assertTrue(launcher.create(new.copy(image = android14.copy(dir = dir.resolve("gone"))), dir.resolve("new-avds")).isFailure)
+        assertTrue(launcher.stateOf(old.id) is AvdState.Failed)
+        assertEquals(setOf(old.id, tablet.id), settings.settings.value.emulatorPrefs.keys)
+
+        assertEquals(old.id, launcher.create(new, dir.resolve("new-avds")).getOrThrow().id)
+        assertEquals(AvdState.Stopped, launcher.stateOf(old.id))
+        assertEquals(setOf(tablet.id), settings.settings.value.emulatorPrefs.keys)
+    }
+
+    @Test
     fun `create refuses an android version that is gone`() = runTest {
         val launcher = launcher()
         val notices = notices(launcher)

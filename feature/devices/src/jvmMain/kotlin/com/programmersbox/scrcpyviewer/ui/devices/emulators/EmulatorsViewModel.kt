@@ -14,7 +14,8 @@ import com.programmersbox.scrcpyviewer.emulator.avdHome
 import com.programmersbox.scrcpyviewer.emulator.avdOrder
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.findSdk
-import com.programmersbox.scrcpyviewer.emulator.hostAbi
+import com.programmersbox.scrcpyviewer.emulator.hostAbis
+import com.programmersbox.scrcpyviewer.emulator.imageFolder
 import com.programmersbox.scrcpyviewer.emulator.imageUse
 import com.programmersbox.scrcpyviewer.emulator.installedImages
 import com.programmersbox.scrcpyviewer.emulator.readAvds
@@ -70,7 +71,7 @@ data class EmulatorsUiState(
     val images: List<SystemImage> = emptyList(),
     /** By [SystemImage.sysdir], the size on disk of each image measured so far. */
     val imageSizes: Map<String, Long> = emptyMap(),
-    /** By AVD id, its image when no other AVD uses it: deleting the AVD can take that along. */
+    /** By AVD id, its image when no other AVD uses it and it can be deleted: deleting the AVD can take that along. */
     val deletableImages: Map<String, SystemImage> = emptyMap(),
 ) {
     /**
@@ -300,9 +301,11 @@ class EmulatorsViewModel(
         if (sdk !is SdkLookup.Found) return Catalog(sdk)
         val avdHome = avdHome(env, home)
         val avds = readAvds(avdHome)
-        val images = installedImages(sdk.sdk.root, hostAbi())
+        val images = installedImages(sdk.sdk.root, hostAbis())
         val deletable = avds.mapNotNull { avd ->
             images.firstOrNull { it.sysdir == avd.sysdir }
+                // The launcher would refuse any other folder, such as one behind a link.
+                ?.takeIf { imageFolder(it.dir, sdk.sdk.root) != null }
                 ?.takeIf { imageUse(avd, avdHome) == ImageUse.OnlyThis }
                 ?.let { avd.id to it }
         }

@@ -103,10 +103,19 @@ private fun otherFolders(avd: Avd, avdHome: Path): List<Path> {
     }
 }
 
+/** Whether [avd]'s `.ini` still names the folder it did when [avd] was read. A missing one names no other folder. */
+private fun stillNamesItsFolder(avd: Avd): Boolean = try {
+    folderOf(avd.ini)?.let { isSame(it, avd.dir) } == true
+} catch (_: NoSuchFileException) {
+    true
+} catch (_: Exception) {
+    false
+}
+
 /**
  * The real path of [avd]'s folder when it can be deleted, or an [AvdRefused]. The `.ini` can name any folder, so this
- * one must hold a `config.ini` (unless it is empty: see [deleteAvdFiles]), must hold no other AVD, and must not hold
- * the AVD home or anything in [keep].
+ * one must still be the one it names, must hold a `config.ini` (unless it is empty: see [deleteAvdFiles]), must hold no
+ * other AVD, and must not hold the AVD home or anything in [keep].
  */
 internal fun checkedAvdFolder(avd: Avd, keep: List<Path>): Path {
     val root = try {
@@ -114,6 +123,7 @@ internal fun checkedAvdFolder(avd: Avd, keep: List<Path>): Path {
     } catch (_: NoSuchFileException) {
         throw AvdRefused("it's already gone")
     }
+    if (!stillNamesItsFolder(avd)) throw AvdRefused("it changed on disk. Nothing was deleted")
     val avdHome = avd.ini.toAbsolutePath().parent
     // Not `keep + avdHome`: a Path is also a list of its names, and `+` could add those.
     val homes = listOf(avdHome, avdHome.resolve(GRADLE_MANAGED))

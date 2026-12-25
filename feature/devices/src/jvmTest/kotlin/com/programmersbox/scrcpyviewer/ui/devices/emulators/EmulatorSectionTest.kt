@@ -622,6 +622,26 @@ class EmulatorSectionTest {
     }
 
     @Test
+    fun `New is off when no installed version fits any kind`() = onEdt {
+        val pages16k = listOf(testImage(36, "google_apis_playstore_ps16k"))
+        withSection(ui(row(pixel)).copy(images = pages16k)) { assertTrue(need("New emulator").off) }
+        withSection(ui().copy(images = pages16k)) {
+            assertTrue(need("New emulator").off)
+            assertNotNull(node("No emulators yet. Create one in Android Studio's Device Manager."), "the card has no button either")
+        }
+    }
+
+    @Test
+    fun `New opens on Watch with only a watch version`() = onEdt {
+        withSection(ui(row(pixel)).copy(images = listOf(testImage(34, "android-wear", "Wear OS 5")))) {
+            click("New emulator")
+            frames(40)
+            click("Create")
+            assertEquals("Large round watch Wear OS 5", events.filterIsInstance<EmulatorEvent.Create>().single().new.name)
+        }
+    }
+
+    @Test
     fun `Create makes the emulator and opens a folded section`() = onEdt {
         for (expanded in listOf(true, false)) withSection(ui(row(pixel), expanded = expanded).copy(images = images)) {
             click("New emulator")
@@ -651,19 +671,19 @@ class EmulatorSectionTest {
     @Test
     fun `a delete from elsewhere takes the question back for good`() = onEdt {
         val row = row(pixel)
-        withSection(ui(row)) {
+        for ((item, question) in listOf("Delete emulator…" to "Delete Pixel 9?", "Wipe data…" to "Wipe Pixel 9?")) withSection(ui(row)) {
             click("More")
             frames(40)
-            click("Delete emulator…")
+            click(item)
             frames(40)
-            assertNotNull(node("Delete Pixel 9?"))
+            assertNotNull(node(question))
             section = ui(row.copy(deleting = true))
             frames(40)
-            assertNull(node("Delete Pixel 9?"))
+            assertNull(node(question))
             // That delete failed, so the row is back to normal.
             section = ui(row)
             frames(40)
-            assertNull(node("Delete Pixel 9?"))
+            assertNull(node(question))
         }
     }
 
