@@ -56,7 +56,7 @@ class EmulatorDownloads internal constructor(
 ) {
     constructor(installer: PackageInstaller, launcher: EmulatorLauncher, scope: CoroutineScope) : this(
         scope = scope,
-        installVersion = installer::install,
+        installVersion = { pkg, sdkRoot, target, onStep -> installer.install(pkg, sdkRoot, target, onStep = onStep) },
         cleanSdk = installer::deleteLeftovers,
         createAvd = { new, avdHome -> launcher.create(new, avdHome, failureNotice = false) },
     )

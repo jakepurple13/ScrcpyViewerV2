@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.programmersbox.scrcpyviewer.emulator.Avd
 import com.programmersbox.scrcpyviewer.emulator.packages.offeredImages
+import com.programmersbox.scrcpyviewer.emulator.packages.parseRevision
 import com.programmersbox.scrcpyviewer.emulator.packages.isAccepted
 import com.programmersbox.scrcpyviewer.emulator.packages.title
 import com.programmersbox.scrcpyviewer.emulator.packages.Revision
@@ -550,11 +551,4 @@ class EmulatorsViewModel(
             }
         }
     }
-}
-
-/** "36", "36.1" or "36.1.9", or null for anything else. */
-private fun parseRevision(text: String): Revision? {
-    val parts = text.split('.').map { it.toIntOrNull() ?: return null }
-    if (parts.size > 3) return null
-    return Revision(parts[0], parts.getOrElse(1) { 0 }, parts.getOrElse(2) { 0 })
 }
