@@ -4,8 +4,12 @@ import com.programmersbox.scrcpyviewer.emulator.packages.EMULATOR
 import com.programmersbox.scrcpyviewer.emulator.packages.PLATFORM_TOOLS
 import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
 import com.programmersbox.scrcpyviewer.emulator.packages.Revision
+import com.programmersbox.scrcpyviewer.emulator.packages.desktopFiles
 import com.programmersbox.scrcpyviewer.emulator.packages.exists
+import com.programmersbox.scrcpyviewer.emulator.packages.hasContent
 import com.programmersbox.scrcpyviewer.emulator.packages.installedRevision
+import com.programmersbox.scrcpyviewer.emulator.packages.isPlainFolder
+import com.programmersbox.scrcpyviewer.emulator.packages.isProofOfSdk
 import com.programmersbox.scrcpyviewer.emulator.packages.packageKind
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import java.io.IOException
@@ -14,21 +18,15 @@ import java.nio.file.Path
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 
-/** Any one of these folders makes a folder an SDK. */
-private val sdkFolders = setOf(
-    "platform-tools", "platforms", "build-tools", "system-images", "cmdline-tools", "tools", "emulator", "licenses",
-    ".scrcpy-vwr",
-)
-
-/** What the desktop leaves in a folder that is otherwise empty. */
-private val desktopFiles = setOf(".DS_Store", "desktop.ini", "Thumbs.db")
-
 /** Where emulator downloads can go. A wrong folder is named as the user chose it. */
 sealed interface InstallFolder {
     /** An SDK, an empty folder, or one still to be made. */
     data class Ready(val root: Path) : InstallFolder
 
-    /** It has other things in it, such as a Documents folder chosen by mistake. */
+    /**
+     * It has other things in it, such as a Documents folder chosen by mistake. Also a folder in an SDK where a tool has to go,
+     * when that is the user's own.
+     */
     data class NotAnSdk(val root: Path) : InstallFolder
 
     data class ReadOnly(val root: Path) : InstallFolder
@@ -46,7 +44,7 @@ internal val SdkLookup.sdkRoot: Path?
     }
 
 /** Looks only: nothing is written before the user asks for a download. */
-internal fun installFolder(sdk: SdkLookup): InstallFolder {
+internal fun installFolder(sdk: SdkLookup, os: OpenPlatform = OpenPlatform.current()): InstallFolder {
     val root = sdk.sdkRoot ?: return InstallFolder.None
     // A broken link is there too, and nothing can be made through it.
     val nearest = generateSequence(root.toAbsolutePath()) { it.parent }.firstOrNull(::exists)
@@ -58,21 +56,26 @@ internal fun installFolder(sdk: SdkLookup): InstallFolder {
         // A linked SDK is written where it really is.
         val real = root.toRealPath()
         val entries = real.listDirectoryEntries()
-        val isSdk = entries.any { it.name in sdkFolders && Files.isDirectory(it) }
+        val isSdk = entries.any { isProofOfSdk(it, os) }
         when {
             !isSdk && entries.any { it.name !in desktopFiles } -> InstallFolder.NotAnSdk(root)
-            !Files.isWritable(real) -> InstallFolder.ReadOnly(root)
-            else -> InstallFolder.Ready(real)
+            else -> blockedTool(root, os) ?: if (Files.isWritable(real)) InstallFolder.Ready(real) else InstallFolder.ReadOnly(root)
         }
     } catch (_: IOException) {
         InstallFolder.ReadOnly(root)
     }
 }
 
+/** What is in the place of a tool that isn't there, when an install wouldn't replace it. */
+private fun blockedTool(root: Path, os: OpenPlatform): InstallFolder? =
+    listOf(PLATFORM_TOOLS, EMULATOR).map { packageKind(it, os)!! }
+        .firstOrNull { !hasContent(it.folderIn(root).resolve(it.program!!)) && !it.canReplace(root) }
+        ?.folderIn(root)?.let { if (isPlainFolder(it)) InstallFolder.NotAnSdk(it) else InstallFolder.ReadOnly(it) }
+
 /**
  * The tools to download before an emulator can run in [sdkRoot], platform-tools first. A tool is wanted when it is missing,
  * and the emulator also when it is older than [needed], the chosen image's minimum: never just for being old. Null when
- * [remote], Google's list, has none that would do for a wanted one.
+ * [remote], Google's list, has none that would do for a wanted one, or when an install wouldn't replace what is there.
  */
 internal fun missingTools(
     sdkRoot: Path,
@@ -88,6 +91,7 @@ internal fun missingTools(
         PLATFORM_TOOLS.takeIf(::isMissing),
         EMULATOR.takeIf { isMissing(it) || isTooOld() },
     )
+    if (wanted.any { !packageKind(it, os)!!.canReplace(sdkRoot) }) return null
     return wanted.map { tool ->
         remote.firstOrNull { it.path == tool && (tool != EMULATOR || needed == null || it.revision >= needed) } ?: return null
     }

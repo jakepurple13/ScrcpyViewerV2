@@ -1238,7 +1238,7 @@ class EmulatorsViewModelTest {
     /** Another folder with an emulator, or without one. */
     private fun otherSdk(withEmulator: Boolean = true): Path {
         val root = Files.createDirectories(tmp.resolve("other-sdk"))
-        if (withEmulator) Files.createFile(Files.createDirectories(root.resolve("emulator")).resolve("emulator"))
+        if (withEmulator) putTool(root.resolve("emulator"), EMULATOR, "37.3.9")
         return root
     }
 
@@ -1612,6 +1612,36 @@ class EmulatorsViewModelTest {
         )
         assertEquals(emptyList(), installs)
         assertEquals(listOf("taxes"), documents.toFile().list()!!.toList())
+    }
+
+    @Test
+    fun `nothing is downloaded over a folder of the user's own`() = runTest {
+        sdk(withEmulator = false)
+        avd("Pixel_9", "Pixel 9")
+        val project = Files.createDirectories(sdkRoot.resolve("emulator"))
+        Files.writeString(project.resolve("main.c"), "mine")
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher, versions = lists(37))
+        vm.load()
+        runCurrent()
+        assertEquals(InstallFolder.NotAnSdk(project), vm.state.value.installFolder)
+        assertEquals(emptyList(), vm.state.value.offers)
+        vm.onEvent(EmulatorEvent.InstallAndStart("Pixel_9", cold = false, setOf(license)))
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37)), setOf(license)))
+        runCurrent()
+        assertEquals(2, notices.size)
+        assertEquals(emptyList(), installs)
+    }
+
+    @Test
+    fun `a version isn't offered where the user has other files`() = runTest {
+        sdk()
+        Files.writeString(Files.createDirectories(download(37).dir).resolve("notes.txt"), "mine")
+        val vm = viewModel(versions = lists(37, 36))
+        vm.load()
+        runCurrent()
+        assertEquals(listOf(36), vm.state.value.offers.map { it.api.major })
     }
 
     @Test

@@ -19,7 +19,7 @@ class SdkSetupTest {
 
     private fun folder(name: String): Path = Files.createDirectories(tmp.resolve(name))
 
-    private fun at(root: Path?) = installFolder(SdkLookup.NotFound("the default", root))
+    private fun at(root: Path?) = installFolder(SdkLookup.NotFound("the default", root), OpenPlatform.Mac)
 
     private fun tree(): List<String> = Files.walk(tmp).use { s -> s.map { tmp.relativize(it).toString() }.sorted().toList() }
 
@@ -37,18 +37,106 @@ class SdkSetupTest {
         }
     }
 
+    private fun write(root: Path, path: String, text: String = "x") {
+        val file = path.split('/').fold(root) { dir, name -> dir.resolve(name) }
+        Files.createDirectories(file.parent)
+        Files.writeString(file, text)
+    }
+
     @Test
-    fun `one known folder makes an SDK`() {
-        val names = listOf(
-            "platform-tools", "platforms", "build-tools", "system-images", "cmdline-tools", "tools", "emulator", "licenses",
-            ".scrcpy-vwr",
+    fun `one folder of Google's makes an SDK`() {
+        val revision = "Pkg.Revision=36.0\n"
+        val packageXml = """<ns2:repository><localPackage xmlns:a="b" path="%s" obsolete="false"/></ns2:repository>"""
+        val proofs = listOf(
+            listOf("emulator/source.properties" to revision),
+            listOf("emulator/package.xml" to packageXml.format("emulator")),
+            // Unpacked by hand, or half deleted.
+            listOf("emulator/emulator" to "x", "emulator/emulator-check" to "x"),
+            listOf("platform-tools/source.properties" to revision),
+            listOf("platform-tools/adb" to "x", "platform-tools/fastboot" to "x"),
+            listOf("platforms/android-36/source.properties" to revision),
+            listOf("platforms/android-36/android.jar" to "x"),
+            listOf("build-tools/36.0.0/source.properties" to revision),
+            listOf("cmdline-tools/latest/source.properties" to revision),
+            // Where Google's zip puts them.
+            listOf("cmdline-tools/source.properties" to revision),
+            listOf("tools/source.properties" to revision),
+            listOf("system-images/android-36/google_apis/x86_64/system.img" to "x"),
+            listOf("licenses/android-sdk-license" to "\n24333f8a63b6825ea9c5514f83c2829b004d1fee"),
+            listOf(".scrcpy-vwr/lock" to ""),
         )
-        for (name in names) {
-            val root = folder("with-$name")
-            Files.createDirectories(root.resolve(name))
-            Files.createFile(root.resolve("notes.txt"))
-            assertEquals(InstallFolder.Ready(root), at(root), name)
+        for ((i, files) in proofs.withIndex()) {
+            val root = folder("with-$i")
+            for ((path, text) in files) write(root, path, text)
+            write(root, "notes.txt")
+            assertEquals(InstallFolder.Ready(root), at(root), "$files")
         }
+    }
+
+    @Test
+    fun `a folder of the user's own with one of the names makes no SDK`() {
+        val projects = listOf(
+            listOf("emulator/src/main.c"),
+            listOf("emulator/emulator", "emulator/README.md"),
+            listOf("emulator/emulator.exe", "emulator/emulator.c"),
+            listOf("emulator/source.properties"),
+            // ROS and others have one too.
+            listOf("emulator/package.xml"),
+            listOf("platform-tools/adb", "platform-tools/flash.sh"),
+            listOf("platforms/android/build.gradle", "platforms/ios/App.xcodeproj/project"),
+            listOf("build-tools/make.sh"),
+            listOf("cmdline-tools/main.py"),
+            listOf("tools/lint.sh"),
+            listOf("system-images/disk/a/b/notes.txt"),
+            listOf("licenses/apache-license", "licenses/MIT.txt"),
+        )
+        for ((i, files) in projects.withIndex()) {
+            val root = folder("code-$i")
+            for (path in files) write(root, path, "color=red\n")
+            val before = tree()
+            assertEquals(InstallFolder.NotAnSdk(root), at(root), "$files")
+            assertEquals(before, tree())
+        }
+    }
+
+    @Test
+    fun `a tool's folder with other files in it is named, unless the tool is there`() {
+        for ((tool, program) in listOf(EMULATOR to "emulator", PLATFORM_TOOLS to "adb")) {
+            val root = sdk().also { Files.walk(it.resolve(tool)).use { s -> s.toList() }.asReversed().forEach(Files::delete) }
+            assertEquals(InstallFolder.Ready(root), at(root))
+            Files.createDirectories(root.resolve(tool))
+            write(root, "$tool/.DS_Store")
+            assertEquals(InstallFolder.Ready(root), at(root), "as good as empty")
+            write(root, "$tool/main.c")
+            assertEquals(InstallFolder.NotAnSdk(root.resolve(tool)), at(root))
+            assertNull(missing(root))
+            write(root, "$tool/$program")
+            assertEquals(InstallFolder.Ready(root), at(root), "nothing has to be installed there")
+        }
+    }
+
+    @Test
+    fun `an emulator that can't be told for Google's is not updated`() {
+        val root = sdk()
+        Files.delete(root.resolve(EMULATOR).resolve("source.properties"))
+        write(root, "emulator/main.c")
+        assertNull(missing(root, needed = Revision(37)))
+    }
+
+    @Test
+    fun `a linked emulator is not updated`() {
+        val root = sdk(emulator = null)
+        val link = runCatching { Files.createSymbolicLink(root.resolve(EMULATOR), sdk().resolve(EMULATOR)) }
+        if (link.isFailure) return
+        assertEquals(emptyList(), missing(root, needed = Revision(36)))
+        assertNull(missing(root, needed = Revision(37)))
+    }
+
+    @Test
+    fun `a broken link where a tool goes can't be written`() {
+        val root = sdk(emulator = null)
+        val link = runCatching { Files.createSymbolicLink(root.resolve(EMULATOR), tmp.resolve("gone")) }.getOrNull() ?: return
+        assertEquals(InstallFolder.ReadOnly(link), at(root))
     }
 
     @Test
@@ -60,7 +148,7 @@ class SdkSetupTest {
         Files.createDirectories(documents.resolve("Platforms"))
         val before = tree()
         assertEquals(InstallFolder.NotAnSdk(documents), at(documents))
-        assertEquals(InstallFolder.NotAnSdk(documents), installFolder(SdkLookup.NoEmulator(documents)))
+        assertEquals(InstallFolder.NotAnSdk(documents), installFolder(SdkLookup.NoEmulator(documents), OpenPlatform.Mac))
         assertEquals(before, tree())
     }
 
@@ -98,10 +186,12 @@ class SdkSetupTest {
     @Test
     fun `a found SDK is checked for writing`() {
         val root = folder("found")
-        val binary = Files.createFile(folder("found/emulator").resolve("emulator"))
+        val binary = folder("found/emulator").resolve("emulator")
+        write(root, "emulator/emulator")
+        write(root, "emulator/source.properties", "Pkg.Revision=36.0\n")
         val found = SdkLookup.Found(AndroidSdk(root, binary, null))
-        assertEquals(InstallFolder.Ready(root), installFolder(found))
-        withPermissions(root, "r-x------") { assertEquals(InstallFolder.ReadOnly(root), installFolder(found)) }
+        assertEquals(InstallFolder.Ready(root), installFolder(found, OpenPlatform.Mac))
+        withPermissions(root, "r-x------") { assertEquals(InstallFolder.ReadOnly(root), installFolder(found, OpenPlatform.Mac)) }
     }
 
     @Test
@@ -120,7 +210,7 @@ class SdkSetupTest {
     @Test
     fun `a linked SDK is ready at its real path, and a wrong one is named as chosen`() {
         val sdk = folder("real-sdk")
-        Files.createDirectories(sdk.resolve("platforms"))
+        write(sdk, "tools/source.properties", "Pkg.Revision=26\n")
         val link = runCatching { Files.createSymbolicLink(tmp.resolve("link"), sdk) }.getOrNull() ?: return
         assertEquals(InstallFolder.Ready(sdk), at(link))
         Files.createFile(folder("other").resolve("letter"))
@@ -183,6 +273,7 @@ class SdkSetupTest {
         val root = sdk()
         Files.writeString(root.resolve(EMULATOR).resolve("emulator"), "")
         Files.delete(root.resolve(PLATFORM_TOOLS).resolve("source.properties"))
+        write(root, "platform-tools/fastboot")
         assertEquals(listOf(platformTools, emulator), missing(root))
     }
 

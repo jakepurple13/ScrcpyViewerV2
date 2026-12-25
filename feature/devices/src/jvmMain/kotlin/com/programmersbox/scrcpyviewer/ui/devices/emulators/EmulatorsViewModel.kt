@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.programmersbox.scrcpyviewer.emulator.Avd
 import com.programmersbox.scrcpyviewer.emulator.packages.offeredImages
+import com.programmersbox.scrcpyviewer.emulator.packages.packageKind
 import com.programmersbox.scrcpyviewer.emulator.packages.parseRevision
 import com.programmersbox.scrcpyviewer.emulator.packages.isAccepted
 import com.programmersbox.scrcpyviewer.emulator.packages.title
@@ -598,7 +599,7 @@ class EmulatorsViewModel(
     /** Only looks: a folder that isn't there, or isn't an SDK, just has nothing in it. */
     private fun readCatalog(remote: List<RemotePackage>?): Catalog {
         val sdk = findSdk(settings.settings.value.androidSdkPath, env, home, os)
-        val folder = installFolder(sdk)
+        val folder = installFolder(sdk, os)
         val root = sdk.sdkRoot
         if (root != null && Files.isDirectory(root)) downloads.deleteLeftovers(root)
         val avdHome = avdHome(env, home)
@@ -616,6 +617,8 @@ class EmulatorsViewModel(
         // Nothing is installed in a folder with other things in it, so nothing is offered for it.
         val offered = root?.takeUnless { folder is InstallFolder.NotAnSdk }
             ?.let { offeredImages(remote.orEmpty(), images, it, abis) }.orEmpty()
+            // Nor one for a folder that the user has other files in.
+            .filter { packageKind(it.download!!.path, os)!!.canReplace(root!!) }
         fun missing(minimum: Revision?) = root?.let { missingTools(it, remote.orEmpty(), minimum, os) }
         val tools = EmulatorTools(
             needed = missing(null),

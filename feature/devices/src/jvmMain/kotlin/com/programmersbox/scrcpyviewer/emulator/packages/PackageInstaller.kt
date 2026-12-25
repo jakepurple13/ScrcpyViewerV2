@@ -40,11 +40,15 @@ sealed interface InstallStep {
     data object Unpacking : InstallStep
 }
 
-/** [Busy]: another install, maybe by another copy of the app, is running in the same SDK. */
-enum class InstallProblem { Offline, Damaged, DiskFull, Busy, Other }
+/**
+ * [Busy]: another install, maybe by another copy of the app, is running in the same SDK. [OtherFiles]: where the package
+ * goes is a folder of the user's own, [InstallException.folder].
+ */
+enum class InstallProblem { Offline, Damaged, DiskFull, Busy, OtherFiles, Other }
 
 /** An install that failed and left the SDK as it was. */
-class InstallException(val problem: InstallProblem, cause: Throwable? = null) : IOException(problem.name, cause)
+class InstallException(val problem: InstallProblem, cause: Throwable? = null, val folder: Path? = null) :
+    IOException(problem.name, cause)
 
 /** The app's own folder in an SDK. A download is on the same disk there, so the last step is only a move. */
 private const val HOME = ".scrcpy-vwr"
@@ -108,6 +112,7 @@ class PackageInstaller internal constructor(
             val home = sdkRoot.resolve(HOME)
             refuseLinks(home, sdkRoot)
             refuseLinks(target, sdkRoot)
+            refuseOtherFiles(kind, sdkRoot)
             makeFolders(home, made)
             val context = currentCoroutineContext()
             val lock = waitForLock(home) { context.ensureActive() } ?: throw InstallException(InstallProblem.Busy)
@@ -277,7 +282,8 @@ class PackageInstaller internal constructor(
 
     /**
      * Something older or incomplete that is in the way is moved into the install's folder first, and goes back when this
-     * fails; [cleanUp] deletes it, or tries again. One that will do and appeared meanwhile is kept, and ours isn't needed.
+     * fails; [cleanUp] deletes it, or tries again. The user's own files are never moved. One that will do and appeared
+     * meanwhile is kept, and ours isn't needed.
      */
     private fun moveIn(new: Move) {
         val sdkRoot = new.sdkRoot
@@ -285,6 +291,8 @@ class PackageInstaller internal constructor(
         val target = new.kind.folderIn(sdkRoot)
         val previous = new.folder.resolve(PREVIOUS)
         refuseLinks(target, sdkRoot)
+        // Again: what is moved aside is deleted later.
+        refuseOtherFiles(new.kind, sdkRoot)
         val parents = generateSequence(target.parent) { it.parent }.take(new.kind.folder.size).toList()
         val made = mutableListOf<Path>()
         try {
@@ -352,7 +360,10 @@ class PackageInstaller internal constructor(
     /** Throws when something in [previous] has to stay there. */
     private fun putBack(previous: Path, sdkRoot: Path) {
         for (kind in packagesIn(previous, os)) {
-            if (kind.isComplete(sdkRoot)) continue
+            if (kind.isComplete(sdkRoot)) {
+                if (kind.canReplace(previous)) continue
+                throw IOException("Not Google's: ${kind.folderIn(previous)}")
+            }
             val target = kind.folderIn(sdkRoot)
             // Kept until that is gone or complete. Nothing says which of the two is worth more.
             if (exists(target)) throw IOException("Something else is at $target")
@@ -417,6 +428,11 @@ private fun refuseLinks(path: Path, sdkRoot: Path) {
     generateSequence(path.toAbsolutePath()) { it.parent }.takeWhile { it != root }.filter(::exists).forEach {
         if (isLink(it) || !Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS)) throw IOException("$it is not a plain folder")
     }
+}
+
+/** Throws when the folder that [kind] goes to is the user's own, and only has the same name. */
+private fun refuseOtherFiles(kind: PackageKind, sdkRoot: Path) {
+    if (!kind.canReplace(sdkRoot)) throw InstallException(InstallProblem.OtherFiles, folder = kind.folderIn(sdkRoot))
 }
 
 /** The lock of [home], or null while an install holds it. The file stays: deleting it would let two hold "the" lock. */

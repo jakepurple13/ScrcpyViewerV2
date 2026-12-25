@@ -557,5 +557,6 @@ private fun installFailure(e: Throwable?, name: String): String = when ((e as? I
     InstallProblem.Damaged -> "The download was damaged. Try again."
     InstallProblem.DiskFull -> "The disk is full."
     InstallProblem.Busy -> "Another copy of Scrcpy Vwr is downloading. Try again when it finishes."
+    InstallProblem.OtherFiles -> "${e.folder} has other files in it, so nothing is installed there."
     InstallProblem.Other, null -> "Couldn't install $name."
 }

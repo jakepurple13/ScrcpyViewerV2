@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.emulator.packages
 
 import com.programmersbox.scrcpyviewer.Os
+import com.programmersbox.scrcpyviewer.emulator.deleteTree
 import com.programmersbox.scrcpyviewer.emulator.installedImages
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import io.ktor.client.HttpClient
@@ -66,6 +67,7 @@ class PackageInstallerTest {
     private fun newSdk(incomplete: Boolean = false): Path {
         val sdk = Files.createTempDirectory("installer").resolve("sdk")
         write(sdk, "platform-tools/adb", "adb")
+        write(sdk, "platform-tools/${secondProgram(PLATFORM_TOOLS)}", "fastboot")
         write(sdk, "system-images/android-34/default/arm64-v8a/system.img", "older")
         Files.createDirectories(sdk.resolve("licenses").resolve("empty"))
         if (incomplete) {
@@ -729,8 +731,13 @@ class PackageInstallerTest {
     private fun writeTool(sdk: Path, tool: String, revision: String, text: String = "old") {
         write(sdk, "$tool/source.properties", "Pkg.Revision=$revision\n")
         write(sdk, "$tool/${program(tool)}", text)
+        write(sdk, "$tool/${secondProgram(tool)}", text)
         write(sdk, "$tool/only-in-$text", text)
     }
+
+    /** Another one of Google's, which tells a folder without its source.properties from the user's own. */
+    private fun secondProgram(tool: String): String =
+        (if (tool == EMULATOR) "emulator-check" else "fastboot") + if (Os.isWindows) ".exe" else ""
 
     private fun toolText(sdk: Path, tool: String): String = Files.readString(sdk.resolve(tool).resolve(program(tool)))
 
@@ -839,6 +846,85 @@ class PackageInstallerTest {
             assertTrue(!Files.exists(sdk.resolve(tool).resolve("only-in-old")))
             assertNoInstallFolder(sdk)
         }
+    }
+
+    /** What the user can have in a folder that is called like a tool. Some even have a file called like its program. */
+    private fun ownFiles(tool: String) = listOf(
+        listOf("src/main.c"),
+        listOf(program(tool), "README.md"),
+        listOf("source.properties"),
+        listOf("package.xml"),
+    )
+
+    @Test
+    fun `a folder of the user's own is never replaced`() = runBlocking {
+        for (tool in toolNames) for (files in ownFiles(tool)) {
+            val zip = toolZip(tool)
+            val home = Files.createTempDirectory("installer").resolve("code")
+            for (file in files) write(home, "$tool/$file", "mine=1\n")
+            val before = tree(home)
+            val e = assertFailsWith<InstallException> {
+                installer { respond(zip) }.install(toolPkg(tool), home, home.resolve(tool), notAsked) {}
+            }
+            assertEquals(InstallProblem.OtherFiles, e.problem, "$files")
+            assertEquals(home.resolve(tool), e.folder)
+            assertEquals(0, requests.get(), "refused before the download")
+            assertEquals(before, tree(home))
+            assertTrue(!Files.exists(home.resolve(".scrcpy-vwr")))
+        }
+        val sdk = newSdk()
+        write(target(sdk), "notes.txt", "mine")
+        val before = tree(sdk)
+        val e = assertFailsWith<InstallException> { installer().install(pkg(), sdk, target(sdk)) {} }
+        assertEquals(InstallProblem.OtherFiles to target(sdk), e.problem to e.folder)
+        assertEquals(0, requests.get())
+        assertEquals(before, tree(sdk))
+    }
+
+    @Test
+    fun `a folder of the user's own that appears during the download is never replaced`() = runBlocking {
+        for (tool in toolNames) {
+            val sdk = newSdk().also { deleteTree(it.resolve(PLATFORM_TOOLS)) }
+            val zip = toolZip(tool)
+            val e = assertFailsWith<InstallException> {
+                installer { respond(zip) }.install(toolPkg(tool), sdk, sdk.resolve(tool)) {
+                    if (it == InstallStep.Unpacking) write(sdk, "$tool/src/main.c", "mine")
+                }
+            }
+            assertEquals(InstallProblem.OtherFiles, e.problem)
+            assertEquals("mine", Files.readString(sdk.resolve(tool).resolve("src").resolve("main.c")))
+            assertNoInstallFolder(sdk)
+        }
+        val sdk = newSdk()
+        assertFailsWith<InstallException> {
+            installer().install(pkg(), sdk, target(sdk)) {
+                if (it == InstallStep.Unpacking) write(target(sdk), "notes.txt", "mine")
+            }
+        }
+        assertEquals("mine", Files.readString(target(sdk).resolve("notes.txt")))
+    }
+
+    @Test
+    fun `an empty folder is replaced, whatever the desktop left in it`() = runBlocking {
+        for (tool in toolNames) for (files in listOf(emptyList(), listOf(".DS_Store", "desktop.ini", "Thumbs.db"))) {
+            val sdk = Files.createTempDirectory("installer").resolve("sdk")
+            Files.createDirectories(sdk.resolve(tool))
+            for (file in files) write(sdk, "$tool/$file", "x")
+            val zip = toolZip(tool)
+            installer { respond(zip) }.install(toolPkg(tool), sdk, sdk.resolve(tool)) {}
+            assertEquals("new", toolText(sdk, tool))
+            assertNoInstallFolder(sdk)
+        }
+    }
+
+    @Test
+    fun `files of the user's own that were moved aside are not deleted`() {
+        val sdk = newSdk()
+        writeTool(sdk, EMULATOR, "37.0")
+        val aside = ".scrcpy-vwr/install-${UUID.randomUUID()}/previous/$EMULATOR/src/main.c"
+        write(sdk, aside, "mine")
+        installer().deleteLeftovers(sdk)
+        assertEquals("mine", Files.readString(aside.split('/').fold(sdk) { dir, name -> dir.resolve(name) }))
     }
 
     /** Installing [zip] over an older [tool] fails, and leaves that one as it was. */

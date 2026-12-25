@@ -8,10 +8,23 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 
 private const val IMAGES = "system-images"
-private const val SOURCE_PROPERTIES = "source.properties"
 
 /** The program that each tool is there for. */
 private val programs = mapOf(EMULATOR to "emulator", PLATFORM_TOOLS to "adb")
+
+/** Google's other programs in a tool's folder, by names that hardly anything else has. */
+private val otherPrograms = mapOf(
+    EMULATOR to listOf("emulator-check", "mksdcard", "qemu-img", "crashpad_handler", "netsimd"),
+    PLATFORM_TOOLS to listOf("fastboot", "etc1tool", "hprof-conv", "make_f2fs", "mke2fs", "sqlite3"),
+)
+
+private val imageFiles = listOf(
+    "system.img", "vendor.img", "ramdisk.img", "userdata.img", "encryptionkey.img",
+    "kernel-ranchu", "kernel-ranchu-64", "kernel-qemu",
+)
+
+/** Whether a folder where a system image goes has one in it, or a part of one. */
+internal fun isImage(folder: Path): Boolean = isPackage(folder) || imageFiles.any { Files.isRegularFile(folder.resolve(it)) }
 
 /** Where a package lies in an SDK, and what it looks like there. */
 internal sealed interface PackageKind {
@@ -38,6 +51,15 @@ internal sealed interface PackageKind {
     /** Whether what is there works, whatever its revision. */
     fun isComplete(sdkRoot: Path): Boolean
 
+    /** Whether [folder], which has this package's name, is Google's, even if it is incomplete. */
+    fun isGoogles(folder: Path): Boolean
+
+    /** Whether installing may move away what is there: nothing of the user's own, which would be deleted, and no link. */
+    fun canReplace(sdkRoot: Path): Boolean {
+        val there = folderIn(sdkRoot)
+        return !exists(there) || (isPlainFolder(there) && (isEmptyFolder(there) || isGoogles(there)))
+    }
+
     /** Whether what is there makes installing [revision] needless. */
     fun hasAtLeast(revision: Revision, sdkRoot: Path): Boolean
 }
@@ -62,14 +84,17 @@ private data class ImageKind(val api: String, val tag: String, val abi: String) 
         return installedImages(sdkRoot, listOf(abi)).any { it.dir.toAbsolutePath() == dir.toAbsolutePath() }
     }
 
+    override fun isGoogles(folder: Path): Boolean = isImage(folder)
+
     /** Any revision will do: an image is never updated. */
     override fun hasAtLeast(revision: Revision, sdkRoot: Path): Boolean = isComplete(sdkRoot)
 }
 
-private class ToolKind(tool: String, os: OpenPlatform) : PackageKind {
+private class ToolKind(private val tool: String, os: OpenPlatform) : PackageKind {
+    private val suffix = if (os == OpenPlatform.Windows) ".exe" else ""
     override val folder = listOf(tool)
     override val topFolder = tool
-    override val program = programs.getValue(tool) + if (os == OpenPlatform.Windows) ".exe" else ""
+    override val program = programs.getValue(tool) + suffix
     override val neededFiles = listOf(program, SOURCE_PROPERTIES)
     override val spaceFactor = 4
 
@@ -77,6 +102,13 @@ private class ToolKind(tool: String, os: OpenPlatform) : PackageKind {
     override val emptyFolders = listOf("platforms")
 
     override fun isComplete(sdkRoot: Path): Boolean = neededFiles.all { hasContent(folderIn(sdkRoot).resolve(it)) }
+
+    /**
+     * One that lost its source.properties, or never had it, is known by two of its programs. One isn't enough: a project
+     * can build an "emulator" too.
+     */
+    override fun isGoogles(folder: Path): Boolean = isPackage(folder, tool) ||
+        (otherPrograms.getValue(tool).map { it + suffix } + program).count { Files.isRegularFile(folder.resolve(it)) } >= 2
 
     override fun hasAtLeast(revision: Revision, sdkRoot: Path): Boolean =
         installedRevision(sdkRoot).let { it != null && it >= revision }

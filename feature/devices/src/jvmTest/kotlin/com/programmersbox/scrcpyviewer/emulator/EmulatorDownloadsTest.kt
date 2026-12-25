@@ -355,6 +355,8 @@ class EmulatorDownloadsTest {
             InstallException(InstallProblem.Damaged) to "The download was damaged. Try again.",
             InstallException(InstallProblem.DiskFull) to "The disk is full.",
             InstallException(InstallProblem.Busy) to "Another copy of Scrcpy Vwr is downloading. Try again when it finishes.",
+            InstallException(InstallProblem.OtherFiles, folder = sdk.resolve(EMULATOR)) to
+                "${sdk.resolve(EMULATOR)} has other files in it, so nothing is installed there.",
             InstallException(InstallProblem.Other) to "Couldn't install Android 16.",
             IOException("Something else") to "Couldn't install Android 16.",
         )
