@@ -118,7 +118,7 @@ private fun readRevision(element: Element): Revision = Revision(
 )
 
 /** The API folder, tag and ABI of `system-images;<api>;<tag>;<abi>`, or null for what is not offered. */
-private fun imagePath(path: String): Triple<String, String, String>? {
+internal fun imagePath(path: String): Triple<String, String, String>? {
     val parts = path.split(';')
     if (parts.size != 4 || parts[0] != "system-images") return null
     val (_, api, tag, abi) = parts
@@ -161,7 +161,7 @@ private fun toImage(remote: RemotePackage, sdkRoot: Path): SystemImage? {
 }
 
 /** DTDs are refused, so a list can't make the parser read files or open addresses. */
-private fun documentBuilder(): DocumentBuilder = DocumentBuilderFactory.newInstance().apply {
+internal fun documentBuilder(): DocumentBuilder = DocumentBuilderFactory.newInstance().apply {
     isNamespaceAware = true
     setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
     setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
@@ -191,7 +191,7 @@ private fun standaloneXml(element: Element): String {
     return out.toString()
 }
 
-private fun Element.children(name: String): List<Element> =
+internal fun Element.children(name: String): List<Element> =
     (0 until childNodes.length).mapNotNull { childNodes.item(it) as? Element }.filter { it.localName == name }
 
 private fun Element.child(name: String): Element? = children(name).firstOrNull()
