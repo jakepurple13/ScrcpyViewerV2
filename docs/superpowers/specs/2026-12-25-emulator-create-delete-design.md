@@ -59,12 +59,18 @@ With no SDK, the card says Scrcpy Vwr downloads what it needs from Google, and a
 which opens today's folder picker. This replaces the "No Android SDK found" and "Android Emulator isn't installed"
 states.
 
+If there is an SDK without an emulator but AVDs exist, their rows still show and can be deleted. Start then opens a small
+dialog with the emulator's download size and license, and starts the AVD once it is installed (call).
+
 The dialog opens filled in. Its fields, in order:
 
 1. **Phone, Tablet, Watch or TV.**
 2. **Device**, from a list the app ships (name, screen size, resolution, density). Starting set as in the mockup.
 3. **Android version:** the newest three plus the selected one, then "Older versions". Each says "On this computer" or its
    download size. The newest is selected (call).
+   - One row per Android version, using its newest release: Android 17 (API 37.2), Android 16 (API 36.1), Android 15 (call).
+   - An installed image of another release, such as 37.0 or `36-ext19`, gets its own row. Otherwise those are hidden.
+   - Watch uses the `android-wear` and `android-wear-signed` images, TV uses `android-tv` (call).
 4. **Play Store** (phone and tablet). On: Play image, no root. Off: Google APIs image, root works, which the Data tab can
    use. On by default. A version without the chosen kind of image isn't listed.
 5. **Name:** follows the choices ("Pixel 9 Android 17", then "(2)") until the user types. Empty or already used names show
@@ -83,6 +89,7 @@ the emulator needs.
   download (call).
 - A failed download shows why, with Retry, and Delete in the ⋮ menu. Retry starts the file again; there is no resume
   (call).
+- A new emulator's row lives in memory until it is created: after a quit, unfinished and failed ones are gone (call).
 - Offline, the dialog still lists installed versions and says the rest couldn't be loaded, with Retry.
 
 ## Delete
@@ -96,7 +103,8 @@ too, with its size. A line shows the space freed.
 
 - It deletes the AVD's folder and `.ini`, and its saved `EmulatorPrefs`. Links inside are removed, never followed, as
   `deleteTree` does.
-- "Used by another" counts every AVD in the AVD home, including Gradle managed devices. If any AVD can't be read, the
+- "Used by another" counts every AVD in the AVD home, including Gradle managed devices in
+  its `gradle-managed` subfolder. `readAvds` doesn't look there and hides unreadable AVDs, so this needs its own scan. If any AVD can't be read, the
   checkbox isn't offered (call).
 - Only a folder under `<sdk>/system-images` with the shape `<api>/<tag>/<abi>` can be deleted as an Android version. An
   AVD's folder outside the AVD home is deleted only when it holds a `config.ini`.
@@ -106,7 +114,7 @@ too, with its size. A line shows the space freed.
 
 **Source:** `https://dl.google.com/android/repository/`. `repository2-3.xml` lists `emulator` and `platform-tools`;
 `sys-img/<tag>/sys-img2-4.xml` lists images. Only the stable channel (`channel-0`) and the computer's own architecture
-are used. These lists are read when the dialog opens and kept for the session.
+are used. That channel also holds betas (`android-38.0-beta2`), so preview, beta and canary names are filtered out too. These lists are read when the dialog opens and kept for the session.
 
 **What is fetched:** the image, plus `emulator` and `platform-tools` when missing. If the image needs a newer emulator than
 the installed one (its `min-revision`), the emulator is updated too, and the footer says so. That update waits until no
@@ -123,8 +131,10 @@ emulator from that SDK is running (call).
 
 Cancel or failure at any step leaves the SDK as it was.
 
-**Folder:** the SDK the app already finds (`findSdk`), else the platform default. If it isn't writable, the error names the
-folder and offers to choose another.
+**Folder:** the SDK the app already finds (`findSdk`: the chosen folder, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the default), else
+the platform default (user). `findSdk` accepts any existing folder, so the installer also checks it: it installs only into a
+folder that is missing, empty, or already looks like an SDK. For anything else, or if it isn't writable, the error names the folder and
+offers to choose another.
 
 **Licenses:** each package names one. On Apple silicon, Android images use `android-sdk-arm-dbt-license` while the emulator
 uses `android-sdk-license`, so more than one may be needed. The checkbox links to the text of each license not yet accepted,
