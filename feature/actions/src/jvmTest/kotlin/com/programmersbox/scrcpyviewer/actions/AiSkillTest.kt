@@ -32,7 +32,7 @@ class AiSkillTest {
         assertTrue(rendered.startsWith("---\nname: scrcpy-vwr-actions\n"))
         val frontmatter = rendered.substringAfter("---\n").substringBefore("\n---\n")
         assertTrue(frontmatter.lines().any { it.startsWith("description: ") })
-        assertTrue("scrcpy-vwr-skill-version: 8" in frontmatter)
+        assertTrue("scrcpy-vwr-skill-version: 9" in frontmatter)
         assertTrue("network" in frontmatter.lines().first { it.startsWith("description: ") })
     }
 
@@ -73,6 +73,28 @@ class AiSkillTest {
         val ask = section.indexOf("\"background or a window?\"")
         assertTrue(ask >= 0, "the question")
         assertTrue(ask < section.indexOf("`start_session`", ask), "ask first, then start_session")
+    }
+
+    @Test
+    fun `emulator recipe names every tool and goes from list to stop`() {
+        val section = rendered.substringAfter("### Emulators").substringBefore("\n### ")
+        assertTrue(section != rendered, "section missing")
+        listOf(
+            "list_emulators", "list_android_versions", "create_emulator", "start_emulator", "stop_emulator", "delete_emulator",
+        ).forEach { assertTrue("`$it`" in section, it) }
+        listOf("See emulators", "Start and stop emulators", "Create emulators", "Delete emulators").forEach {
+            assertTrue("**$it**" in section, it)
+        }
+        val recipe = section.substringAfter("To test on a new emulator:").substringBefore("The user has to act when:")
+        var from = 0
+        listOf("list_emulators", "create_emulator", "list_emulators", "start_emulator", "list_emulators", "start_session", "stop_emulator")
+            .forEach { tool ->
+                val at = recipe.indexOf("`$tool`", from)
+                assertTrue(at >= 0, "$tool, in order")
+                from = at + 1
+            }
+        val user = section.substringAfter("The user has to act when:")
+        listOf("main window", "`licenseNeeded`", "install or update", "wiped", "Android version deleted").forEach { assertTrue(it in user, it) }
     }
 
     @Test
@@ -154,7 +176,7 @@ class AiSkillTest {
 
     @Test
     fun versionBumped() {
-        assertEquals(8, AiSkill.VERSION)
+        assertEquals(9, AiSkill.VERSION)
     }
 
     @Test

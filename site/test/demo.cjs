@@ -348,6 +348,41 @@ check('phones and tablets share a downloaded version, and a deleted one download
   await dlg.getByText('Downloads 2.2 GB from Google first.').waitFor();
 });
 
+check('unused Android versions can be reviewed and deleted', async p => {
+  const line = p.locator('.unused'), dlg = p.getByRole('dialog', { name: 'Android versions' });
+  has(await line.innerText(), "2 Android versions aren't used by any emulator. They take 5.7 GB.");
+  await line.getByRole('button', { name: 'Review' }).click();
+  has(await dlg.innerText(), 'Used by Medium Phone');
+  has(await dlg.innerText(), '14.1 GB in all');
+  await dlg.getByRole('button', { name: 'Delete Wear OS 5' }).click();
+  eq(await p.evaluate(() => document.activeElement.textContent), 'Keep');
+  await dlg.getByRole('button', { name: 'Keep' }).click();
+  await dlg.getByRole('button', { name: 'Delete Wear OS 5' }).click();
+  await dlg.getByRole('button', { name: 'Delete', exact: true }).click();
+  await dlg.getByText('Deleting…').waitFor();
+  await p.getByText('Deleted Wear OS 5. Freed 3.1 GB.').waitFor();
+  await dlg.getByRole('button', { name: 'Delete unused, 2.6 GB' }).click();
+  await p.getByText('Deleted Android TV 14. Freed 2.6 GB.').waitFor();
+  ok(await dlg.getByRole('button', { name: 'Delete unused' }).isDisabled(), 'nothing left to delete');
+  await dlg.getByRole('button', { name: 'Close' }).click();
+  await until(p, () => !document.querySelector('.unused') && !document.querySelector('.dlg'));
+  // Deleting an emulator leaves its version unused.
+  await p.getByRole('button', { name: 'More for Pixel Tablet' }).click();
+  await p.getByRole('menuitem', { name: 'Delete emulator…' }).click();
+  await p.locator('.dlg').getByRole('button', { name: 'Delete' }).click();
+  await line.getByText("Android 15 isn't used by any emulator. It takes 4.1 GB.").waitFor();
+});
+
+check('Settings has the agents emulator switches', async p => {
+  const s = await rail(p, 'settings');
+  await s.locator('.set-nav').getByRole('button', { name: 'AI', exact: true }).click(); await wait(350);
+  const page = s.locator('.set-page:not(.leaving)');
+  eq(await page.locator('h3').innerText(), 'EMULATORS');
+  eq(await page.getByRole('switch', { name: 'See emulators' }).getAttribute('aria-checked'), 'true');
+  for (const [name, level] of [['Start and stop emulators', 'Allow'], ['Create emulators', 'Ask'], ['Delete emulators', 'Off']])
+    eq(await page.getByRole('radiogroup', { name }).locator('[aria-checked="true"]').innerText(), level, name);
+});
+
 check('launch from Apps opens on the phone', async p => {
   await mirror(p);
   const s = await sheet(p, 'Apps');

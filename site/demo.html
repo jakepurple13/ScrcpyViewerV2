@@ -212,6 +212,12 @@ svg.i.s18{width:18px; height:18px} svg.i.s16{width:16px; height:16px} svg.i.s20{
 .emu .prog.get{height:3px; background:var(--primary); transition:width .15s linear} .emu .prog.get.any{width:40%; animation:emu-sweep 1.5s ease-in-out infinite}
 .emu .num{font-variant-numeric:tabular-nums} @keyframes emu-sweep{from{left:-40%} to{left:100%}}
 @media (prefers-reduced-motion:reduce){.emu .prog.get.any{left:30%; animation:none}}
+.unused{overflow:hidden} .unused>div{display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; margin-top:6px; padding:4px 8px 4px 12px; border-radius:var(--r-m); background:color-mix(in srgb, var(--primary) 10%, transparent)} .unused span.b-s{flex:1 1 150px; min-width:0}
+.ver{min-height:56px; padding:8px 8px 8px 14px; border-radius:var(--r-m); background:var(--sc-high)} .ver .use{display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden} .ver .use.free{color:var(--primary); font-weight:600}
+.ver .trk{height:3px; margin-top:4px; border-radius:2px; overflow:hidden; background:var(--sc-highest)} .ver .trk i{display:block; width:40%; height:100%; position:relative; background:var(--primary); animation:emu-sweep 1.5s ease-in-out infinite}
+.ver-total{align-self:center; flex-basis:90px}
+@media (prefers-reduced-motion:reduce){.ver .trk i{left:30%; animation:none}}
+.set-g{margin:16px 4px 6px}
 .emu-lic button{color:var(--primary); text-decoration:underline; border:0; background:none; padding:0; cursor:pointer}
 .sect{display:flex; align-items:center; gap:8px; width:100%; padding:12px 4px 6px; font-weight:500}
 .fold .i{transition:transform .35s var(--spring)} .fold[aria-expanded="false"] .i{transform:rotate(-90deg)}
@@ -1129,7 +1135,8 @@ screens.devices = {label: 'Devices', icon: 'phone_android', build() {
   let sel = 'pixel', tab = 'options', view = 'simple', group = 'All', query = '', emuOpen = true, licensed = false;
   const head = el('div', {class: 't-s grow cut'}), list = el('div', {class: 'dev-list'}), emus = el('div', {class: 'dev-list'}), emuCount = el('span', {class: 'badge'}, String(AVDS.length));
   const emuNone = el('div', {class: 'b-s dim', style: {padding: '4px'}, hidden: true}, 'No emulators yet');
-  const emuBox = el('div', {style: {overflow: 'hidden'}}, emus, emuNone, el('div', {class: 'rowx g4 b-s dim', style: {padding: '8px 4px 0', flexWrap: 'wrap'}}, icon('folder', 's16'), el('span', {class: 'mono brk'}, '~/Library/Android/sdk'), btn('Change', {kind: 'text sm'})));
+  const unusedSlot = el('div'), deleting = new Set();
+  const emuBox = el('div', {style: {overflow: 'hidden'}}, emus, emuNone, unusedSlot, el('div', {class: 'rowx g4 b-s dim', style: {padding: '8px 4px 0', flexWrap: 'wrap'}}, icon('folder', 's16'), el('span', {class: 'mono brk'}, '~/Library/Android/sdk'), btn('Change', {kind: 'text sm'})));
   const fold = open => {
     if (emuOpen === open) return;
     emuOpen = open; emuFold.setAttribute('aria-expanded', String(emuOpen));
@@ -1147,6 +1154,7 @@ screens.devices = {label: 'Devices', icon: 'phone_android', build() {
 
   function drawList() {
     setText(emuCount, String(AVDS.length)); emuNone.hidden = AVDS.length > 0;
+    drawUnused(); versionsOpen?.();
     const ok = DEVICES.filter(ready).length, bad = DEVICES.length - ok;
     setText(head, `${ok} ready` + (bad ? ` · ${bad} needs attention` : ''));
     keyed(list, DEVICES, d => d.id, d => el('button', {type: 'button', class: 'row dev' + (ready(d) ? '' : ' bad'), onclick: () => pick(d.id)}), (n, d) => {
@@ -1265,6 +1273,83 @@ screens.devices = {label: 'Devices', icon: 'phone_android', build() {
       AVDS.splice(AVDS.indexOf(a), 1); drawList(); snack(`Deleted ${a.name}.` + (sum() ? ` Freed ${sum().toFixed(1)} GB.` : ''));
     }}]);
     body.closest('.dlg').querySelector('.acts button').focus({preventScroll: true});
+  }
+  /* ----- Android versions that no emulator uses ----- */
+  const installed = () => [...new Set(Object.values(NEW_AVD).flatMap(k => k.versions))].filter(v => !v[5]).sort((a, b) => b[2] - a[2] || a[0].localeCompare(b[0]));
+  const usersOf = v => AVDS.filter(a => versionOf(a) === v).map(a => a.name);
+  const unusedVersions = () => installed().filter(v => !usersOf(v).length);
+  const gbOf = l => l.reduce((t, v) => t + v[3], 0).toFixed(1) + ' GB';
+  let notice_ = null, listed = false, versionsOpen = null;
+  /** The line under the emulators: there only while a version is unused. It keeps its words while it shrinks away. */
+  function drawUnused() {
+    const l = unusedVersions(), first = !listed;
+    listed = true;
+    if (!l.length) {
+      const n = notice_; if (!n) return;
+      notice_ = null; n.inert = true;
+      return void ended(anim(n, {height: [n.offsetHeight + 'px', '0px'], opacity: [1, 0]}, {duration: 220, easing: EASE.accel, fill: 'forwards'}), () => n.remove());
+    }
+    const text = l.length === 1 ? `${l[0][0]} isn't used by any emulator. It takes ${gbOf(l)}.` : `${l.length} Android versions aren't used by any emulator. They take ${gbOf(l)}.`;
+    if (notice_) return void glideHeight(notice_, () => setText(notice_.firstChild.firstChild, text));
+    notice_ = el('div', {class: 'unused'}, el('div', null, el('span', {class: 'b-s'}, text), btn('Review', {kind: 'text sm', on: () => androidVersions()})));
+    unusedSlot.replaceChildren(notice_);
+    if (!first) anim(notice_, {height: ['0px', notice_.offsetHeight + 'px'], opacity: [0, 1]}, {duration: 400, easing: EASE.spring});
+  }
+  /** Every version on this computer, with what uses it. An unused one has a bin, which asks in its row. */
+  function androidVersions() {
+    let asked = null;
+    const rows = el('div', {class: 'dev-list'}), none = el('div', {class: 'b-s dim'}, 'No Android versions on this computer.');
+    const total = el('span', {class: 'b-s dim grow num ver-total'});
+    const body = el('div', {class: 'col g12'}, el('div', {class: 'dim'}, 'On this computer, for your emulators.'), el('div', null, rows, none));
+    const close = dialog(emuHead, 'Android versions', body, [{label: 'Close'}, {label: 'Delete unused', kind: 'danger', on: () => { remove(unusedVersions()); return false; }}]);
+    const acts = body.closest('.dlg').querySelector('.acts'), [done, all] = acts.querySelectorAll('button');
+    acts.prepend(total);
+    function draw() {
+      const l = installed(), unused = unusedVersions();
+      if (!unused.includes(asked)) asked = null;
+      const focused = rows.contains(document.activeElement);
+      keyed(rows, l, v => v, () => el('div', {class: 'ver rowx g8'}), (n, v) => {
+        const users = usersOf(v), going = deleting.has(v), free = !users.length, asking = asked === v;
+        const st = `${going} ${asking} ${users.join()}`;
+        if (n._st === st) return;
+        const first = n._st == null;
+        n._st = st;
+        const usage = going ? 'Deleting…' : free ? 'Not used' : 'Used by ' + users.join(', ');
+        const end = going ? [] : asking
+          ? [btn('Keep', {kind: 'text sm', on: () => { asked = null; draw(); n.querySelector('.ib')?.focus(); }}), btn('Delete', {kind: 'danger sm', on: () => remove([v])})]
+          : [el('span', {class: 'b-s dim num'}, gbOf([v])), free && ib('delete', `Delete ${v[0]}`, () => { asked = v; draw(); n.querySelector('.btn')?.focus(); }, {cls: 'sm'})];
+        fill(n, el('span', {class: 'col grow'},
+          el('span', {class: 't-s brk'}, v[0], PHONE_VERSIONS.includes(v) && el('span', {class: 'b-s dim'}, ' Play Store')),
+          el('span', {class: 'b-s use' + (going || !free ? ' dim' : ' free'), title: users.length ? usage : null}, usage),
+          going && el('span', {class: 'trk', role: 'progressbar', 'aria-label': 'Deleting'}, el('i'))),
+          el('span', {class: 'rowx g4'}, end));
+        if (!first) anim(n.lastChild, {opacity: [0, 1], transform: ['translateY(6px)', 'none']}, 220);
+      });
+      none.hidden = l.length > 0;
+      setText(total, l.length ? `${gbOf(l)} in all` : '');
+      setText(all.firstChild, unused.length > 1 ? `Delete ${unused.length} unused, ${gbOf(unused)}` : unused.length ? `Delete unused, ${gbOf(unused)}` : 'Delete unused');
+      all.disabled = !unused.some(v => !deleting.has(v));
+      // The button that had the keyboard is gone with its row or its question.
+      if (focused && !body.closest('.dlg').contains(document.activeElement)) done.focus({preventScroll: true});
+    }
+    async function remove(l) {
+      l = l.filter(v => !deleting.has(v));
+      if (!l.length) return;
+      asked = null; l.forEach(v => deleting.add(v)); drawList(); done.focus({preventScroll: true});
+      await sleep(900);
+      l.forEach(v => deleting.delete(v));
+      // An emulator made meanwhile keeps its version.
+      const gone = l.filter(v => !usersOf(v).length), kept = l.length - gone.length;
+      gone.forEach(v => { v[5] = true; });
+      drawList();
+      const named = x => x.length === 1 ? x[0][0] : `${x.length} versions`;
+      snack([gone.length && `Deleted ${named(gone)}. Freed ${gbOf(gone)}.`,
+        kept && `Kept ${named(l.filter(v => !gone.includes(v)))}: ${kept === 1 ? 'an emulator uses it now.' : 'emulators use them now.'}`].filter(Boolean).join(' '));
+    }
+    versionsOpen = () => { if (rows.isConnected) glideHeight(body, draw); else versionsOpen = null; };
+    draw();
+    done.focus({preventScroll: true});
+    return close;
   }
   async function boot(a) {
     for (const s of ['Starting emulator…', 'Waiting for adb…', 'Booting Android…']) { a.stage = s; drawList(); await sleep(1100); }
@@ -2633,7 +2718,9 @@ screens.settings = {label: 'Settings', icon: 'settings', build() {
     Mirroring: ['cast', [R('Default preset', 'Applied to a device the first time it is selected.', themed(() => select('Default preset', PRESETS.map(p => p.name), PRESETS.find(p => p.isDefault)?.name || 'None', n => { PRESETS.forEach(p => { p.isDefault = p.name === n; }); demo.redrawPresets?.(); }))), flip1('Animate mirror windows', 'The window grows out of the Mirror button and the screen switches on with the first frame. Plays in reverse on close.', true), R('Screenshots and recordings folder', 'Where screenshots and screen recordings are saved.', () => el('div', {class: 'rowx wrapx g8'}, el('code', {class: 'command'}, '~/Movies/ScrcpyViewer'), btn('Choose…', {kind: 'outline sm', on: notice})), true), pickS('After a screenshot', 'What happens once a screenshot is saved.', ['Show thumbnail', 'Copy', 'Open editor'], 'Show thumbnail')]],
     adb: ['terminal', [pickS('adb executable', 'Use the bundled adb or point to your own.', ['Bundled', 'Custom path'], 'Bundled'), act('Version', 'Android Debug Bridge 1.0.41', 'Restart adb')]],
     'Network capture': ['network_check', [flip1('Block QUIC', 'Apps fall back to HTTPS, which Scrcpy Vwr can read.', true), flip1('Let emulator apps reach this computer', 'Emulator apps can open 10.0.2.2 to reach servers on this computer. Turn on only for your own test servers.', false)]],
-    AI: ['auto_awesome', [flip1('Let AI agents use Scrcpy Vwr', 'Listening on 127.0.0.1:8765 · 2 tools connected. Only this computer can connect.', true), pickS('Where an agent runs a phone', 'When an agent needs to tap, type or record on a phone that has no mirror window open.', ['Ask in chat', 'Mirror window', 'Background'], 'Ask in chat', true), ...TOOLS.map(([t, s, v]) => pickS(t, s, ['Off', 'Ask', 'Allow'], v)), flip1('Notify me when an agent takes or gives back a phone', 'A system notification, skipped when it would only repeat what you just did in the mirror window.', true), flip1('Hide secrets from agents', 'Tokens and cookies are masked. MQTT passwords are always hidden.', true), act('AI tools', "Adds the server to the tool's settings with this computer's address and key.", 'Add to an AI tool…'), act('AI skill for custom actions', 'Teach an AI tool on this computer to write quick actions.', 'Install skill…')]],
+    AI: ['auto_awesome', [flip1('Let AI agents use Scrcpy Vwr', 'Listening on 127.0.0.1:8765 · 2 tools connected. Only this computer can connect.', true), pickS('Where an agent runs a phone', 'When an agent needs to tap, type or record on a phone that has no mirror window open.', ['Ask in chat', 'Mirror window', 'Background'], 'Ask in chat', true), ...TOOLS.map(([t, s, v]) => pickS(t, s, ['Off', 'Ask', 'Allow'], v)), flip1('Notify me when an agent takes or gives back a phone', 'A system notification, skipped when it would only repeat what you just did in the mirror window.', true), flip1('Hide secrets from agents', 'Tokens and cookies are masked. MQTT passwords are always hidden.', true), act('AI tools', "Adds the server to the tool's settings with this computer's address and key.", 'Add to an AI tool…'), act('AI skill for custom actions', 'Teach an AI tool on this computer to write quick actions.', 'Install skill…'),
+      {head: 'Emulators'}, flip1('See emulators', 'List emulators, their state, and the Android versions on this computer or to download', true),
+      ...[['Start and stop emulators', 'Start an emulator without its own window, or stop one', 'Allow'], ['Create emulators', 'Create a phone, tablet, watch or TV, and download the Android version it needs', 'Ask'], ['Delete emulators', 'Delete an emulator with its data. Asks every time, also on Allow', 'Off']].map(([t, s, v]) => pickS(t, s, ['Off', 'Ask', 'Allow'], v))]],
     Tools: ['build@o', [act('Perfetto trace processor', 'v59.1 · 14.4 MB · used for the Trace section', 'Remove'), act('Scrcpy Vwr Capture', 'The companion app for the Network tab.', 'Download APK…')]],
     Repro: ['history', [pickS('Keep the last', "Each mirror window keeps these in memory, so a repro can be saved after the bug.", ['Off', '30 s', '1 min', '2 min'], '30 s'), flip1('Screen video', 'What the mirror shows, with its sound. No extra work for the phone.', true), flip1('Taps and keys', 'What you, a macro or an agent did, as steps on the timeline.', true), flip1('Hide typed text', 'Typed text is left out of saved files, so passwords stay off them.', true), flip1('Logcat', "The log from the phone's own buffer, read when you save.", true), flip1('Network requests', 'What the Network tab captured. Secrets stay hidden.', true), flip1('Save a repro when an app crashes or stops responding', 'Saves with every source that is on, except a bug report.', false)]],
     Updates: ['system_update_alt', [flip1('Download updates automatically', 'New versions download in the background. You choose when to restart.', false), act('App updates', 'Check for new versions and download them.', 'Check for updates')]],
@@ -2642,11 +2729,13 @@ screens.settings = {label: 'Settings', icon: 'settings', build() {
   };
   const names = Object.keys(SECT);
   const rowN = r => el('div', {class: 'srow' + (r.stack ? ' tall' : '')}, el('div', {class: 'tx'}, el('div', {class: 't-s'}, r.t), el('div', {class: 'b-s dim'}, r.sub)), el('div', {class: 'ctl'}, r.ctl()));
-  const page = (name, rows) => { live.clear(); return el('div', {class: 'set-page scroll'}, el('div', {style: {maxWidth: '860px'}}, el('h2', null, name), rows.length ? el('div', {class: 'set-c'}, rows.map(rowN)) : el('div', {class: 'dim'}, 'No settings match.'))); };
+  /** One card per group; a {head} row starts the next one, under its name. */
+  const cards = rows => { const out = []; let card; for (const r of rows) { if (r.head) { out.push(el('h3', {class: 'over set-g'}, r.head)); card = null; continue; } if (!card) out.push(card = el('div', {class: 'set-c'})); card.append(rowN(r)); } return out; };
+  const page = (name, rows) => { live.clear(); return el('div', {class: 'set-page scroll'}, el('div', {style: {maxWidth: '860px'}}, el('h2', null, name), rows.length ? cards(rows) : el('div', {class: 'dim'}, 'No settings match.'))); };
   const btns = names.map(n => el('button', {type: 'button', class: 'nv hov', title: n, 'aria-label': n, onclick: () => open(n)}, icon(SECT[n][0]), el('span', null, n)));
   const place = () => { const b = btns[names.indexOf(cur)]; if (b) { nvi.style.transform = `translateY(${b.offsetTop}px)`; nvi.hidden = !!find.input.value.trim(); } };
   function open(n) { const d = names.indexOf(n) >= names.indexOf(cur) ? 1 : -1, was = !!find.input.value; cur = n; find.input.value = ''; btns.forEach((b, i) => names[i] === n ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); place(); if (was || host._name !== n) { host._name = n; swap(host, page(n, SECT[n][1]), 'y', d); } }
-  const find = field({icon: 'search', placeholder: 'Search', cls: 'sm', clear: true, on: q => { q = q.trim().toLowerCase(); if (!q) { host._name = null; return open(cur); } host._name = null; place(); const n = page('Search results', names.flatMap(k => SECT[k][1]).filter(r => (r.t + ' ' + r.sub).toLowerCase().includes(q))); host.querySelectorAll('.leaving').forEach(x => x.remove()); host._cur?.remove(); host._cur = n; host.append(n); anim(n, {opacity: [.4, 1]}, 200); }});
+  const find = field({icon: 'search', placeholder: 'Search', cls: 'sm', clear: true, on: q => { q = q.trim().toLowerCase(); if (!q) { host._name = null; return open(cur); } host._name = null; place(); const n = page('Search results', names.flatMap(k => SECT[k][1]).filter(r => !r.head && (r.t + ' ' + r.sub).toLowerCase().includes(q))); host.querySelectorAll('.leaving').forEach(x => x.remove()); host._cur?.remove(); host._cur = n; host.append(n); anim(n, {opacity: [.4, 1]}, 200); }});
   add(nav, [find, nvi, btns]); new ResizeObserver(place).observe(nav);
   open('Appearance');
   // Presets and the theme can change elsewhere, so a settings page redraws when it comes back.
