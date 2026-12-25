@@ -53,6 +53,9 @@ data class EmulatorTools(
     }
 }
 
+/** In GB. */
+internal val STORAGE_CHOICES = listOf(6, 16, 32)
+
 /** From this API level the emulator raises 2 GB to 4 GB by itself. */
 private const val FIRST_4_GB_API = 37
 
@@ -72,6 +75,15 @@ internal fun newEmulatorForm(
     val forms = AvdKind.entries.map { blankForm(it, images, emulator, tools) }
     return (forms.firstOrNull { form -> form.choices(images).any(form::canUse) } ?: forms.first()).refit(images, names)
 }
+
+/** The form as it is when [kind] is picked in it. */
+internal fun newEmulatorForm(
+    kind: AvdKind,
+    images: List<SystemImage>,
+    names: Set<String>,
+    emulator: Revision?,
+    tools: EmulatorTools,
+): NewEmulatorForm = blankForm(kind, images, emulator, tools).refit(images, names)
 
 private fun blankForm(kind: AvdKind, images: List<SystemImage>, emulator: Revision?, tools: EmulatorTools): NewEmulatorForm {
     fun usable(tags: List<String>) = images.any { it.tag in tags && needsNewerEmulator(it, emulator, tools) == null }
@@ -153,7 +165,10 @@ internal fun NewEmulatorForm.refreshed(
 }
 
 /** The images to choose from, one for each version row, newest first. */
-internal fun NewEmulatorForm.choices(images: List<SystemImage>): List<SystemImage> {
+internal fun NewEmulatorForm.choices(images: List<SystemImage>): List<SystemImage> = versionChoices(kind, playStore, images)
+
+/** [choices] for [kind], with the Play Store or not where that is a choice. */
+internal fun versionChoices(kind: AvdKind, playStore: Boolean, images: List<SystemImage>): List<SystemImage> {
     // The first tag wins when a version has more than one.
     val tags = when (kind) {
         AvdKind.Phone, AvdKind.Tablet -> if (playStore) playStoreTags else phoneTags
@@ -188,7 +203,9 @@ internal fun NewEmulatorForm.memoryChoices(): List<Int> =
     if ((image?.api?.major ?: 0) >= FIRST_4_GB_API) listOf(4096, 8192) else listOf(2048, 4096, 8192)
 
 /** What is wrong with the name, or null. */
-internal fun NewEmulatorForm.nameError(names: Set<String>): String? = when {
+internal fun NewEmulatorForm.nameError(names: Set<String>): String? = nameError(name, names)
+
+internal fun nameError(name: String, names: Set<String>): String? = when {
     name.isBlank() -> "Give it a name."
     isTaken(name, names) -> "You already have an emulator with this name."
     else -> null

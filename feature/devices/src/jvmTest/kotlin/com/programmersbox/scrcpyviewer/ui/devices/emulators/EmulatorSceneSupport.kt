@@ -117,3 +117,10 @@ internal fun assertSnaps(from: Float, values: List<Float>, what: String) {
 /** Google's emulator or platform-tools, as the list offers it. */
 internal fun testTool(path: String = "emulator", license: License = sdkLicense, size: Long = 420L shl 20): RemotePackage =
     RemotePackage(path, Revision(37, 3, 10), path, license, "https://dl.google.com/$path.zip", size, "", null, "<remotePackage/>")
+
+/** 3.1 GB and 3.7 GB, 6.8 GB together. */
+internal const val ANDROID_14_SIZE = 3_328_599_654L
+internal const val ANDROID_13_SIZE = 3_972_844_749L
+
+internal fun testVersion(major: Int, users: List<String> = emptyList(), size: Long? = ANDROID_14_SIZE, tag: String = "google_apis_playstore") =
+    InstalledVersion(testImage(major, tag), users, size)

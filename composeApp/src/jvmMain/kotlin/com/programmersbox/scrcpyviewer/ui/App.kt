@@ -52,6 +52,9 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.ui.semantics.contentDescription
 import com.programmersbox.scrcpyviewer.agent.AgentBoard
+import com.programmersbox.scrcpyviewer.agent.AppQuestionNotices
+import com.programmersbox.scrcpyviewer.agent.AppQuestions
+import com.programmersbox.scrcpyviewer.ui.agents.AppQuestionDialog
 import com.programmersbox.scrcpyviewer.agent.BackgroundSessions
 import com.programmersbox.scrcpyviewer.agent.BoardState
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
@@ -124,6 +127,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.recordResultMessage
 import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelNavDisplay
 import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelNavigator
 import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelRoute
+import com.programmersbox.scrcpyviewer.ui.mirror.LocalMirrorWindowHandle
 import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests
 import com.programmersbox.scrcpyviewer.ui.onboarding.OnboardingDialog
 import com.programmersbox.scrcpyviewer.ui.onboarding.PrivacyChoices
@@ -524,7 +528,20 @@ fun App(
     permissionGate: PermissionGate = koinInject(),
     backgroundSessions: BackgroundSessions = koinInject(),
     captureRegistry: CaptureRegistry = koinInject(),
+    appQuestions: AppQuestions = koinInject(),
+    appQuestionNotices: AppQuestionNotices = koinInject(),
 ) {
+    // An agent's question about an emulator: a notification too while this window isn't in front.
+    val appQuestion by appQuestions.current.collectAsStateWithLifecycle()
+    val window = LocalMirrorWindowHandle.current
+    LaunchedEffect(window, appQuestionNotices) {
+        try {
+            window?.focused?.collect(appQuestionNotices::setInFront)
+        } finally {
+            // Closed to the tray, maybe with the focus still on it.
+            appQuestionNotices.setInFront(false)
+        }
+    }
     val update by updateViewModel.state.collectAsStateWithLifecycle()
     val deviceInfo by deviceInfoViewModel.state.collectAsStateWithLifecycle()
     val detailTab by deviceInfoViewModel.tab.collectAsStateWithLifecycle()
@@ -958,6 +975,8 @@ fun App(
                 if (privacy != null && privacyPromptOpen) {
                     PrivacyPromptDialog(privacy, onDone = settingsViewModel::finishPrivacyPrompt)
                 }
+                // Last, so it lies over whatever is up when it comes.
+                AppQuestionDialog(appQuestion, onAnswer = appQuestions::answer)
             }
         }
     }

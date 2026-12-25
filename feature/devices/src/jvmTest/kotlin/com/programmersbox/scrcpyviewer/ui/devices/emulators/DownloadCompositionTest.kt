@@ -14,13 +14,13 @@ import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.adb.FakeWirelessAdb
+import com.programmersbox.scrcpyviewer.emulator.EmulatorControl
 import com.programmersbox.scrcpyviewer.emulator.EmulatorDownloads
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
 import com.programmersbox.scrcpyviewer.emulator.NewAvd
 import com.programmersbox.scrcpyviewer.emulator.deviceProfiles
 import com.programmersbox.scrcpyviewer.emulator.packages.InstallStep
-import com.programmersbox.scrcpyviewer.emulator.packages.RemoteImages
 import com.programmersbox.scrcpyviewer.presets.PresetStore
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.DeviceOptionsStore
@@ -37,8 +37,6 @@ import com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.coroutines.EmptyCoroutineContext
@@ -116,13 +114,17 @@ class DownloadCompositionTest {
         val downloads = EmulatorDownloads(
             scope = scope, installPackage = { _, _, _, _, onStep -> report = onStep; awaitCancellation() }, cleanSdk = { false },
             createAvd = { _, _ -> error("not reached") }, startAvd = launcher::start, whileNoneStarts = launcher::whileNoneStarts,
-            isRunning = { false }, processAlive = launcher.processAlive, io = EmptyCoroutineContext,
+            awaitDeletes = launcher::awaitDeletes, isRunning = { false }, processAlive = launcher.processAlive, io = EmptyCoroutineContext,
+        )
+        val environment = EmulatorEnvironment(env::get, tmp, { 1L })
+        // The SDK above has the emulator's name on macOS and Linux; Windows would look for emulator.exe.
+        val os = OpenPlatform.Mac
+        val control = EmulatorControl(
+            launcher, downloads, settings, environment, { error("no network in tests") }, scope, os,
+            io = EmptyCoroutineContext, freeSpace = { 1L shl 40 },
         )
         val emulators = EmulatorsViewModel(
-            launcher, settings, EmulatorEnvironment(env::get, tmp, { 1L }), downloads,
-            RemoteImages(HttpClient(MockEngine { error("no network in tests") })), scope,
-            // The SDK above has the emulator's name on macOS and Linux; Windows would look for emulator.exe.
-            os = OpenPlatform.Mac, io = EmptyCoroutineContext, reveal = {}, freeSpace = { 1L shl 40 },
+            launcher, settings, environment, downloads, control, scope, os = os, io = EmptyCoroutineContext, reveal = {},
         )
         val presets = PresetStore(tmp.resolve("presets.json"), scope)
         val page = DevicesViewModel(

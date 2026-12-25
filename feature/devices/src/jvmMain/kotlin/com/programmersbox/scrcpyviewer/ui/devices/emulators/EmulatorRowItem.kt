@@ -509,7 +509,7 @@ private fun RowControls(listed: ListedRow, elapsed: State<Int>, onEvent: (Emulat
 }
 
 @Composable
-private fun IconAction(label: String, icon: ImageVector, size: Dp, iconSize: Dp, enabled: Boolean, motion: Boolean, onClick: () -> Unit) = Tooltip(label) {
+internal fun IconAction(label: String, icon: ImageVector, size: Dp, iconSize: Dp, enabled: Boolean, motion: Boolean, onClick: () -> Unit) = Tooltip(label) {
     val alpha by animateFloatAsState(if (enabled) 1f else MENU_ITEM_DISABLED_ALPHA, menuItemAlphaSpec(motion), label = label)
     IconButton(onClick, enabled = enabled, modifier = Modifier.size(size)) {
         Icon(

@@ -31,11 +31,13 @@ enum class AgentGroup(val title: String, val tab: AgentTab) {
     Send("Send", AgentTab.Phone),
     Macros("Macros", AgentTab.Phone),
     Repro("Repro", AgentTab.Phone),
+    Emulators("Emulators", AgentTab.Phone),
 }
 
 /**
  * One on/off switch for something an agent may do. [id] is the key stored in settings. [promptPhrase] names a Changes
- * switch's change in the Ask me prompt's title ("Let <tool> <phrase> <device>?"); null for the others.
+ * switch's change in the Ask me prompt's title ("Let <tool> <phrase> <device>?"), or, for a change with no phone
+ * ([AgentGroup.Emulators]), in the refusal after Don't allow; null for the others.
  */
 enum class AgentSwitch(
     val id: String,
@@ -81,6 +83,22 @@ enum class AgentSwitch(
         "save_repros", "Save repros", "Save a repro of a phone's mirror window: its screen video, taps, log and requests",
         SwitchKind.Changes, AgentGroup.Repro, true, "save a repro of",
     ),
+    EmulatorsList(
+        "emulators_list", "See emulators", "List emulators, their state, and the Android versions on this computer or to download",
+        SwitchKind.Reads, AgentGroup.Emulators, true,
+    ),
+    EmulatorsRun(
+        "emulators_run", "Start and stop emulators", "Start an emulator without its own window, or stop one",
+        SwitchKind.Changes, AgentGroup.Emulators, true, "start and stop emulators",
+    ),
+    EmulatorsCreate(
+        "emulators_create", "Create emulators", "Create a phone, tablet, watch or TV, and download the Android version it needs",
+        SwitchKind.Changes, AgentGroup.Emulators, true, "create emulators",
+    ),
+    EmulatorsDelete(
+        "emulators_delete", "Delete emulators", "Delete an emulator with its data. Asks every time, also on Allow",
+        SwitchKind.Changes, AgentGroup.Emulators, false, "delete emulators",
+    ),
 }
 
 /**
@@ -94,16 +112,17 @@ enum class ChangeLevel { Off, Ask, Allow }
 
 /**
  * A Changes switch's level on a new install (null for the other kinds): Allow, but Ask for apps (it can erase an app's
- * data), for broadcasts (the shell reaches system receivers) and for repros (the file holds the screen video and the
- * log); Off for Watch every app (it reaches past the apps the user picked) and for Offline on the whole phone (it
- * turns off the phone's radios).
+ * data), for broadcasts (the shell reaches system receivers), for repros (the file holds the screen video and the
+ * log) and for creating emulators (it can download gigabytes); Off for Watch every app (it reaches past the apps the
+ * user picked), for Offline on the whole phone (it turns off the phone's radios) and for deleting emulators.
  */
 val AgentSwitch.defaultLevel: ChangeLevel?
     get() = when {
         kind != SwitchKind.Changes -> null
-        this == AgentSwitch.AllApps || this == AgentSwitch.WholePhoneOffline -> ChangeLevel.Off
+        this == AgentSwitch.AllApps || this == AgentSwitch.WholePhoneOffline || this == AgentSwitch.EmulatorsDelete -> ChangeLevel.Off
         // A repro holds the screen video and the log: the user sees each one first.
-        this == AgentSwitch.AppControl || this == AgentSwitch.SendBroadcasts || this == AgentSwitch.SaveRepros -> ChangeLevel.Ask
+        this == AgentSwitch.AppControl || this == AgentSwitch.SendBroadcasts || this == AgentSwitch.SaveRepros ||
+            this == AgentSwitch.EmulatorsCreate -> ChangeLevel.Ask
         else -> ChangeLevel.Allow
     }
 
@@ -116,8 +135,8 @@ fun AgentSettings.level(s: AgentSwitch): ChangeLevel {
     val d = requireNotNull(s.defaultLevel)
     return when {
         d == ChangeLevel.Allow -> newToolLevel
-        // An install whose new tools start Off gets broadcasts Off too: Ask would give more than any new tool gets.
-        s == AgentSwitch.SendBroadcasts && newToolLevel == ChangeLevel.Off -> ChangeLevel.Off
+        // An install whose new tools start Off gets these Off too: Ask would give more than any new tool gets.
+        (s == AgentSwitch.SendBroadcasts || s == AgentSwitch.EmulatorsCreate) && newToolLevel == ChangeLevel.Off -> ChangeLevel.Off
         else -> d
     }
 }

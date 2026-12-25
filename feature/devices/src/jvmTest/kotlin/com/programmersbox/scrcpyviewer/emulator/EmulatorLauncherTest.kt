@@ -204,7 +204,11 @@ class EmulatorLauncherTest {
             listOf(sdk.emulator.toString(), "-avd", "Pixel_9_API_36", "-port", "5554", "-no-window"),
             started.command,
         )
-        assertEquals(mapOf("ANDROID_SDK_ROOT" to sdkRoot.toString(), "ANDROID_HOME" to sdkRoot.toString()), started.env)
+        val avdHome = pixel.ini.toAbsolutePath().parent.toString()
+        assertEquals(
+            mapOf("ANDROID_SDK_ROOT" to sdkRoot.toString(), "ANDROID_HOME" to sdkRoot.toString(), "ANDROID_AVD_HOME" to avdHome),
+            started.env,
+        )
         assertEquals(logDir.resolve("Pixel_9_API_36.log"), started.log)
         assertTrue(Files.isDirectory(logDir))
         assertEquals(AvdState.Booting("emulator-5554", BootStage.Starting, 0, cold = false), launcher.stateOf(pixel.id))
@@ -686,7 +690,7 @@ class EmulatorLauncherTest {
         assertEquals("it's running", launcher.wipe(pixel).exceptionOrNull()?.message)
         runCurrent()
         assertEquals("it's running", launcher.wipe(pixel).exceptionOrNull()?.message)
-        assertEquals("it's running", launcher.delete(pixel, null, sdkRoot, dir).exceptionOrNull()?.message)
+        assertEquals("it's running", launcher.delete(pixel, null, sdkRoot, listOf(dir)).exceptionOrNull()?.message)
         assertTrue(exists(folder.resolve("userdata-qemu.img")))
         answer(0)
         assertEquals(1, starter.started.size)
@@ -1397,7 +1401,7 @@ class EmulatorLauncherTest {
         Files.writeString(android14.dir.resolve("source.properties"), "SystemImage.TagId=google_apis\n")
     }
 
-    private suspend fun EmulatorLauncher.deletePixel(image: SystemImage? = null) = delete(pixel, image, sdkRoot, avdHome = dir)
+    private suspend fun EmulatorLauncher.deletePixel(image: SystemImage? = null) = delete(pixel, image, sdkRoot, listOf(dir))
 
     @Test
     fun `delete removes the emulator and says what it freed`() = runTest {
@@ -1420,7 +1424,7 @@ class EmulatorLauncherTest {
         val notices = notices(launcher)
         savedAvd(pixel)
         installAndroid14()
-        assertEquals(Result.success(6L shl 30), launcher.launchDelete(pixel, android14, sdkRoot, dir).await())
+        assertEquals(Result.success(6L shl 30), launcher.launchDelete(pixel, android14, sdkRoot, listOf(dir)).await())
         assertFalse(exists(android14.dir))
         assertEquals(listOf("Deleted Pixel 9. Freed 6.0 GB."), notices.map { it.text })
     }
@@ -1564,7 +1568,7 @@ class EmulatorLauncherTest {
         val notices = notices(launcher)
         val d = savedAvd(pixel)
         installAndroid14()
-        assertEquals(ImageUse.OnlyThis, imageUse(pixel.copy(sysdir = sysdir34), dir))
+        assertEquals(ImageUse.OnlyThis, imageUse(pixel, android14, listOf(dir)))
         assertEquals(Result.success(3L shl 30), launcher.deletePixel(android14))
         assertFalse(exists(d))
         assertTrue(exists(android14.dir.resolve("system.img")))
@@ -1641,6 +1645,189 @@ class EmulatorLauncherTest {
         )
     }
 
+    private fun installed(api: Int): SystemImage {
+        val folder = sdkRoot.resolve("system-images").resolve("android-$api").resolve("google_apis").resolve("arm64-v8a")
+        Files.createDirectories(folder)
+        Files.writeString(folder.resolve("system.img"), "img")
+        Files.writeString(folder.resolve("source.properties"), "SystemImage.TagId=google_apis\n")
+        return android14.copy(api = ApiLevel(api), dir = folder)
+    }
+
+    private fun EmulatorLauncher.deleteImages(vararg images: SystemImage, isNeeded: (SystemImage) -> Boolean = { false }) =
+        launchDeleteImages(images.toList(), sdkRoot, listOf(dir), isNeeded)
+
+    @Test
+    fun `deleting unused versions says in one notice what was freed`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val (a, b, c) = listOf(34, 35, 36).map(::installed)
+        assertEquals(listOf(a), launcher.deleteImages(a).await())
+        assertEquals(listOf(b, c), launcher.deleteImages(b, c).await())
+        assertTrue(listOf(a, b, c).none { exists(it.dir) })
+        assertEquals(listOf("Deleted Android 14. Freed 3.0 GB.", "Deleted 2 versions. Freed 6.0 GB."), notices.map { it.text })
+        assertEquals(emptySet(), launcher.deletingImages.value)
+    }
+
+    @Test
+    fun `an unmeasured version leaves out what was freed`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val (a, b) = listOf(34, 35).map(::installed)
+        val unmeasured = a.dir.toRealPath()
+        sizeOf = { if (it == unmeasured) null else 1024 }
+        launcher.deleteImages(a, b).await()
+        assertEquals(listOf("Deleted 2 versions."), notices.map { it.text })
+    }
+
+    @Test
+    fun `a version used since the review is kept`() = runTest {
+        val launcher = launcher(
+            // As if made in Android Studio while the first one is deleted.
+            deleteImage = { image, root, keep -> savedAvd(pixel); deleteSystemImage(image, root, keep) },
+        )
+        val notices = notices(launcher)
+        val (used, unused) = listOf(34, 35).map(::installed)
+        assertEquals(listOf(unused), launcher.deleteImages(unused, used).await())
+        assertTrue(exists(used.dir.resolve("system.img")) && exists(used.dir.resolve("source.properties")))
+        assertEquals(listOf("Deleted Android 15. Freed 3.0 GB. Kept Android 14: an emulator uses it now."), notices.map { it.text })
+    }
+
+    @Test
+    fun `a version used in another avd home since the review is kept`() = runTest {
+        val other = Files.createDirectories(sdkRoot.resolveSibling("studio"))
+        val launcher = launcher(
+            deleteImage = { image, root, keep ->
+                val d = Files.createDirectories(other.resolve("Studio.avd"))
+                Files.writeString(d.resolve("config.ini"), "image.sysdir.1=$sysdir34\n")
+                Files.writeString(other.resolve("Studio.ini"), "path=$d\n")
+                deleteSystemImage(image, root, keep)
+            },
+        )
+        val notices = notices(launcher)
+        val (used, unused) = listOf(34, 35).map(::installed)
+        assertEquals(listOf(unused), launcher.launchDeleteImages(listOf(unused, used), sdkRoot, listOf(dir, other)) { false }.await())
+        assertTrue(exists(used.dir.resolve("system.img")))
+        // Nor with an emulator that is deleted.
+        savedAvd(pixel)
+        assertTrue(launcher.delete(pixel, used, sdkRoot, listOf(dir, other)).isSuccess)
+        assertTrue(exists(used.dir.resolve("system.img")))
+        assertEquals("Deleted Pixel 9. Android 14 was kept: another emulator uses it.", notices.last().text)
+    }
+
+    @Test
+    fun `nothing that holds another avd home is deleted`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val image = installed(34)
+        val inImage = Files.createDirectories(image.dir.resolve("avd"))
+        assertEquals(emptyList(), launcher.launchDeleteImages(listOf(image), sdkRoot, listOf(dir, inImage)) { false }.await())
+        assertEquals("Couldn't delete Android 14: it isn't an Android version of this SDK.", notices.last().text)
+        val inAvd = Files.createDirectories(savedAvd(pixel).resolve("avd"))
+        assertTrue(launcher.delete(pixel, null, sdkRoot, listOf(dir, inAvd)).isFailure)
+        assertTrue("holds more than this emulator" in notices.last().text, notices.last().text)
+        assertTrue(exists(inImage) && exists(inAvd))
+    }
+
+    @Test
+    fun `what was freed is left out when it is next to nothing`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val (a, b) = listOf(34, 35).map(::installed)
+        sizeOf = { 52_428 }
+        launcher.deleteImages(a).await()
+        sizeOf = { 52_429 }
+        launcher.deleteImages(b).await()
+        savedAvd(pixel)
+        sizeOf = { 1024 }
+        launcher.deletePixel()
+        assertEquals(listOf("Deleted Android 14.", "Deleted Android 15. Freed 0.1 MB.", "Deleted Pixel 9."), notices.map { it.text })
+    }
+
+    @Test
+    fun `a version that a new emulator waits for is kept, asked right before the delete`() = runTest {
+        val needed = mutableSetOf<SystemImage>()
+        val (a, b, c) = listOf(34, 35, 36).map(::installed)
+        val launcher = launcher(deleteImage = { image, root, keep -> needed += listOf(b, c); deleteSystemImage(image, root, keep) })
+        val notices = notices(launcher)
+        assertEquals(listOf(a), launcher.deleteImages(a, b, c) { it in needed }.await())
+        assertTrue(exists(b.dir.resolve("system.img")) && exists(c.dir.resolve("system.img")))
+        assertEquals(listOf("Deleted Android 14. Freed 3.0 GB. Kept 2 versions: emulators use them now."), notices.map { it.text })
+    }
+
+    @Test
+    fun `no version is deleted while an avd cannot be read`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val image = installed(34)
+        Files.writeString(dir.resolve("Broken.ini"), "path=${dir.resolve("nowhere")}\n")
+        assertEquals(emptyList(), launcher.deleteImages(image).await())
+        assertTrue(exists(image.dir.resolve("system.img")))
+        assertEquals(listOf("Kept Android 14: couldn't tell if an emulator uses it."), notices.map { it.text })
+    }
+
+    @Test
+    fun `a version that cannot be deleted says why, and the others still go`() = runTest {
+        val (a, b, c) = listOf(34, 35, 36).map(::installed)
+        val launcher = launcher(
+            deleteImage = { image, root, keep ->
+                deleteSystemImage(image, root, keep) {
+                    if (it == a.dir.toRealPath().resolve("system.img")) throw java.io.IOException("system.img is in use") else Files.delete(it)
+                }
+            },
+        )
+        val notices = notices(launcher)
+        val outside = c.copy(dir = Files.createDirectories(dir.resolve("a/b/c/d")))
+        c.dir.toFile().deleteRecursively()
+        assertEquals(listOf(b), launcher.deleteImages(a, outside, c, b).await())
+        assertTrue(exists(outside.dir))
+        assertEquals(
+            listOf(
+                "Deleted Android 15. Freed 3.0 GB. " +
+                    "Android 14 wasn't fully removed: system.img is in use. What's left is in ${a.dir}. " +
+                    "Couldn't delete Android 16: it isn't an Android version of this SDK. " +
+                    "Couldn't delete Android 16: it's already gone.",
+            ),
+            notices.map { it.text },
+        )
+        assertEquals(emptySet(), launcher.deletingImages.value)
+    }
+
+    @Test
+    fun `a version is deleted once, however often it is asked`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val (a, b) = listOf(34, 35).map(::installed)
+        val first = launcher.deleteImages(a, a)
+        assertEquals(setOf(a.dir), launcher.deletingImages.value)
+        val second = launcher.deleteImages(a, b)
+        val third = launcher.deleteImages(a, b)
+        assertEquals(listOf(listOf(a), listOf(b), emptyList()), listOf(first, second, third).map { it.await() })
+        assertEquals(listOf("Deleted Android 14. Freed 3.0 GB.", "Deleted Android 15. Freed 3.0 GB."), notices.map { it.text })
+    }
+
+    @Test
+    fun `a create and an install wait for a version that is being deleted`() = runTest {
+        lateinit var launcher: EmulatorLauncher
+        lateinit var created: Deferred<Result<Avd>>
+        lateinit var installs: Deferred<Boolean>
+        launcher = launcher(deleteImage = { image, root, keep ->
+            // Both come after the last check, with the version still whole.
+            created = backgroundScope.async(UnconfinedTestDispatcher(testScheduler)) {
+                launcher.create(NewAvd("New", deviceProfiles.first(), image), dir)
+            }
+            installs = backgroundScope.async(UnconfinedTestDispatcher(testScheduler)) {
+                launcher.awaitDeletes()
+                exists(image.dir)
+            }
+            deleteSystemImage(image, root, keep)
+        })
+        val image = installed(34)
+        launcher.deleteImages(image).await()
+        assertEquals("Android 14 is no longer on this computer", created.await().exceptionOrNull()?.message)
+        assertEquals(emptyList(), readAvds(dir))
+        assertFalse(installs.await(), "an install would find it, or be emptied with it")
+    }
+
     @Test
     fun `an emulator that starts while the size is measured is not deleted`() = runTest {
         val launcher = launcher()
@@ -1661,7 +1848,7 @@ class EmulatorLauncherTest {
         sizeOf = { measured.add(it); 1024 }
         for (folder in listOf(dir, sdkRoot, sdkRoot.resolve("system-images"))) {
             Files.writeString(folder.resolve("config.ini"), "")
-            assertTrue(launcher.delete(pixel.copy(dir = folder, ini = pixel.ini), null, sdkRoot, dir).isFailure)
+            assertTrue(launcher.delete(pixel.copy(dir = folder, ini = pixel.ini), null, sdkRoot, listOf(dir)).isFailure)
             assertTrue("holds more than this emulator" in notices.last().text, notices.last().text)
         }
         assertEquals(emptyList(), measured, "a corrupt path could be the whole disk")

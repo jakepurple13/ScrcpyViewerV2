@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.emulator.ApiLevel
 import com.programmersbox.scrcpyviewer.emulator.AvdKind
 import com.programmersbox.scrcpyviewer.emulator.SystemImage
+import com.programmersbox.scrcpyviewer.emulator.isIn
 import com.programmersbox.scrcpyviewer.emulator.formatSize
 import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.ui.common.layoutDp
@@ -150,9 +151,6 @@ private fun Versions(
         }
     }
 }
-
-/** Whether it is one of the [downloading] folders. An installed one never is. */
-internal fun SystemImage.isIn(downloading: Set<Path>): Boolean = download != null && dir in downloading
 
 /** Said once the versions to download are known too, so there is none to wait for. */
 private fun noVersions(form: NewEmulatorForm): String = when (form.kind) {

@@ -25,6 +25,9 @@ private val unsafeIdChars = Regex("""[^A-Za-z0-9._-]+""")
 private const val MAX_ID_LENGTH = 64
 private val lineBreaks = Regex("""[\r\n]+""")
 
+/** [name] as `config.ini` can hold it. */
+internal fun onOneLine(name: String): String = name.replace(lineBreaks, " ")
+
 /** A file name for [name] that every OS and `emulator -avd` accept, and that no [taken] id has, ignoring case. */
 internal fun avdIdFor(name: String, taken: Set<String>): String {
     var base = name.replace(unsafeIdChars, "_").trim('_', '.', '-').take(MAX_ID_LENGTH).trimEnd('_', '.', '-').ifEmpty { "Emulator" }
@@ -45,7 +48,7 @@ internal fun avdConfig(new: NewAvd, id: String, cores: Int): String {
         "AvdId" to id,
         "PlayStore.enabled" to (image.tag == "google_apis_playstore"),
         "abi.type" to image.abi,
-        "avd.ini.displayname" to new.name.replace(lineBreaks, " "),
+        "avd.ini.displayname" to onOneLine(new.name),
         "avd.ini.encoding" to "UTF-8",
         "disk.dataPartition.size" to "${new.storageGb}G",
         "hw.accelerometer" to "yes",

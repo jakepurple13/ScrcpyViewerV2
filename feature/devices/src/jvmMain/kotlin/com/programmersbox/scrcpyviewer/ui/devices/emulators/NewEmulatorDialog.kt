@@ -82,8 +82,6 @@ import kotlinx.coroutines.flow.takeWhile
 /** Narrower than this, the four kinds of device show their icons only. */
 private val KIND_LABELS_MIN_WIDTH = 380.dp
 
-private val STORAGE_CHOICES = listOf(6, 16, 32)
-
 /** The form while the dialog is open. */
 private class NewEmulatorState(private var known: Known) {
     var form by mutableStateOf(newEmulatorForm(known.images, known.names, known.emulator, known.tools))

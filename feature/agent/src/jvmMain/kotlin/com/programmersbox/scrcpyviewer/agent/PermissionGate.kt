@@ -31,6 +31,9 @@ sealed interface Gate {
  * doesn't), with the same no-answer and Don't allow rules. A tool without a grant asking for All apps sees one prompt
  * naming the whole phone ([allowAllAppsControl]); its Allow answers both.
  *
+ * Changes with no phone (emulators) go through [allowAppChange], which does check its switch: its grants and refusals are
+ * per tool and switch, apart from the phones'.
+ *
  * Calls that only let go (stop_capture, set_mode picked, set_apps dropping apps) never come here: releasing is always
  * allowed, even in a Don't allow minute.
  */
@@ -42,7 +45,11 @@ class PermissionGate(
     private val events: ControlEvents = ControlEvents.None,
     /** "Always allow" on a tool's question: set [AgentSwitch] to Allow in the settings. */
     private val alwaysAllow: (AgentSwitch) -> Unit = {},
+    /** Where [allowAppChange] asks: the main window. */
+    questions: AppQuestions = AppQuestions(answerTimeoutMs),
 ) : AgentGrants {
+    private val appChanges = AppChangeGate(settings, clock, questions)
+
     private data class Key(val serial: String, val tool: String)
 
     /** A tool's Allow: for this window (a reopened window asks again) until it closes or the user takes it back. */
@@ -117,7 +124,7 @@ class PermissionGate(
             denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial, phrase)) }
             // Control taken at Allow holds no grant. Once no change tool is at Allow it is over; while one is, that
             // tool still drives the phone, so its control stays.
-            if (AgentSwitch.entries.none { it.kind == SwitchKind.Changes && settings().level(it) == ChangeLevel.Allow }) {
+            if (AgentSwitch.entries.none { it.kind == SwitchKind.Changes && it.group != AgentGroup.Emulators && settings().level(it) == ChangeLevel.Allow }) {
                 end(key, ControlEnd.ModeChanged)
             }
             askControl(key, c, tool, serial, action, app, phrase, switch = switch)
@@ -137,6 +144,21 @@ class PermissionGate(
             askControl(key, c, tool, serial, action, null, phrase, everyTime = true)
         }
     }
+
+    /**
+     * May [tool] make a change that has no phone, governed by [switch]? Off refuses, Allow lets it through, and Ask shows
+     * [question] in the main window ([AppQuestions]); it waits [ANSWER_TIMEOUT_MS] once it shows, not while other
+     * questions are before it. The switch is read again after the answer. A tool asks one question at a time.
+     *
+     * [remember]: an Allow holds for this tool and switch until the tool leaves, access or the switch goes off. [always]:
+     * asks at Allow and with a grant too, and its Allow is for this change alone. Don't allow refuses this tool's
+     * calls for this switch for [DENY_MS], the waiting ones included.
+     */
+    suspend fun allowAppChange(tool: String, switch: AgentSwitch, question: AppQuestion, remember: Boolean, always: Boolean): Gate =
+        appChanges.allow(tool, switch, question, remember, always)
+
+    /** The user changed Settings › AI ([followAgentSettings]): what [allowAppChange] granted for a switch now Off ends. */
+    fun settingsChanged(now: AgentSettings) = appChanges.settingsChanged(now)
 
     /**
      * "Let <tool> <phrase> …?" in [c]'s window; Allow grants (unless [everyTime]), Don't allow refuses for [DENY_MS].
@@ -276,6 +298,7 @@ class PermissionGate(
         releases.incrementAndGet()
         grants.keys.removeIf { it.tool == tool }
         controlling.filter { it.tool == tool }.forEach { end(it, ControlEnd.AgentLeft) }
+        appChanges.toolLeft(tool)
     }
 
     /** Agent access was turned off: every grant and every agent's control ends. */
@@ -283,6 +306,7 @@ class PermissionGate(
         releases.incrementAndGet()
         grants.clear()
         controlling.toList().forEach { end(it, ControlEnd.AccessOff) }
+        appChanges.accessOff()
     }
 
     init {
@@ -361,6 +385,10 @@ class PermissionGate(
                 "The user didn't allow ${AgentLabels.label(tool)} to ${NetConfirm.AgentControl.phraseOn(phrase, serial)}. " +
                     "Don't ask again for a minute."
             }
+
+        /** [deniedCopy] for a change with no phone ([allowAppChange]), named by [switch]'s phrase ("create emulators"). */
+        fun appDeniedCopy(tool: String, switch: AgentSwitch): String =
+            "The user didn't allow ${AgentLabels.label(tool)} to ${switch.promptPhrase}. Don't ask again for a minute."
 
         fun noWindow(serial: String) = "No mirror window is open for $serial. Ask the user to open it."
 

@@ -3,15 +3,19 @@ package com.programmersbox.scrcpyviewer.emulator.packages
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.time.LocalDateTime
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/** A zip of [entries], in order. A name that ends with a slash is a folder. */
+/** Fixed: with the clock's, a zip made twice can differ, and so can its SHA-1. */
+private val ZIP_TIME = LocalDateTime.of(2026, 1, 1, 0, 0)
+
+/** A zip of [entries], in order, the same bytes every time. A name that ends with a slash is a folder. */
 internal fun zipOf(vararg entries: Pair<String, String>): ByteArray {
     val out = ByteArrayOutputStream()
     ZipOutputStream(out).use { zip ->
         for ((name, text) in entries) {
-            zip.putNextEntry(ZipEntry(name))
+            zip.putNextEntry(ZipEntry(name).apply { timeLocal = ZIP_TIME })
             zip.write(text.encodeToByteArray())
             zip.closeEntry()
         }

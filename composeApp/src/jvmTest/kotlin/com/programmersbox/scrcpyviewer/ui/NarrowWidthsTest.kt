@@ -715,6 +715,34 @@ class NarrowWidthsTest {
         }
     }
 
+    // An agent's question about an emulator (over any screen): both its buttons at every width, down to 480 dp high.
+
+    @Test
+    fun `Agent question - its buttons at every window width`() {
+        val name = "x".repeat(80)
+        val questions = listOf(
+            com.programmersbox.scrcpyviewer.agent.createQuestion("claude-code", name, 1_932_735_283, "Android 15") to "Allow",
+            com.programmersbox.scrcpyviewer.agent.runQuestion("claude-code", name, start = true) to "Allow",
+            com.programmersbox.scrcpyviewer.agent.deleteQuestion("claude-code", name) to "Delete",
+        )
+        for (window in windows) for ((question, allow) in questions) onEdt {
+            val d = SceneDriver(ImageComposeScene(window, 480, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    Surface(Modifier.fillMaxSize()) {
+                        com.programmersbox.scrcpyviewer.ui.agents.AppQuestionDialog(question.copy(id = 1), { _, _ -> }, motion = false)
+                    }
+                }
+            })
+            try {
+                d.framesUntilStill(150)
+                check(d, allow, window, "Agent question at $window: ${question.title}")
+                d.assertPrimary("Don't allow", window, "Agent question at $window: ${question.title}")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // New emulator dialog (over the Devices screen): Create in its footer at every width.
 
     @Test
@@ -764,6 +792,44 @@ class NarrowWidthsTest {
             try {
                 d.frames(60)
                 for (label in listOf("Create", "Android SDK Arm DBT License", "Retry")) check(d, label, window, "New emulator dialog at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Unused Android versions: the line under the emulator rows, and the list behind Review.
+
+    @Test
+    fun `Emulators - unused Android versions at every window width`() {
+        fun version(major: Int, users: List<String>) = com.programmersbox.scrcpyviewer.ui.devices.emulators.InstalledVersion(
+            emulatorDownload(major, com.programmersbox.scrcpyviewer.emulator.packages.License("l", "Terms")).copy(download = null),
+            users, 3_328_599_654,
+        )
+        val versions = listOf(version(36, listOf("Pixel 9", "Pixel Tablet")), version(34, emptyList()), version(33, emptyList()))
+        val sdk = Paths.get("sdk")
+        val state = com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorsUiState(
+            sdk = com.programmersbox.scrcpyviewer.emulator.SdkLookup.Found(
+                com.programmersbox.scrcpyviewer.emulator.AndroidSdk(sdk, sdk.resolve("emulator"), "37.3.10"),
+            ),
+            installFolder = com.programmersbox.scrcpyviewer.emulator.InstallFolder.Ready(sdk),
+            versions = versions, unused = versions.drop(1),
+        )
+        for (window in windows) onEdt {
+            val d = SceneDriver(ImageComposeScene(window, 480, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    Surface(Modifier.fillMaxSize()) {
+                        Box(Modifier.padding(12.dp)) {
+                            com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorSection(state, {}, {}, motion = false, now = { 0 })
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(60)
+                check(d, "Review", window, "Unused versions notice at $window")
+                d.clickText("Review", window)
+                for (label in listOf("Close", "Delete 2 unused, 6.2 GB")) check(d, label, window, "Android versions at $window")
             } finally {
                 d.scene.close()
             }

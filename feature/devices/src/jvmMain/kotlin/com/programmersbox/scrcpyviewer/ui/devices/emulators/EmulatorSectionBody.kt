@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.emulator.InstallFolder
+import com.programmersbox.scrcpyviewer.emulator.NOT_SUPPORTED
 import com.programmersbox.scrcpyviewer.emulator.SdkLookup
 import com.programmersbox.scrcpyviewer.ui.common.animateHeight
 import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
@@ -43,8 +44,6 @@ import java.io.File
 import java.nio.file.Path
 
 // What is under the Emulators section's header: the rows and the SDK line, or a card that stands in for the rows.
-
-internal const val NOT_SUPPORTED = "Google has no Android Emulator for this computer."
 
 internal fun wrongFolder(root: Path, home: Path?) = "${displayPath(root, home)} has other files in it, so nothing is installed there."
 
@@ -102,6 +101,7 @@ internal fun SectionBody(
     onEvent: (EmulatorEvent) -> Unit,
     onNew: () -> Unit,
     onChooseSdk: () -> Unit,
+    onReview: () -> Unit,
     motion: Boolean,
     now: () -> Long,
 ) {
@@ -120,6 +120,7 @@ internal fun SectionBody(
                 }
                 BodyKind.NoAvds -> {
                     NoEmulatorsCard(body, onNew, onChooseSdk, motion)
+                    UnusedVersionsNotice(state.unused, onReview, motion)
                     SdkLine(body, state.home, onChooseSdk)
                 }
                 BodyKind.Rows -> Column {
@@ -132,6 +133,7 @@ internal fun SectionBody(
                     AnimatedVisibility(body.problem != null, enter = growEnter(motion), exit = shrinkExit(motion)) {
                         Column(Modifier.padding(bottom = 6.dp)) { problem?.let { FolderCard(it, state.home, onChooseSdk, motion) } }
                     }
+                    UnusedVersionsNotice(state.unused, onReview, motion, Modifier.padding(bottom = 6.dp))
                     SdkLine(body, state.home, onChooseSdk)
                 }
             }

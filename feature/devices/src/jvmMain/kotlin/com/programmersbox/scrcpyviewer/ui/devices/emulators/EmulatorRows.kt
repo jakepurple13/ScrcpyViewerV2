@@ -94,25 +94,29 @@ private fun isQueued(new: PendingEmulator, all: List<PendingEmulator>, installin
 }
 
 /**
- * One row of the list. [present] is false while the row of a deleted emulator plays its exit; [arrived] is true for a
- * row that came after the list first showed.
+ * One row of an animated list. [present] is false while a row that is gone plays its exit; [arrived] is true for a row
+ * that came after the list first showed.
  */
-internal data class RowEntry(val row: ListedRow, val present: Boolean, val arrived: Boolean) {
-    val key: Any get() = row.key
-}
+internal data class RowEntry<T>(val row: T, val key: Any, val present: Boolean, val arrived: Boolean)
 
-/** The entries for [rows], with each row of [previous] that left still after the row it used to follow. */
-internal fun nextRowEntries(previous: List<RowEntry>, rows: List<ListedRow>): List<RowEntry> {
+/**
+ * The entries for [rows], with each row of [previous] that left still after the row it used to follow, as [leaving]
+ * shows it.
+ */
+internal fun <T> nextRowEntries(previous: List<RowEntry<T>>, rows: List<T>, key: (T) -> Any, leaving: (T) -> T): List<RowEntry<T>> {
     val old = previous.associateBy { it.key }
-    val result = rows.mapTo(ArrayList()) { RowEntry(it, present = true, arrived = old[it.key]?.arrived ?: true) }
-    val current = rows.mapTo(HashSet()) { it.key }
+    val result = rows.mapTo(ArrayList()) { RowEntry(it, key(it), present = true, arrived = old[key(it)]?.arrived ?: true) }
+    val current = rows.mapTo(HashSet(), key)
     previous.forEachIndexed { index, entry ->
         if (entry.key in current) return@forEachIndexed
         val before = previous.getOrNull(index - 1)
-        result.add(result.indexOfFirst { it.key == before?.key } + 1, entry.copy(row = entry.row.leaving(), present = false))
+        result.add(result.indexOfFirst { it.key == before?.key } + 1, entry.copy(row = leaving(entry.row), present = false))
     }
     return result
 }
+
+internal fun nextRowEntries(previous: List<RowEntry<ListedRow>>, rows: List<ListedRow>): List<RowEntry<ListedRow>> =
+    nextRowEntries(previous, rows, { it.key }, { it.leaving() })
 
 /** An AVD leaves as "Deleting…". Either kind has its controls off. */
 private fun ListedRow.leaving(): ListedRow = when (this) {
@@ -121,14 +125,14 @@ private fun ListedRow.leaving(): ListedRow = when (this) {
 }
 
 /** Keeps the entries in plain fields, so composition writes no snapshot state; a finished exit bumps [version]. */
-private class RowEntries(private var rows: List<ListedRow>) {
+private class RowEntries<T>(private var rows: List<T>, private val key: (T) -> Any, private val leaving: (T) -> T) {
     private val version = mutableIntStateOf(0)
-    private var entries = rows.map { RowEntry(it, present = true, arrived = false) }
+    private var entries = rows.map { RowEntry(it, key(it), present = true, arrived = false) }
 
-    fun update(next: List<ListedRow>): List<RowEntry> {
+    fun update(next: List<T>): List<RowEntry<T>> {
         version.intValue
         if (next != rows) {
-            entries = nextRowEntries(entries, next)
+            entries = nextRowEntries(entries, next, key, leaving)
             rows = next
         }
         return entries
@@ -141,12 +145,12 @@ private class RowEntries(private var rows: List<ListedRow>) {
 }
 
 /**
- * The rows: a new one grows in, and one whose emulator was deleted or canceled stays composed until it has shrunk away.
+ * The rows: a new one grows in, and one that is gone stays composed, as [leaving] shows it, until it has shrunk away.
  * Each row carries the gap below it, so the gap goes along.
  */
 @Composable
-internal fun AnimatedEmulatorRows(rows: List<ListedRow>, motion: Boolean, content: @Composable (ListedRow) -> Unit) {
-    val list = remember { RowEntries(rows) }
+internal fun <T> AnimatedRows(rows: List<T>, key: (T) -> Any, leaving: (T) -> T, motion: Boolean, content: @Composable (T) -> Unit) {
+    val list = remember { RowEntries(rows, key, leaving) }
     Column(Modifier.fillMaxWidth()) {
         for (entry in list.update(rows)) key(entry.key) {
             val visible = remember { MutableTransitionState(!entry.arrived) }
@@ -163,3 +167,8 @@ internal fun AnimatedEmulatorRows(rows: List<ListedRow>, motion: Boolean, conten
         }
     }
 }
+
+/** The emulators' rows: one whose emulator was deleted or canceled shrinks away. */
+@Composable
+internal fun AnimatedEmulatorRows(rows: List<ListedRow>, motion: Boolean, content: @Composable (ListedRow) -> Unit) =
+    AnimatedRows(rows, { it.key }, { it.leaving() }, motion, content)

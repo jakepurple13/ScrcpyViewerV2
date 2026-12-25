@@ -36,8 +36,11 @@ import com.programmersbox.scrcpyviewer.agent.DeviceWindows
 import com.programmersbox.scrcpyviewer.agent.Notifier
 import com.programmersbox.scrcpyviewer.agent.NucleusNotifier
 import com.programmersbox.scrcpyviewer.agent.AgentGrants
+import com.programmersbox.scrcpyviewer.agent.AppQuestionNotices
+import com.programmersbox.scrcpyviewer.agent.AppQuestions
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
 import com.programmersbox.scrcpyviewer.agent.followAgentPresence
+import com.programmersbox.scrcpyviewer.agent.followAgentSettings
 import com.programmersbox.scrcpyviewer.agent.plus
 import com.programmersbox.scrcpyviewer.agent.takeBackControl
 import com.programmersbox.scrcpyviewer.agent.tools.AdbAgentAdb
@@ -78,6 +81,7 @@ import com.programmersbox.scrcpyviewer.apps.AppIconCacheDir
 import com.programmersbox.scrcpyviewer.apps.DeviceApps
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.capture.CertAuthority
+import com.programmersbox.scrcpyviewer.emulator.EmulatorControl
 import com.programmersbox.scrcpyviewer.emulator.EmulatorDownloads
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
@@ -113,6 +117,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.follow.FollowRole
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.InputFollowing
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorRequests
 import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests
+import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelRoute
 import com.programmersbox.scrcpyviewer.ui.mirror.OpenMirrors
 import com.programmersbox.scrcpyviewer.ui.mirror.QuickActionsMemory
 import com.programmersbox.scrcpyviewer.ui.mirror.ShellHistory
@@ -451,6 +456,17 @@ class AdbModule {
     fun emulatorDownloads(client: AndroidVersionsClient, launcher: EmulatorLauncher, scope: AppScope): EmulatorDownloads =
         EmulatorDownloads(PackageInstaller(client.http), launcher, scope)
 
+    /** Creates, starts and deletes emulators; app-wide as AI agents do that with no Devices screen open. */
+    @Singleton
+    fun emulatorControl(
+        launcher: EmulatorLauncher,
+        downloads: EmulatorDownloads,
+        settings: AppSettings,
+        @Provided environment: EmulatorEnvironment,
+        images: RemoteImages,
+        scope: AppScope,
+    ): EmulatorControl = EmulatorControl(launcher, downloads, settings, environment, images::load, scope)
+
     /** Bug reports being taken; app-wide so a report carries on whatever window or screen is shown. */
     @Singleton
     fun bugReportJobs(client: AdbClient, scope: AppScope, saveDir: BugReportSaveDir, telemetry: Telemetry): BugReportJobs =
@@ -721,15 +737,36 @@ class AgentModule {
         sessionOf = { serial -> mirrors.value.sessionKind(serial)?.wire },
     )
 
+    /** Agents' questions about emulators, for the main window. */
+    @Singleton
+    fun appQuestions(): AppQuestions = AppQuestions()
+
+    /** Those questions as system notifications while the main window isn't in front; it says when it is. */
+    @Singleton
+    fun appQuestionNotices(
+        questions: AppQuestions,
+        notifier: Notifier,
+        mainWindow: MainWindowRequests,
+        scope: AppScope,
+    ): AppQuestionNotices = AppQuestionNotices(notifier, questions::answer) { mainWindow.show(TopLevelRoute.Devices) }
+        .also { notices -> scope.launch { notices.follow(questions.current) } }
+
     /**
      * Each change tool's Off / Ask / Allow for agent control; the mirror window's banner takes grants back through it,
      * and a prompt's "Always allow" sets the tool to Allow here.
      */
     @Singleton
-    fun permissionGate(windows: DeviceWindows, settings: AppSettings, notices: ControlNotices, board: AgentBoard): PermissionGate =
+    fun permissionGate(
+        windows: DeviceWindows,
+        settings: AppSettings,
+        notices: ControlNotices,
+        board: AgentBoard,
+        questions: AppQuestions,
+    ): PermissionGate =
         PermissionGate(
             { settings.settings.value.agent }, windows, events = notices + board,
             alwaysAllow = { s -> settings.update { it.copy(agent = it.agent.withLevel(s, ChangeLevel.Allow)) } },
+            questions = questions,
         )
 
     /** The gate as the mirror window sees it (its banner's Take back). */
@@ -834,6 +871,7 @@ class AgentModule {
         macroRunner: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner,
         reproSaves: com.programmersbox.scrcpyviewer.repro.auto.ReproSaves,
         dumper: ScreenDumper,
+        emulators: EmulatorControl,
     ): AgentTools {
         val dbCache = dataDir.path.resolve(PhoneDeps.DB_CACHE)
         // db_query's private copies from the last run go at start, off the UI thread, as the Data tab's do.
@@ -866,6 +904,7 @@ class AgentModule {
                 macros = macroRunner,
                 repros = reproSaves,
                 dumper = dumper,
+                emulators = emulators,
             ),
             windows = windows,
             sessions = MirrorAgentSessions(mirrors, background) { serial -> deviceName(tracker, serial) },
@@ -907,6 +946,7 @@ class AgentModule {
                 server.sessions, settings.settings.map { it.agent.enabled }, gate,
                 onAgents = { if (settings.settings.value.agent.notifyControl) notifier.prepare() },
             )
+            scope.followAgentSettings(settings.settings.map { it.agent }, gate)
         }
 }
 

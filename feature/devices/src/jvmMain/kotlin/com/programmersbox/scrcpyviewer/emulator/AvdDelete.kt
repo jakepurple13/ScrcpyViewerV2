@@ -11,6 +11,7 @@ import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 import kotlin.io.path.extension
 import kotlin.io.path.name
+import kotlin.io.path.nameWithoutExtension
 
 /** Whether an AVD is the only one on its Android version. [Unknown] when any other AVD can't be read. */
 enum class ImageUse { OnlyThis, Shared, Unknown }
@@ -49,36 +50,88 @@ private fun isSame(a: Path, b: Path): Boolean = runCatching { Files.isSameFile(a
 
 /**
  * The parts of an `image.sysdir`, so that two ways of writing one folder compare equal. It can be an absolute path.
- * Case is ignored, as Windows and macOS do. Null when it can't be told which folder it is.
+ * Case is ignored, as Windows and macOS do. Null when it isn't a `system-images/<api>/<tag>/<abi>`.
  */
 private fun sysdirKey(sysdir: String): List<String>? {
     val parts = sysdir.replace('\\', '/').lowercase().split('/').filter { it.isNotEmpty() && it != "." }
-    if (parts.isEmpty() || ".." in parts) return null
-    return parts.drop(parts.lastIndexOf("system-images").coerceAtLeast(0))
+    if (".." in parts || "system-images" !in parts) return null
+    return parts.drop(parts.lastIndexOf("system-images")).takeIf { it.size == 4 }
+}
+
+/** The SDK that the version folder [dir] is in. */
+private fun sdkOf(dir: Path): Path? = generateSequence(dir.toAbsolutePath()) { it.parent }.elementAtOrNull(4)
+
+/** Whether [sysdir] is [image]'s folder, as written or through a link. Null when it can't be told which folder it is. */
+private fun isFolderOf(sysdir: String, image: SystemImage): Boolean? {
+    val key = sysdirKey(sysdir)
+    if (key != null && key == sysdirKey(image.sysdir)) return true
+    val leadsThere = try {
+        // An absolute one stays as it is.
+        sdkOf(image.dir)?.resolve(sysdir.replace('\\', '/'))?.let { Files.isSameFile(it, image.dir) }
+    } catch (_: NoSuchFileException) {
+        false
+    } catch (_: Exception) {
+        null
+    }
+    return if (leadsThere == false && key == null) null else leadsThere
+}
+
+/** An AVD's [name], and each `image.sysdir` it has, as written. None when they can't be read. */
+private class AvdUse(val name: String, val sysdirs: List<String>) {
+    /** Null when it can't be told. */
+    fun uses(image: SystemImage): Boolean? {
+        val each = sysdirs.map { isFolderOf(it, image) }
+        return if (true in each) true else if (each.isEmpty() || null in each) null else false
+    }
 }
 
 /**
- * Whether another AVD of [avdHome], Gradle managed devices included, uses [avd]'s Android version. Reads every `.ini`
- * itself, because [readAvds] hides the AVDs it can't read.
+ * The `.ini` files of all [avdHomes]: one folder reached in two ways counts once. Only the first, the app's own, has to be
+ * there. Null when one that is there can't be listed.
  */
-internal fun imageUse(avd: Avd, avdHome: Path): ImageUse {
-    val own = avd.sysdir?.let(::sysdirKey) ?: return ImageUse.Unknown
-    val others = (allInis(avdHome) ?: return ImageUse.Unknown).filterNot { isSame(it, avd.ini) }
-    val used = others.mapNotNull { ini ->
+private fun allInis(avdHomes: List<Path>): List<Path>? =
+    avdHomes.filterIndexed { i, home -> i == 0 || !Files.notExists(home, LinkOption.NOFOLLOW_LINKS) }
+        .distinctBy { home -> runCatching { home.toRealPath() }.getOrDefault(home) }
+        .flatMap { allInis(it) ?: return null }
+
+/**
+ * What every AVD of [avdHomes] uses, Gradle managed devices included, but not the one of [except]. Reads every `.ini`
+ * itself, because [readAvds] hides the AVDs it can't read. Null when a folder can't be listed.
+ */
+private fun avdUses(avdHomes: List<Path>, except: Path? = null): List<AvdUse>? =
+    allInis(avdHomes)?.filterNot { except != null && isSame(it, except) }?.mapNotNull { ini ->
+        val id = ini.nameWithoutExtension
         runCatching {
             val folder = folderOf(ini) ?: return@mapNotNull null
             val config = parseIni(Files.readString(folder.resolve("config.ini")))
             // The emulator falls back to image.sysdir.2 for files the first one doesn't have.
-            val sysdirs = config.filterKeys { it.startsWith("image.sysdir.") }.values.map(::sysdirKey)
-            sysdirs.ifEmpty { listOf(null) }
-        }.getOrDefault(listOf(null))
+            val sysdirs = config.filterKeys { it.startsWith("image.sysdir.") }.values.toList()
+            AvdUse(config["avd.ini.displayname"]?.takeIf { it.isNotBlank() } ?: id, sysdirs)
+        }.getOrDefault(AvdUse(id, emptyList()))
     }
+
+/** Whether an AVD of [avdHomes] other than [avd], Gradle managed devices included, uses [image]. */
+internal fun imageUse(avd: Avd, image: SystemImage, avdHomes: List<Path>): ImageUse {
+    val used = (avdUses(avdHomes, except = avd.ini) ?: return ImageUse.Unknown).map { it.uses(image) }
     return when {
-        used.any { own in it } -> ImageUse.Shared
-        used.any { null in it } -> ImageUse.Unknown
+        true in used -> ImageUse.Shared
+        null in used -> ImageUse.Unknown
         else -> ImageUse.OnlyThis
     }
 }
+
+/**
+ * The names of the AVDs of [avdHomes] on [image], Gradle managed devices included, as [userNames] has them. Null when it
+ * can't be told of any AVD, whatever the others use: that one could be on it too.
+ */
+internal fun imageUsers(image: SystemImage, avdHomes: List<Path>): List<String>? {
+    val uses = (avdUses(avdHomes) ?: return null).map { it.name to it.uses(image) }
+    if (uses.any { (_, used) -> used == null }) return null
+    return userNames(uses.filter { (_, used) -> used == true }.map { (name, _) -> name })
+}
+
+/** [names] sorted like the emulators' rows, each once. */
+internal fun userNames(names: List<String>): List<String> = names.distinct().sortedWith(byName({ it }, { it }))
 
 /**
  * True when deleting [folder] would take [path] with it. Follows [path] both as written and to where its links lead,
@@ -197,7 +250,7 @@ private fun deleteEmptyFolder(dir: Path, root: Path, delete: (Path) -> Unit) {
 /** The real path of [dir] when it is a `system-images/<api>/<tag>/<abi>` folder of [sdkRoot], with no link after the SDK. */
 internal fun imageFolder(dir: Path, sdkRoot: Path): Path? {
     val parts = dir.toAbsolutePath().toList().takeLast(4)
-    val above = generateSequence(dir.toAbsolutePath()) { it.parent }.elementAtOrNull(4) ?: return null
+    val above = sdkOf(dir) ?: return null
     if (parts.first().name != "system-images" || !isSame(above, sdkRoot)) return null
     return runCatching {
         // Built again from the SDK's real path: it is only its own real path when no part of it is a link or "..".

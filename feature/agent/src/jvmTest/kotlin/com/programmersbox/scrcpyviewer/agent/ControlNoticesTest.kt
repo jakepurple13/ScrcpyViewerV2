@@ -78,6 +78,18 @@ class ControlNoticesTest {
     }
 
     @Test
+    fun emulatorsAtAllowDoNotKeepControlOfAPhone() = runTest {
+        val r = Recorder()
+        val (_, windows, _) = gate(ChangeMode.Ask, r, "a")
+        var settings = AgentSettings(enabled = true).allLevels(ChangeLevel.Allow)
+        val gate = PermissionGate({ settings }, windows, events = r)
+        gate.allowChange("claude-code", "a", "tap", null)
+        settings = settings.allLevels(ChangeLevel.Ask).withLevel(AgentSwitch.EmulatorsRun, ChangeLevel.Allow)
+        gate.allowChange("claude-code", "a", "tap", null)
+        assertEquals("end a claude-code ModeChanged", r.log[1])
+    }
+
+    @Test
     fun anAllowAnsweredAfterAccessTurnedOffGrantsNothing() = runTest {
         val r = Recorder()
         val (gate, _, ws) = gate(ChangeMode.Ask, r, "a")

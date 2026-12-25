@@ -78,6 +78,9 @@ class EmulatorDownloadsTest {
     /** What the check for running emulators answers, one after the other. The last answer stays. */
     private var running = listOf(false)
     private var checks = 0
+
+    /** Set while an Android version is being deleted. */
+    private var deletes: CompletableDeferred<Unit>? = null
     private val alive = MutableStateFlow(emptySet<String>())
 
     private fun isRunning(): Boolean = running[minOf(checks++, running.lastIndex)]
@@ -136,6 +139,7 @@ class EmulatorDownloadsTest {
         createAvd = { new, _ -> create(new) },
         startAvd = { avd, sdk, cold -> started += "${avd.id} ${sdk.root.name}" + if (cold) " cold" else "" },
         whileNoneStarts = ::refusingStarts,
+        awaitDeletes = { deletes?.await() },
         isRunning = { isRunning() },
         processAlive = alive,
         os = OpenPlatform.Mac,
@@ -183,6 +187,20 @@ class EmulatorDownloadsTest {
         assertEquals("A", done.avdId)
         downloads.settled(done.key)
         assertEquals(emptyList(), downloads.pending.value)
+    }
+
+    @Test
+    fun `an install waits until the versions being deleted are gone`() = runTest {
+        val downloads = downloads()
+        val gate = CompletableDeferred<Unit>().also { deletes = it }
+        downloads.add(new("A"), sdk, home)
+        runCurrent()
+        // It would look for the version, or move one in, while its folder is being emptied.
+        assertEquals(0, calls.size)
+        assertEquals(listOf<PendingState>(PendingState.Waiting), downloads.states())
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(image(36).dir, calls.single().target)
     }
 
     @Test
@@ -502,6 +520,7 @@ class EmulatorDownloadsTest {
             cleanSdk = { false },
             startAvd = { _, _, _ -> error("not reached") },
             whileNoneStarts = { it() },
+            awaitDeletes = {},
             isRunning = { false },
             processAlive = alive,
             createAvd = { new, _ ->
@@ -934,6 +953,7 @@ class EmulatorDownloadsTest {
             createAvd = { _, _ -> error("not reached") },
             startAvd = { avd, _, _ -> starts += avd.id },
             whileNoneStarts = { it() },
+            awaitDeletes = {},
             isRunning = { false },
             processAlive = alive,
             os = OpenPlatform.Mac,

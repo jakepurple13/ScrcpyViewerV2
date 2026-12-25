@@ -14,6 +14,7 @@ import com.programmersbox.scrcpyviewer.inspect.ScreenDumper
 import com.programmersbox.scrcpyviewer.inspect.UiAutomatorDumper
 import com.programmersbox.scrcpyviewer.database.RootProbe
 import com.programmersbox.scrcpyviewer.database.SuStyle
+import com.programmersbox.scrcpyviewer.emulator.EmulatorControl
 import com.programmersbox.scrcpyviewer.files.adbErrorLine
 import com.programmersbox.scrcpyviewer.files.pullArgs
 import com.programmersbox.scrcpyviewer.files.pushArgs
@@ -104,6 +105,8 @@ class PhoneDeps(
     val repros: com.programmersbox.scrcpyviewer.repro.auto.ReproSaves? = null,
     /** Plays macros for `play_macro`; null where macros can't play. */
     val macros: com.programmersbox.scrcpyviewer.actions.macros.MacroRunner? = null,
+    /** What the emulator tools do and list; null where there are none. */
+    val emulators: EmulatorControl? = null,
 ) {
     companion object {
         internal const val UNAVAILABLE = "Phone tools aren't available"
