@@ -875,7 +875,13 @@ class NewEmulatorDialogTest {
                 click(need("Android 16").boundsInRoot.center)
                 values = List(70) { frame(); height() }
             }
-            if (motion) assertGlides(from, values, "license row at $width") else assertSnaps(from, values, "license row at $width")
+            if (motion) {
+                assertGlides(from, values, "license row at $width")
+            } else {
+                // Two snaps where the new note wraps, which depends on the font: the note, then the license once it faded.
+                val heights = (listOf(from) + values).distinct()
+                assertTrue(from != values.last() && heights.size <= 3, "license row at $width: moved through $heights")
+            }
         }
         for (motion in listOf(true, false)) newDialog(versions, freeSpace = 9L shl 30, motion = motion) {
             need("Android 16").config[SemanticsActions.OnClick].action?.invoke()

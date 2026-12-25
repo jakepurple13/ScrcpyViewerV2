@@ -25,6 +25,7 @@ import com.programmersbox.scrcpyviewer.presets.PresetStore
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.DeviceOptionsStore
 import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
+import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.devices.DeviceSelection
@@ -114,7 +115,8 @@ class DownloadCompositionTest {
         val emulators = EmulatorsViewModel(
             launcher, settings, EmulatorEnvironment(env::get, tmp, { 1L }), downloads,
             RemoteImages(HttpClient(MockEngine { error("no network in tests") })), scope,
-            io = EmptyCoroutineContext, reveal = {}, freeSpace = { 1L shl 40 },
+            // The SDK above has the emulator's name on macOS and Linux; Windows would look for emulator.exe.
+            os = OpenPlatform.Mac, io = EmptyCoroutineContext, reveal = {}, freeSpace = { 1L shl 40 },
         )
         val presets = PresetStore(tmp.resolve("presets.json"), scope)
         val page = DevicesViewModel(
