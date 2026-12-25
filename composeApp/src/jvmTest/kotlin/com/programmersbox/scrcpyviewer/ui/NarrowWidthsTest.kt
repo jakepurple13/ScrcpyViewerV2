@@ -714,6 +714,36 @@ class NarrowWidthsTest {
         }
     }
 
+    // New emulator dialog (over the Devices screen): Create in its footer at every width.
+
+    @Test
+    fun `New emulator dialog - Create at every window width`() {
+        fun image(major: Int, tag: String) = com.programmersbox.scrcpyviewer.emulator.ApiLevel(major).let { api ->
+            com.programmersbox.scrcpyviewer.emulator.SystemImage(api, tag, tag, "x86_64", Paths.get("sdk", "system-images", api.folder, tag, "x86_64"))
+        }
+        val images = listOf(37, 36, 35, 34).map { image(it, "google_apis_playstore") }
+        for (window in windows) onEdt {
+            // Tall enough that More options isn't scrolled out of view, so it can be clicked.
+            val d = SceneDriver(ImageComposeScene(window, 900, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    Surface(Modifier.fillMaxSize()) {
+                        com.programmersbox.scrcpyviewer.ui.devices.emulators.NewEmulatorDialog(
+                            visible = true, images = images, names = emptySet(), onCreate = {}, onDismiss = {}, motion = false,
+                        )
+                    }
+                }
+            })
+            try {
+                d.frames(60)
+                check(d, "Create", window, "New emulator dialog at $window")
+                d.clickText("More options", window)
+                check(d, "Create", window, "New emulator dialog at $window, More options open")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Settings › Repro: the Keep the last choice beside the sidebar at every width.
 
     @Test

@@ -157,6 +157,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
 import com.programmersbox.scrcpyviewer.ui.common.openExternally
+import com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorEvent
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorsViewModel
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
@@ -538,16 +539,24 @@ fun App(
     // Held here, with the other screens' ViewModels, so the Emulators section's state survives tab switches.
     val emulatorsViewModel: EmulatorsViewModel = koinViewModel()
     val emulatorLauncher: EmulatorLauncher = koinInject()
-    // The launcher's results, from any screen: ready, didn't start (with its log), couldn't stop.
-    LaunchedEffect(emulatorLauncher) {
+    // The launcher's results, from any screen: ready, didn't start (with its log), couldn't stop, created (with Start).
+    LaunchedEffect(emulatorLauncher, emulatorsViewModel) {
         emulatorLauncher.notices.collect { notice ->
             val log = notice.logFile
+            val startAvdId = notice.startAvdId
+            val action = when {
+                log != null -> "Show log"
+                startAvdId != null -> "Start"
+                else -> null
+            }
             val result = snackbar.showSnackbar(
                 notice.text,
-                actionLabel = if (log != null) "Show log" else null,
-                duration = if (log != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                actionLabel = action,
+                duration = if (action != null) SnackbarDuration.Long else SnackbarDuration.Short,
             )
-            if (result == SnackbarResult.ActionPerformed && log != null) openExternally(log.toString())
+            if (result != SnackbarResult.ActionPerformed) return@collect
+            if (log != null) openExternally(log.toString())
+            else if (startAvdId != null) emulatorsViewModel.onEvent(EmulatorEvent.Start(startAvdId))
         }
     }
     // Recordings that end with no mirror window open for their device (closed window, app-wide view), and the user's

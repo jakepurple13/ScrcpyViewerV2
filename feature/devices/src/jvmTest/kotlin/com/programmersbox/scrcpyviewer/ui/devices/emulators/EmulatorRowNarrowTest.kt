@@ -176,6 +176,43 @@ class EmulatorRowNarrowTest {
     }
 
     @Test
+    fun `New, its dialog and the delete dialog fit every window width`() = onEdt {
+        for (window in listOf(360, 520, 700, 1000)) {
+            val image = testImage(36)
+            val state = avds.copy(
+                rows = listOf(row(avd("Pixel_9", "Pixel 9"))), expanded = true, images = listOf(image), deletableImages = mapOf("Pixel_9" to image),
+            )
+            val driver = SceneDriver(ImageComposeScene(window, 800, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    // The list pane of a wide window is no wider than this.
+                    Surface { Box(Modifier.width(minOf(window - 61, 460).dp)) { EmulatorSection(state, {}, {}, motion = false, now = { 10_000 }) } }
+                }
+            })
+            fun SceneDriver.assertInside(vararg labels: String) = labels.forEach {
+                val at = need(it).boundsInRoot
+                assertTrue(at.width > 0 && at.height > 0 && at.left >= 0 && at.right <= window, "$it at $at in $window")
+            }
+            try {
+                driver.frames(20)
+                driver.assertInside("New emulator", "Collapse")
+                driver.click("New emulator")
+                driver.frames(20)
+                driver.assertInside("Create", "Cancel", "Device", "Phone", "TV")
+                driver.click("Cancel")
+                driver.frames(20)
+                driver.click("More")
+                driver.frames(20)
+                driver.assertInside("Delete emulator…")
+                driver.click("Delete emulator…")
+                driver.frames(20)
+                driver.assertInside("Cancel", "Delete", "Also delete Android 16")
+            } finally {
+                driver.scene.close()
+            }
+        }
+    }
+
+    @Test
     fun `without motion the row restacks at once`() = onEdt {
         var width by mutableIntStateOf(360)
         val driver = SceneDriver(ImageComposeScene(500, 400, Density(1f)) {

@@ -61,6 +61,13 @@ import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorMenu
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorRow
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorsUiState
+import com.programmersbox.scrcpyviewer.emulator.ApiLevel
+import com.programmersbox.scrcpyviewer.emulator.SystemImage
+import com.programmersbox.scrcpyviewer.ui.devices.emulators.DeleteEmulatorDialog
+import com.programmersbox.scrcpyviewer.ui.devices.emulators.NewEmulatorDialog
+import androidx.compose.runtime.Composable
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.WipeDialog
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import java.nio.file.Files
@@ -355,7 +362,12 @@ class DevicesScreenshotTest {
         ),
         hiddenSerials = setOf("emulator-5556"),
         home = Paths.get(System.getProperty("user.home")),
+        images = listOf(37, 36, 35, 34, 33).map { image(it, "google_apis_playstore") } + image(34, "android-wear", "Wear OS 5"),
     )
+
+    private fun image(major: Int, tag: String, display: String = tag) = ApiLevel(major).let {
+        SystemImage(it, tag, display, "arm64-v8a", sdkRoot.resolve("system-images").resolve(it.folder).resolve(tag).resolve("arm64-v8a"))
+    }
 
     /** The running Pixel 9 shows in the connected rows with its Emulator tag; the booting one does not show yet. */
     private val withEmulators = state.copy(
@@ -455,7 +467,7 @@ class DevicesScreenshotTest {
     /** Popups do not render offscreen, so the More menu's items are drawn on a menu-like surface instead. */
     private fun renderEmulatorMenu(name: String, mode: ThemeMode, row: EmulatorRow, platform: OpenPlatform = OpenPlatform.Mac) {
         val out = outDir.resolve(name)
-        renderToPng(400, 360, out, settleMillis = 500) {
+        renderToPng(400, 430, out, settleMillis = 500) {
             ScrcpyViewerTheme(mode) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                     Surface(
@@ -493,6 +505,58 @@ class DevicesScreenshotTest {
         EmulatorRow(pixel9, AvdState.Failed("Emulator exited (code 1).", cold = false), null, EmulatorPrefs()),
         platform = OpenPlatform.Windows,
     )
+
+    @Test
+    fun `emulators no avds but Android versions`() = renderEmulators(
+        "emulators-light-no-avds-new.png", ThemeMode.Light, allStates.copy(rows = emptyList(), hiddenSerials = emptySet()),
+    )
+
+    @Test
+    fun `emulators row being deleted`() = renderEmulators(
+        "emulators-light-deleting.png", ThemeMode.Light,
+        allStates.copy(rows = listOf(emuRow(pixelTablet, AvdState.Stopped).copy(deleting = true), emuRow(pixel9, AvdState.Running("emulator-5554")))),
+    )
+
+    /** [dialog] over the Devices screen, at [width] x [height]. */
+    private fun renderEmulatorDialog(name: String, mode: ThemeMode, width: Int, height: Int, style: ThemeStyle = ThemeStyle.Material, dialog: @Composable () -> Unit) {
+        val out = outDir.resolve(name)
+        renderToPng(width, height, out, settleMillis = 1_000) {
+            ScrcpyViewerTheme(AppTheme(mode, style = style)) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    DevicesContent(
+                        withEmulators, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {},
+                        panes = screenshotPanes(460, false), emulators = allStates, motion = true, emulatorNow = { emulatorNow },
+                    )
+                    dialog()
+                }
+            }
+        }
+        assertTrue(Files.size(out) > 10_000, "$name should not be blank")
+    }
+
+    @Test
+    fun `emulators new dialog`() {
+        for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) for (width in listOf(360, 520, 1000)) {
+            renderEmulatorDialog("emulators-${mode.name.lowercase()}-new-$width.png", mode, width, 760) {
+                NewEmulatorDialog(true, allStates.images, setOf("Pixel 9"), onCreate = {}, onDismiss = {}, motion = true)
+            }
+        }
+        for (style in listOf(ThemeStyle.Glass, ThemeStyle.Soft, ThemeStyle.Retro)) {
+            renderEmulatorDialog("emulators-light-new-${style.name.lowercase()}.png", ThemeMode.Light, 520, 760, style) {
+                NewEmulatorDialog(true, allStates.images, setOf("Pixel 9"), onCreate = {}, onDismiss = {}, motion = true)
+            }
+        }
+    }
+
+    @Test
+    fun `emulators delete dialog`() {
+        val image = allStates.images.first { it.api.major == 35 }
+        for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) for (width in listOf(360, 1000)) {
+            renderEmulatorDialog("emulators-${mode.name.lowercase()}-delete-$width.png", mode, width, 600) {
+                DeleteEmulatorDialog(true, emuRow(pixelTablet, AvdState.Stopped), image, 3_328_599_654, onDelete = {}, onDismiss = {}, motion = true)
+            }
+        }
+    }
 
     private fun renderWipeDialog(name: String, mode: ThemeMode) {
         val out = outDir.resolve(name)

@@ -12,6 +12,7 @@ import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent.EmulatorStarted
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorRequests
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.Dispatchers
@@ -20,12 +21,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorOrigins
 import java.awt.Rectangle
 import java.util.concurrent.Executors
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -118,7 +121,15 @@ class EmulatorLauncherTest {
             if (info) DeviceInfo("sdk_gphone64_arm64", "16", 36) else null,
         )
 
-    private fun TestScope.launcher(wipeData: (suspend (Path) -> Unit)? = null) = EmulatorLauncher(
+    /** What the launcher measures: 3 GB for each folder that exists, unless a test says otherwise. */
+    private var sizeOf: (Path) -> Long? = { if (Files.isDirectory(it)) 3L shl 30 else null }
+
+    private fun TestScope.launcher(
+        wipeData: (suspend (Path) -> Unit)? = null,
+        deleteAvd: suspend (Avd, List<Path>) -> Unit = { avd, keep -> deleteAvdFiles(avd, keep) },
+        deleteImage: (SystemImage, Path, List<Path>) -> Unit = { image, root, keep -> deleteSystemImage(image, root, keep) },
+        ioContext: CoroutineContext = EmptyCoroutineContext,
+    ) = EmulatorLauncher(
         adb = adb,
         devices = devices,
         settings = settings,
@@ -132,6 +143,10 @@ class EmulatorLauncherTest {
         // The real deletion, on the test thread (temp folders only).
         wipeData = wipeData ?: { wipeAvdData(it) },
         telemetry = telemetry,
+        deleteAvd = deleteAvd,
+        deleteImage = deleteImage,
+        sizeOf = { sizeOf(it) },
+        ioContext = ioContext,
     ).also { runCurrent() }
 
     private fun TestScope.notices(launcher: EmulatorLauncher): List<EmulatorNotice> {
@@ -861,6 +876,370 @@ class EmulatorLauncherTest {
         launcher.start(pixel, sdk)
         runCurrent()
         assertTrue(launcher.stateOf(pixel.id) is AvdState.Booting)
+    }
+
+    private val sysdir34 = "system-images/android-34/google_apis/arm64-v8a/"
+    private val android14 = SystemImage(
+        ApiLevel(34), "google_apis", "Google APIs", "arm64-v8a",
+        sdkRoot.resolve("system-images").resolve("android-34").resolve("google_apis").resolve("arm64-v8a"),
+    )
+
+    /** [avd]'s folder and `.ini`, on the Android 14 image. */
+    private fun savedAvd(avd: Avd): Path {
+        val d = avdFolder(avd)
+        Files.writeString(d.resolve("config.ini"), "image.sysdir.1=$sysdir34\n")
+        Files.writeString(avd.ini, "path=$d\n")
+        return d
+    }
+
+    private fun installAndroid14() {
+        Files.createDirectories(android14.dir)
+        Files.writeString(android14.dir.resolve("system.img"), "img")
+        Files.writeString(android14.dir.resolve("source.properties"), "SystemImage.TagId=google_apis\n")
+    }
+
+    private suspend fun EmulatorLauncher.deletePixel(image: SystemImage? = null) = delete(pixel, image, sdkRoot, avdHome = dir)
+
+    @Test
+    fun `delete removes the emulator and says what it freed`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val d = savedAvd(pixel)
+        val other = savedAvd(tablet)
+        installAndroid14()
+        assertEquals(Result.success(3L shl 30), launcher.deletePixel())
+        assertFalse(exists(d) || exists(pixel.ini))
+        assertTrue(exists(other.resolve("userdata-qemu.img")) && exists(tablet.ini))
+        assertTrue(exists(android14.dir.resolve("system.img")), "the image was not asked for")
+        assertEquals(listOf("Deleted Pixel 9. Freed 3.0 GB."), notices.map { it.text })
+        assertEquals(emptySet(), launcher.deleting.value)
+    }
+
+    @Test
+    fun `delete takes the image only this emulator used`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        savedAvd(pixel)
+        installAndroid14()
+        assertEquals(Result.success(6L shl 30), launcher.launchDelete(pixel, android14, sdkRoot, dir).await())
+        assertFalse(exists(android14.dir))
+        assertEquals(listOf("Deleted Pixel 9. Freed 6.0 GB."), notices.map { it.text })
+    }
+
+    @Test
+    fun `an unknown size counts as nothing and leaves out what was freed`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        savedAvd(pixel)
+        installAndroid14()
+        sizeOf = { if (it.endsWith("arm64-v8a")) null else 1024 }
+        assertEquals(Result.success(1024L), launcher.deletePixel(android14))
+        assertEquals(listOf("Deleted Pixel 9."), notices.map { it.text })
+    }
+
+    @Test
+    fun `delete refuses while running or listed`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val d = savedAvd(pixel)
+        installAndroid14()
+        suspend fun refused(reason: String) {
+            val from = notices.size
+            assertTrue(launcher.deletePixel(android14).isFailure, reason)
+            assertEquals(listOf("Couldn't delete Pixel 9: $reason"), notices.drop(from).map { it.text })
+            assertTrue(exists(d.resolve("userdata-qemu.img")) && exists(pixel.ini), "nothing deleted ($reason)")
+            assertTrue(exists(android14.dir.resolve("system.img")), "the image is kept ($reason)")
+        }
+
+        // Ours, booting and then running.
+        launcher.start(pixel, sdk)
+        runCurrent()
+        refused("it's running.")
+        launcher.stop(pixel.id)
+        runCurrent()
+        bootPixel(launcher)
+        refused("it's running.")
+        // Stopping: the emulator is still listed.
+        adb.onKill = {}
+        launcher.stop(pixel.id, pixel.name)
+        runCurrent()
+        refused("it's still stopping.")
+        devices.value = emptyList()
+        runCurrent()
+        // Unlisted but still saving its snapshot: refused until the process exits.
+        refused("it's still stopping.")
+        starter.started.last().process.exit.complete(0)
+        runCurrent()
+
+        // Started elsewhere and matched by `emu avd name`.
+        adb.avdNames["emulator-5556"] = pixel.id
+        devices.value = listOf(emulator("emulator-5556"))
+        runCurrent()
+        refused("it's running.")
+        devices.value = emptyList()
+        runCurrent()
+
+        // Listed but not matched yet (offline, so not asked): the delete asks it.
+        adb.avdNames["emulator-5558"] = pixel.id
+        devices.value = listOf(emulator("emulator-5558", DeviceState.Offline, info = false))
+        runCurrent()
+        refused("it's running.")
+        // One that cannot say which AVD it runs refuses too.
+        devices.value = listOf(emulator("emulator-5560", DeviceState.Offline, info = false))
+        runCurrent()
+        refused("couldn't tell which AVD emulator-5560 runs.")
+
+        // Another AVD's emulator does not stop the delete.
+        adb.avdNames["emulator-5562"] = tablet.id
+        devices.value = listOf(emulator("emulator-5562", DeviceState.Offline, info = false))
+        runCurrent()
+        assertTrue(launcher.deletePixel().isSuccess)
+        assertFalse(exists(d))
+    }
+
+    @Test
+    fun `start and wipe are refused while deleting`() = runTest {
+        val hold = CompletableDeferred<Unit>()
+        val launcher = launcher(deleteAvd = { _, _ -> hold.await() })
+        val notices = notices(launcher)
+        val d = savedAvd(pixel)
+        val delete = async { launcher.deletePixel() }
+        runCurrent()
+        assertEquals(setOf(pixel.id), launcher.deleting.value)
+
+        launcher.start(pixel, sdk)
+        runCurrent()
+        assertTrue(starter.started.isEmpty())
+        assertTrue(launcher.wipe(pixel).isFailure)
+        assertTrue(launcher.deletePixel().isFailure)
+        assertTrue(exists(d.resolve("userdata-qemu.img")))
+        // Another AVD starts.
+        launcher.start(tablet, sdk)
+        runCurrent()
+        assertEquals(1, starter.started.size)
+
+        hold.complete(Unit)
+        assertTrue(delete.await().isSuccess)
+        assertEquals(emptySet(), launcher.deleting.value)
+        assertEquals(
+            listOf(
+                "Pixel 9 is being deleted.",
+                "Couldn't wipe Pixel 9: it's being deleted.",
+                "Couldn't delete Pixel 9: it's already being deleted.",
+                "Deleted Pixel 9. Freed 3.0 GB.",
+            ),
+            notices.map { it.text },
+        )
+    }
+
+    @Test
+    fun `delete is refused during a wipe`() = runTest {
+        val hold = CompletableDeferred<Unit>()
+        val launcher = launcher(wipeData = { hold.await() })
+        val notices = notices(launcher)
+        val d = savedAvd(pixel)
+        val wipe = async { launcher.wipe(pixel) }
+        runCurrent()
+        assertTrue(launcher.deletePixel().isFailure)
+        assertEquals("Couldn't delete Pixel 9: it's still being wiped.", notices.last().text)
+        assertTrue(exists(d))
+        hold.complete(Unit)
+        assertTrue(wipe.await().isSuccess)
+    }
+
+    @Test
+    fun `an avd that is already gone says so`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        installAndroid14()
+        assertTrue(launcher.deletePixel(android14).isFailure)
+        assertEquals(listOf("Couldn't delete Pixel 9: it's already gone."), notices.map { it.text })
+        assertTrue(exists(android14.dir.resolve("system.img")))
+        assertEquals(emptySet(), launcher.deleting.value)
+    }
+
+    @Test
+    fun `the image is checked again before it goes`() = runTest {
+        // Another emulator that uses it appears while this one is deleted, long after the dialog looked.
+        val launcher = launcher(deleteAvd = { avd, keep -> savedAvd(tablet); deleteAvdFiles(avd, keep) })
+        val notices = notices(launcher)
+        val d = savedAvd(pixel)
+        installAndroid14()
+        assertEquals(ImageUse.OnlyThis, imageUse(pixel.copy(sysdir = sysdir34), dir))
+        assertEquals(Result.success(3L shl 30), launcher.deletePixel(android14))
+        assertFalse(exists(d))
+        assertTrue(exists(android14.dir.resolve("system.img")))
+        assertEquals(listOf("Deleted Pixel 9. Android 14 was kept: another emulator uses it."), notices.map { it.text })
+    }
+
+    @Test
+    fun `a create of the same name during a delete does not lose its image unnoticed`() = runTest {
+        lateinit var launcher: EmulatorLauncher
+        lateinit var created: Deferred<Result<Avd>>
+        val new = NewAvd("Pixel 9 API 36", deviceProfiles.first(), android14)
+        // The id is free here, and the image not deleted yet.
+        launcher = launcher(deleteAvd = { avd, keep ->
+            deleteAvdFiles(avd, keep)
+            created = launcher.launchCreate(new, dir)
+            yield()
+        })
+        val notices = notices(launcher)
+        savedAvd(pixel)
+        installAndroid14()
+        assertTrue(launcher.deletePixel(android14).isSuccess)
+        assertTrue(created.await().isFailure)
+        assertEquals(emptyList(), readAvds(dir))
+        assertFalse(exists(android14.dir))
+        assertEquals("Couldn't create Pixel 9 API 36: Android 14 is no longer on this computer.", notices.last().text)
+    }
+
+    @Test
+    fun `an image nobody can vouch for is kept`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        savedAvd(pixel)
+        installAndroid14()
+        Files.writeString(dir.resolve("Broken.ini"), "path=${dir.resolve("nowhere")}\n")
+        assertTrue(launcher.deletePixel(android14).isSuccess)
+        assertTrue(exists(android14.dir.resolve("system.img")))
+        assertEquals(
+            listOf("Deleted Pixel 9. Android 14 was kept: couldn't tell if another emulator uses it."),
+            notices.map { it.text },
+        )
+    }
+
+    @Test
+    fun `an image that cannot be deleted does not undo the delete`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        savedAvd(pixel)
+        val outside = Files.createDirectories(dir.resolve("a/b/c/d"))
+        assertEquals(Result.success(3L shl 30), launcher.deletePixel(android14.copy(dir = outside)))
+        assertTrue(exists(outside))
+        assertEquals(
+            listOf("Deleted Pixel 9. Couldn't delete Android 14: it isn't an Android version of this SDK."),
+            notices.map { it.text },
+        )
+    }
+
+    @Test
+    fun `a half deleted image says what is left and where`() = runTest {
+        val launcher = launcher(
+            deleteImage = { image, root, keep ->
+                deleteSystemImage(image, root, keep) {
+                    if (it.endsWith("system.img")) throw java.io.IOException("system.img is in use") else Files.delete(it)
+                }
+            },
+        )
+        val notices = notices(launcher)
+        savedAvd(pixel)
+        installAndroid14()
+        assertEquals(Result.success(3L shl 30), launcher.deletePixel(android14))
+        assertFalse(exists(pixel.dir))
+        assertEquals(
+            listOf("Deleted Pixel 9. Android 14 wasn't fully removed: system.img is in use. What's left is in ${android14.dir}."),
+            notices.map { it.text },
+        )
+    }
+
+    @Test
+    fun `an emulator that starts while the size is measured is not deleted`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val d = savedAvd(pixel)
+        sizeOf = { Files.writeString(d.resolve(PID_LOCK), ProcessHandle.current().pid().toString()); 1024 }
+        assertTrue(launcher.deletePixel().isFailure)
+        assertEquals("Couldn't delete Pixel 9: it's running (hardware-qemu.ini.lock is held).", notices.last().text)
+        assertTrue(exists(d.resolve("userdata-qemu.img")) && exists(pixel.ini))
+    }
+
+    @Test
+    fun `a corrupt ini cannot delete the sdk or the avd home`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        installAndroid14()
+        val measured = mutableListOf<Path>()
+        sizeOf = { measured.add(it); 1024 }
+        for (folder in listOf(dir, sdkRoot, sdkRoot.resolve("system-images"))) {
+            Files.writeString(folder.resolve("config.ini"), "")
+            assertTrue(launcher.delete(pixel.copy(dir = folder, ini = pixel.ini), null, sdkRoot, dir).isFailure)
+            assertTrue("holds more than this emulator" in notices.last().text, notices.last().text)
+        }
+        assertEquals(emptyList(), measured, "a corrupt path could be the whole disk")
+        assertTrue(exists(android14.dir.resolve("system.img")))
+    }
+
+    @Test
+    fun `delete forgets the saved prefs`() = runTest {
+        val launcher = launcher()
+        settings.update {
+            it.copy(emulatorPrefs = mapOf(pixel.id to EmulatorPrefs(showWindow = true), tablet.id to EmulatorPrefs(showWindow = true)))
+        }
+        // A failed delete keeps them.
+        assertTrue(launcher.deletePixel().isFailure)
+        assertEquals(setOf(pixel.id, tablet.id), settings.settings.value.emulatorPrefs.keys)
+        savedAvd(pixel)
+        assertTrue(launcher.deletePixel().isSuccess)
+        assertEquals(setOf(tablet.id), settings.settings.value.emulatorPrefs.keys)
+    }
+
+    @Test
+    fun `delete forgets a failed start`() = runTest {
+        val launcher = launcher()
+        savedAvd(pixel)
+        launcher.start(pixel, sdk)
+        runCurrent()
+        starter.started.single().process.exit.complete(1)
+        runCurrent()
+        assertTrue(launcher.stateOf(pixel.id) is AvdState.Failed)
+        // A new emulator can get the same id, and would show the old failure.
+        assertTrue(launcher.deletePixel().isSuccess)
+        assertEquals(AvdState.Stopped, launcher.stateOf(pixel.id))
+    }
+
+    @Test
+    fun `creates of the same name at once each get their own files`() = runTest {
+        installAndroid14()
+        val home = dir.resolve("new-avds")
+        val launcher = launcher(ioContext = Dispatchers.IO)
+        val new = NewAvd("Pixel 9", deviceProfiles.first(), android14)
+        val results = withContext(Dispatchers.Default) { List(8) { launcher.launchCreate(new, home) }.awaitAll() }
+        assertEquals(8, results.map { it.getOrThrow().id }.toSet().size)
+        assertEquals(8, readAvds(home).size)
+    }
+
+    @Test
+    fun `create forgets an emulator with the same id that was deleted elsewhere`() = runTest {
+        installAndroid14()
+        val launcher = launcher()
+        val old = pixel.copy(id = "Pixel_9")
+        settings.update {
+            it.copy(emulatorPrefs = mapOf(old.id to EmulatorPrefs(showWindow = true), tablet.id to EmulatorPrefs(showWindow = true)))
+        }
+        launcher.start(old, sdk)
+        runCurrent()
+        starter.started.single().process.exit.complete(1)
+        runCurrent()
+        val new = NewAvd("Pixel 9", deviceProfiles.first(), android14)
+        // A create that fails forgets nothing.
+        assertTrue(launcher.create(new.copy(image = android14.copy(dir = dir.resolve("gone"))), dir.resolve("new-avds")).isFailure)
+        assertTrue(launcher.stateOf(old.id) is AvdState.Failed)
+        assertEquals(setOf(old.id, tablet.id), settings.settings.value.emulatorPrefs.keys)
+
+        assertEquals(old.id, launcher.create(new, dir.resolve("new-avds")).getOrThrow().id)
+        assertEquals(AvdState.Stopped, launcher.stateOf(old.id))
+        assertEquals(setOf(tablet.id), settings.settings.value.emulatorPrefs.keys)
+    }
+
+    @Test
+    fun `create refuses an android version that is gone`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val home = dir.resolve("new-avds")
+        // Never installed, as after a delete that took it while the dialog was open.
+        assertTrue(launcher.create(NewAvd("Pixel 9", deviceProfiles.first(), android14), home).isFailure)
+        assertEquals(listOf("Couldn't create Pixel 9: Android 14 is no longer on this computer."), notices.map { it.text })
+        assertFalse(Files.exists(home))
     }
 
     @Test
