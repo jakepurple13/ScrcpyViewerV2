@@ -72,7 +72,7 @@ fun DeleteEmulatorDialog(
             }
             DangerButtons(
                 "Delete", onConfirm = { close { onDelete(withImage) } }, onCancel = { close(onDismiss) },
-                modifier = Modifier.padding(top = 20.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
             )
         }
     }

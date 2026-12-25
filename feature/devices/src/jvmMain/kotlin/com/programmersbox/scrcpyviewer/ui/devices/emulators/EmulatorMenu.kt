@@ -5,6 +5,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
@@ -179,6 +180,6 @@ fun WipeDialog(
             "This erases apps, accounts and files on the emulator. It can't be undone.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        DangerButtons("Wipe data", onConfirm = { close(onConfirm) }, onCancel = { close(onDismiss) }, modifier = Modifier.padding(top = 8.dp))
+        DangerButtons("Wipe data", onConfirm = { close(onConfirm) }, onCancel = { close(onDismiss) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
     }
 }

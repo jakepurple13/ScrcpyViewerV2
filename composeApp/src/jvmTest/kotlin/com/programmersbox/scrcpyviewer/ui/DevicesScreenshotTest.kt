@@ -62,6 +62,8 @@ import com.programmersbox.scrcpyviewer.emulator.SdkLookup
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorMenu
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorRow
+import com.programmersbox.scrcpyviewer.ui.devices.emulators.AndroidVersionsDialog
+import com.programmersbox.scrcpyviewer.ui.devices.emulators.InstalledVersion
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorsUiState
 import com.programmersbox.scrcpyviewer.emulator.ApiLevel
 import com.programmersbox.scrcpyviewer.emulator.SystemImage
@@ -758,6 +760,28 @@ class DevicesScreenshotTest {
         for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) for (width in listOf(360, 1000)) {
             renderEmulatorDialog("emulators-${mode.name.lowercase()}-delete-$width.png", mode, width, 600) {
                 DeleteEmulatorDialog(true, emuRow(pixelTablet, AvdState.Stopped), image, 3_328_599_654, onDelete = {}, onDismiss = {}, motion = true)
+            }
+        }
+    }
+
+    /** The line under the rows while versions are unused, and the list behind its Review. */
+    @Test
+    fun `emulators unused versions`() {
+        val users = mapOf(36 to listOf("Pixel 9"), 35 to listOf("Pixel Tablet"), 34 to listOf("Television (1080p)", "heads_up_api34"))
+        val versions = allStates.images.map { image ->
+            val names = if (image.tag == "android-wear") listOf("Wear OS Large Round") else users[image.api.major].orEmpty()
+            InstalledVersion(image, names, 3_328_599_654)
+        }
+        val unused = versions.filter { it.users.isEmpty() }
+        val states = allStates.copy(rows = allStates.rows.filter { it.avd.id == pixelTablet.id }, versions = versions, unused = unused)
+        for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) {
+            val name = "emulators-${mode.name.lowercase()}-unused"
+            renderEmulators("$name-1000.png", mode, states, listWidthPx = 420, width = 1000)
+            render("$name-360.png", mode, withEmulators.copy(advanced = false, errors = emptyMap()), width = 360, emulators = states)
+            for (width in listOf(360, 1000)) {
+                renderEmulatorDialog("emulators-${mode.name.lowercase()}-versions-$width.png", mode, width, 640) {
+                    AndroidVersionsDialog(true, versions, unused, emptySet(), onDelete = {}, onDismiss = {}, motion = true)
+                }
             }
         }
     }

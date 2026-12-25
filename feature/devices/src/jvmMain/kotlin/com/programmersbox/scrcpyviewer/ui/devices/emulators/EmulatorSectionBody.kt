@@ -102,6 +102,7 @@ internal fun SectionBody(
     onEvent: (EmulatorEvent) -> Unit,
     onNew: () -> Unit,
     onChooseSdk: () -> Unit,
+    onReview: () -> Unit,
     motion: Boolean,
     now: () -> Long,
 ) {
@@ -120,6 +121,7 @@ internal fun SectionBody(
                 }
                 BodyKind.NoAvds -> {
                     NoEmulatorsCard(body, onNew, onChooseSdk, motion)
+                    UnusedVersionsNotice(state.unused, onReview, motion)
                     SdkLine(body, state.home, onChooseSdk)
                 }
                 BodyKind.Rows -> Column {
@@ -132,6 +134,7 @@ internal fun SectionBody(
                     AnimatedVisibility(body.problem != null, enter = growEnter(motion), exit = shrinkExit(motion)) {
                         Column(Modifier.padding(bottom = 6.dp)) { problem?.let { FolderCard(it, state.home, onChooseSdk, motion) } }
                     }
+                    UnusedVersionsNotice(state.unused, onReview, motion, Modifier.padding(bottom = 6.dp))
                     SdkLine(body, state.home, onChooseSdk)
                 }
             }

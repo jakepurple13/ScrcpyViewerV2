@@ -829,7 +829,7 @@ class EmulatorSectionTest {
 
     @Test
     fun `leaving rows keep their place, and one that comes back stays`() {
-        fun ids(entries: List<RowEntry>) = entries.joinToString { it.key.toString().take(1) + if (it.present) "" else "-" }
+        fun ids(entries: List<RowEntry<ListedRow>>) = entries.joinToString { it.key.toString().take(1) + if (it.present) "" else "-" }
         fun rows(vararg ids: String) = ids.map { ListedRow.Real(row(avd(it, it))) }
         val all = nextRowEntries(emptyList(), rows("a", "b", "c", "d"))
         val without = nextRowEntries(all, rows("c"))

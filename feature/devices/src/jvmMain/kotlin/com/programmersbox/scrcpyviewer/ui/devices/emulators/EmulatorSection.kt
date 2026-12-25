@@ -52,7 +52,8 @@ import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 /**
  * The Devices screen's collapsible Emulators section (placement A): a header with the emulator count, New and a fold chevron,
  * then one row per AVD and new emulator, and the SDK line, or a card that says what there is to do. A start that needs a
- * download asks first. [now] is the wall clock the boot timers read.
+ * download asks first. While an Android version is unused, a line under the rows offers to review them. [now] is the
+ * wall clock the boot timers read.
  */
 @Composable
 fun EmulatorSection(
@@ -93,6 +94,16 @@ fun EmulatorSection(
         onDismiss = { creating = false },
         motion = motion,
     )
+    var reviewing by remember { mutableStateOf(false) }
+    AndroidVersionsDialog(
+        visible = reviewing,
+        versions = state.versions,
+        unused = state.unused,
+        deleting = state.deletingVersions,
+        onDelete = { onEvent(EmulatorEvent.DeleteVersions(it)) },
+        onDismiss = { reviewing = false },
+        motion = motion,
+    )
     var startAsked by remember { mutableStateOf<StartRequest?>(null) }
     val latest by rememberUpdatedState(state)
     val send by rememberUpdatedState(onEvent)
@@ -118,7 +129,7 @@ fun EmulatorSection(
         val visible = remember { MutableTransitionState(expanded) }
         visible.targetState = expanded
         AnimatedVisibility(visible, enter = foldEnter(motion), exit = foldExit(motion)) {
-            SectionBody(state, rowEvents, onNew, onChooseSdk, motion, now)
+            SectionBody(state, rowEvents, onNew, onChooseSdk, onReview = { reviewing = true }, motion, now)
         }
     }
 }

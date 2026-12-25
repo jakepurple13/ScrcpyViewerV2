@@ -6,9 +6,9 @@ import androidx.compose.animation.core.rememberTransition
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -163,26 +163,33 @@ private fun Modifier.keepsFocus(active: () -> Boolean): Modifier {
         .focusTarget()
 }
 
-/** Cancel and an error-colored [label]. Focus starts on Cancel, so Enter there cancels. */
+/**
+ * [cancel] and an error-colored [label], on a line each when they don't fit on one. Focus starts on [cancel], so Enter
+ * there cancels.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun DangerButtons(label: String, onConfirm: () -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
+internal fun DangerButtons(
+    label: String,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+    cancel: String = "Cancel",
+    enabled: Boolean = true,
+) {
     val cancelFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
-    Row(
-        modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TextButton(onCancel, Modifier.focusRequester(cancelFocus)) { Text("Cancel") }
-        Button(
-            onConfirm,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.error,
-                contentColor = MaterialTheme.colorScheme.onError,
-            ),
-        ) { Text(label) }
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+        TextButton(onCancel, Modifier.focusRequester(cancelFocus)) { Text(cancel) }
+        Button(onConfirm, enabled = enabled, colors = dangerColors()) { Text(label) }
     }
 }
+
+@Composable
+internal fun dangerColors() = ButtonDefaults.buttonColors(
+    containerColor = MaterialTheme.colorScheme.error,
+    contentColor = MaterialTheme.colorScheme.onError,
+)
 
 /** Remembered outside of snapshot state, so composition can write it. */
 internal class Held<T>(var value: T)
