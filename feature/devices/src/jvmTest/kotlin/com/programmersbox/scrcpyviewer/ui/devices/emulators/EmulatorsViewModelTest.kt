@@ -6,6 +6,15 @@ import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.adb.ProcessResult
 import com.programmersbox.scrcpyviewer.emulator.Avd
+import com.programmersbox.scrcpyviewer.emulator.packages.accept
+import com.programmersbox.scrcpyviewer.emulator.packages.Revision
+import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
+import com.programmersbox.scrcpyviewer.emulator.packages.RemoteImages
+import com.programmersbox.scrcpyviewer.emulator.packages.License
+import com.programmersbox.scrcpyviewer.emulator.packages.InstallStep
+import com.programmersbox.scrcpyviewer.emulator.PendingState
+import com.programmersbox.scrcpyviewer.emulator.EmulatorDownloads
+import com.programmersbox.scrcpyviewer.emulator.ApiLevel
 import com.programmersbox.scrcpyviewer.emulator.AvdState
 import com.programmersbox.scrcpyviewer.emulator.BootStage
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
@@ -25,6 +34,8 @@ import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorRequests
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -45,6 +56,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Executors
@@ -54,6 +66,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class EmulatorsViewModelTest {
@@ -70,8 +83,48 @@ class EmulatorsViewModelTest {
     private val measured = mutableListOf<String>()
     private val hostAbi = hostAbis().first()
 
+    /** Downloads of the queue wait for this. */
+    private val installGate = CompletableDeferred<Unit>()
+
+    /** Set to hold the queue's creates after their files are written. */
+    private var createGate: CompletableDeferred<Unit>? = null
+    private val installs = mutableListOf<Path>()
+    private val cleaned = mutableListOf<Path>()
+    private val remoteImages = RemoteImages(HttpClient(MockEngine { error("no network in tests") }))
+    private val license = License("android-sdk-license", "Terms")
+    private var freeBytes = 100 * GB
+
     init {
         Files.createDirectories(home)
+    }
+
+    private fun TestScope.downloads(launcher: EmulatorLauncher) = EmulatorDownloads(
+        scope = backgroundScope,
+        installVersion = { _, _, target, onStep ->
+            installs.add(target)
+            onStep(InstallStep.Downloading(1, 2))
+            installGate.await()
+            putImage(target)
+        },
+        cleanSdk = { cleaned.add(it) },
+        createAvd = { new, avdHome -> launcher.create(new, avdHome, failureNotice = false).also { createGate?.await() } },
+        io = EmptyCoroutineContext,
+    )
+
+    private fun putImage(dir: Path) {
+        Files.createDirectories(dir)
+        Files.writeString(dir.resolve("system.img"), "img")
+        Files.writeString(dir.resolve("source.properties"), "SystemImage.TagId=google_apis\n")
+    }
+
+    private fun remote(api: Int, minEmulator: Revision? = null, size: Long = GB) = RemotePackage(
+        "system-images;android-$api;google_apis;$hostAbi", Revision(1), "An image", license,
+        "https://dl.google.com/$api.zip", size, "", minEmulator, "<remotePackage/>",
+    )
+
+    private fun download(api: Int, minEmulator: Revision? = null): SystemImage {
+        val dir = sdkRoot.resolve("system-images").resolve("android-$api").resolve("google_apis").resolve(hostAbi)
+        return SystemImage(ApiLevel(api), "google_apis", "google_apis", hostAbi, dir, remote(api, minEmulator))
     }
 
     private class FakeProcess : EmulatorProcess {
@@ -180,9 +233,13 @@ class EmulatorsViewModelTest {
         reveal: (Path) -> Unit = { error("no reveal expected") },
         fingerprintOf: (Path) -> Any? = ::avdFingerprint,
         scope: CoroutineScope = backgroundScope,
+        downloads: EmulatorDownloads = downloads(launcher),
+        versions: suspend () -> Result<List<RemotePackage>> = { Result.success(emptyList()) },
+        freeSpace: (Path) -> Long = { freeBytes },
     ) = EmulatorsViewModel(
-        launcher, settings, EmulatorEnvironment(env::get, home, sizeOf), scope, os = OpenPlatform.Linux, io = io,
-        reveal = reveal, fingerprintOf = fingerprintOf,
+        launcher, settings, EmulatorEnvironment(env::get, home, sizeOf), downloads, remoteImages, scope,
+        os = OpenPlatform.Linux, io = io, reveal = reveal, fingerprintOf = fingerprintOf, loadVersions = versions,
+        freeSpace = freeSpace,
     ).also {
         it.onEvent(EmulatorEvent.Reload)
         runCurrent()
@@ -402,9 +459,10 @@ class EmulatorsViewModelTest {
         avd("Pixel_9_API_36", "Pixel 9")
         // The first read's catalog step waits on a dispatcher that has not run yet.
         val io = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        val launcher = launcher()
         val vm = EmulatorsViewModel(
-            launcher(), settings, EmulatorEnvironment(env::get, home) { measured += it.fileName.toString(); 1L },
-            backgroundScope, os = OpenPlatform.Linux, io = io,
+            launcher, settings, EmulatorEnvironment(env::get, home) { measured += it.fileName.toString(); 1L },
+            downloads(launcher), remoteImages, backgroundScope, os = OpenPlatform.Linux, io = io,
         )
         vm.onEvent(EmulatorEvent.Reload)
         vm.onEvent(EmulatorEvent.Reload) // the screen opened: its read is pending
@@ -487,8 +545,8 @@ class EmulatorsViewModelTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { launcher.notices.toList(notices) }
         val vmScope = kotlinx.coroutines.CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job())
         val vm = EmulatorsViewModel(
-            launcher, settings, EmulatorEnvironment(env::get, home) { 1L }, vmScope, os = OpenPlatform.Linux,
-            io = UnconfinedTestDispatcher(testScheduler), reveal = {},
+            launcher, settings, EmulatorEnvironment(env::get, home) { 1L }, downloads(launcher), remoteImages, vmScope,
+            os = OpenPlatform.Linux, io = UnconfinedTestDispatcher(testScheduler), reveal = {},
         )
         vm.onEvent(EmulatorEvent.Reload)
         runCurrent()
@@ -802,4 +860,231 @@ class EmulatorsViewModelTest {
         runCurrent()
         assertFalse(hostAbi in measured)
     }
+
+    @Test
+    fun `opening the dialog loads the lists once`() = runTest {
+        sdk()
+        val here = installImage(34)
+        var loads = 0
+        val lists = CompletableDeferred<Result<List<RemotePackage>>>()
+        val vm = viewModel(versions = { loads++; lists.await() })
+        assertEquals(RemoteState.NotLoaded, vm.state.value.remote)
+        assertEquals(listOf(here), vm.state.value.offers)
+        vm.onEvent(EmulatorEvent.LoadVersions)
+        vm.onEvent(EmulatorEvent.LoadVersions)
+        runCurrent()
+        assertEquals(RemoteState.Loading, vm.state.value.remote)
+        lists.complete(Result.success(listOf(remote(37), remote(34), remote(33))))
+        runCurrent()
+        assertEquals(1, loads)
+        assertEquals(RemoteState.Loaded, vm.state.value.remote)
+        assertEquals(listOf(download(37), here, download(33)), vm.state.value.offers)
+        assertEquals(listOf(here), vm.state.value.images)
+        assertEquals(mapOf(license.id to license), vm.state.value.licensesToAccept)
+
+        // Opened again: nothing is loaded, but what may have changed is read again.
+        accept(license, sdkRoot)
+        freeBytes = 7 * GB
+        vm.onEvent(EmulatorEvent.LoadVersions)
+        runCurrent()
+        assertEquals(1, loads)
+        assertEquals(7 * GB, vm.state.value.freeSpace)
+        assertEquals(emptyMap(), vm.state.value.licensesToAccept)
+        assertEquals(RemoteState.Loaded, vm.state.value.remote)
+    }
+
+    @Test
+    fun `offline keeps the installed ones, and Retry loads`() = runTest {
+        sdk()
+        val here = installImage(34)
+        var answer = Result.failure<List<RemotePackage>>(IOException("offline"))
+        val vm = viewModel(versions = { answer })
+        vm.onEvent(EmulatorEvent.LoadVersions)
+        runCurrent()
+        assertEquals(RemoteState.Failed, vm.state.value.remote)
+        assertEquals(listOf(here), vm.state.value.offers)
+        answer = Result.success(listOf(remote(37)))
+        vm.onEvent(EmulatorEvent.LoadVersions)
+        runCurrent()
+        assertEquals(RemoteState.Loaded, vm.state.value.remote)
+        assertEquals(listOf(download(37), here), vm.state.value.offers)
+    }
+
+    @Test
+    fun `free space is the smaller of the SDK's disk and the AVD home's`() = runTest {
+        sdk()
+        // The AVD home isn't there yet: the nearest folder that is counts.
+        env["ANDROID_AVD_HOME"] = tmp.resolve("other").resolve("avd").toString()
+        val asked = mutableListOf<Path>()
+        val vm = viewModel(freeSpace = { asked.add(it); if (it == sdkRoot) 9 * GB else 5 * GB })
+        assertEquals(5 * GB, vm.state.value.freeSpace)
+        assertEquals(setOf(sdkRoot, tmp), asked.toSet())
+    }
+
+    @Test
+    fun `free space that can't be read is unknown`() = runTest {
+        sdk()
+        val vm = viewModel(freeSpace = { throw IOException("no") })
+        assertNull(vm.state.value.freeSpace)
+    }
+
+    @Test
+    fun `the emulator's version is read from the SDK`() = runTest {
+        sdk()
+        val vm = viewModel()
+        assertEquals(Revision(37, 3, 9), vm.state.value.emulatorVersion)
+        Files.writeString(sdkRoot.resolve("emulator").resolve("source.properties"), "Pkg.Revision=soon\n")
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        assertNull(vm.state.value.emulatorVersion)
+    }
+
+    @Test
+    fun `leftovers of the SDK are deleted once`() = runTest {
+        sdk()
+        val vm = viewModel()
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        assertEquals(listOf(sdkRoot), cleaned)
+    }
+
+    @Test
+    fun `Create with a download goes to the queue, without one straight to the launcher`() = runTest {
+        sdk()
+        val here = installImage(34)
+        val vm = viewModel()
+        vm.onEvent(EmulatorEvent.Create(newAvd(here, "Here")))
+        runCurrent()
+        assertEquals(listOf("Here"), vm.state.value.rows.map { it.avd.name })
+        assertEquals(emptyList(), vm.state.value.pending)
+
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37), "There")))
+        runCurrent()
+        assertEquals(listOf("There"), vm.state.value.pending.map { it.new.name })
+        assertEquals(PendingState.Downloading(1, 2), vm.state.value.pending.single().state)
+        assertEquals(listOf(download(37).dir), installs)
+    }
+
+    @Test
+    fun `Create is ignored for too old an emulator or too little space`() = runTest {
+        sdk()
+        val here = installImage(34)
+        val vm = viewModel()
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37, minEmulator = Revision(99)))))
+        runCurrent()
+        assertEquals(emptyList(), vm.state.value.pending)
+        freeBytes = 3 * GB
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37))))
+        vm.onEvent(EmulatorEvent.Create(newAvd(here)))
+        runCurrent()
+        assertEquals(emptyList(), vm.state.value.pending)
+        assertEquals(emptyList(), vm.state.value.rows)
+    }
+
+    @Test
+    fun `pending names count as taken, failed ones too`() = runTest {
+        sdk()
+        avd("Zebra", "Zebra")
+        installGate.completeExceptionally(IOException("broken"))
+        val vm = viewModel()
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37), "Failing")))
+        runCurrent()
+        assertIs<PendingState.Failed>(vm.state.value.pending.single().state)
+        assertEquals(setOf("Zebra", "Failing"), vm.state.value.takenNames)
+    }
+
+    @Test
+    fun `cancel and retry go to the queue`() = runTest {
+        sdk()
+        installGate.completeExceptionally(IOException("broken"))
+        val vm = viewModel()
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37))))
+        runCurrent()
+        val key = vm.state.value.pending.single().key
+        vm.onEvent(EmulatorEvent.RetryPending(key))
+        runCurrent()
+        assertEquals(2, installs.size)
+        vm.onEvent(EmulatorEvent.CancelPending(key))
+        runCurrent()
+        assertEquals(emptyList(), vm.state.value.pending)
+    }
+
+    @Test
+    fun `an image a pending emulator needs isn't deletable`() = runTest {
+        sdk()
+        val image = installImage(34)
+        avd("Old", "Old", api = 34, abi = hostAbi)
+        createGate = CompletableDeferred()
+        installGate.completeExceptionally(IOException("broken"))
+        // Waits as failed, on the version that is installed by the time it is retried.
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        assertEquals(setOf("Old"), vm.state.value.deletableImages.keys)
+        vm.onEvent(EmulatorEvent.Create(newAvd(image.copy(download = remote(34)), "Waiting")))
+        runCurrent()
+        assertEquals(emptyMap(), vm.state.value.deletableImages)
+        vm.onEvent(EmulatorEvent.Delete("Old", withImage = true))
+        runCurrent()
+        assertTrue(Files.exists(image.dir.resolve("system.img")), "kept for the pending one")
+        assertEquals(1, notices.size)
+    }
+
+    @Test
+    fun `a finished one is listed once`() = runTest {
+        sdk()
+        val gate = CompletableDeferred<Unit>().also { createGate = it }
+        val downloads = downloads(launcher())
+        val vm = viewModel(downloads = downloads)
+        vm.onEvent(EmulatorEvent.LoadVersions)
+        val seen = mutableListOf<EmulatorsUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { seen += it } }
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37))))
+        runCurrent()
+        val key = vm.state.value.pending.single().key
+        val from = seen.lastIndex
+        installGate.complete(Unit)
+        runCurrent()
+        // The files are written but the queue hasn't said so yet, and the catalog is read just then.
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        assertEquals(emptyList(), vm.state.value.rows)
+        assertEquals(PendingState.Creating, vm.state.value.pending.single().state)
+        assertNull(vm.state.value.offers.single { it.api.major == 37 }.download, "installed now")
+        gate.complete(Unit)
+        runCurrent()
+
+        for (state in seen.drop(from)) {
+            assertEquals(1, state.rows.size + state.pending.size, "$state")
+        }
+        assertEquals(listOf("Pixel_9"), vm.state.value.rows.map { it.avd.id })
+        assertEquals(mapOf("Pixel_9" to key), vm.state.value.rowKeys)
+        assertEquals(emptyList(), downloads.pending.value, "settled")
+    }
+
+    @Test
+    fun `Start works before the catalog lists a queued one`() = runTest {
+        sdk()
+        installGate.complete(Unit)
+        val disk = HeldDispatcher()
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher, io = disk)
+        disk.release()
+        runCurrent()
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37))))
+        runCurrent()
+        assertTrue(vm.state.value.rows.isEmpty())
+        vm.onEvent(EmulatorEvent.Start(notices.single().startAvdId!!))
+        runCurrent()
+        disk.release()
+        runCurrent()
+        disk.release()
+        runCurrent()
+        assertEquals(listOf("-avd", "Pixel_9"), starter.commands.single().subList(1, 3))
+    }
 }
+
+private const val GB = 1024L * 1024 * 1024

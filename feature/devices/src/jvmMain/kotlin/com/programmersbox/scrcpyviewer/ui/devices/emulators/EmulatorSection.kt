@@ -50,7 +50,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.emulator.SdkLookup
@@ -75,12 +74,11 @@ fun EmulatorSection(
     now: () -> Long = System::currentTimeMillis,
 ) {
     val found = state.sdk is SdkLookup.Found
-    val canCreate = remember(state.images) { canCreateFrom(state.images) }
     var creating by remember { mutableStateOf(false) }
     NewEmulatorDialog(
         visible = creating,
         images = state.images,
-        names = remember(state.rows) { state.rows.mapTo(mutableSetOf()) { it.avd.name } },
+        names = state.takenNames,
         onCreate = {
             creating = false
             onEvent(EmulatorEvent.Create(it))
@@ -96,15 +94,14 @@ fun EmulatorSection(
             expanded = state.expanded,
             onToggle = { onEvent(EmulatorEvent.SetExpanded(!state.expanded)) },
             onNew = { creating = true },
-            // Said only once the SDK has been read.
-            newOff = "No Android versions on this computer yet".takeIf { state.sdk != null && !canCreate },
-            newEnabled = canCreate,
+            // Any version can be downloaded, so the SDK is all it takes.
+            newEnabled = found,
             motion = motion,
         )
         val visible = remember { MutableTransitionState(state.expanded) }
         visible.targetState = state.expanded
         AnimatedVisibility(visible, enter = foldEnter(motion), exit = foldExit(motion)) {
-            SectionBody(state, canCreate, onEvent, onNew = { creating = true }, onChooseSdk, motion, now)
+            SectionBody(state, onEvent, onNew = { creating = true }, onChooseSdk, motion, now)
         }
     }
 }
@@ -116,7 +113,6 @@ private fun SectionHeader(
     expanded: Boolean,
     onToggle: () -> Unit,
     onNew: () -> Unit,
-    newOff: String?,
     newEnabled: Boolean,
     motion: Boolean,
 ) {
@@ -128,21 +124,16 @@ private fun SectionHeader(
         Text("Emulators", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         CountPill(count, motion)
         Spacer(Modifier.weight(1f))
-        Tooltip(newOff) {
-            FilledTonalButton(
-                onClick = onNew,
-                enabled = newEnabled,
-                // As tall as the chevron, so the header keeps its height.
-                modifier = Modifier.height(28.dp).semantics {
-                    contentDescription = "New emulator"
-                    newOff?.let { stateDescription = it }
-                },
-                contentPadding = PaddingValues(start = 8.dp, end = 12.dp),
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("New", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-            }
+        FilledTonalButton(
+            onClick = onNew,
+            enabled = newEnabled,
+            // As tall as the chevron, so the header keeps its height.
+            modifier = Modifier.height(28.dp).semantics { contentDescription = "New emulator" },
+            contentPadding = PaddingValues(start = 8.dp, end = 12.dp),
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("New", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
         }
         val label = if (expanded) "Collapse" else "Expand"
         val angle by animateFloatAsState(chevronAngle(expanded), chevronSpec(motion), label = "emulators chevron")
@@ -185,7 +176,6 @@ private fun bodyKind(state: EmulatorsUiState): BodyKind = when (state.sdk) {
 @Composable
 private fun SectionBody(
     state: EmulatorsUiState,
-    canCreate: Boolean,
     onEvent: (EmulatorEvent) -> Unit,
     onNew: () -> Unit,
     onChooseSdk: () -> Unit,
@@ -216,15 +206,10 @@ private fun SectionBody(
                     button = "Choose SDK folder", icon = Icons.Filled.Folder, onClick = onChooseSdk,
                 )
                 BodyKind.NoAvds -> {
-                    if (canCreate) EmptyCard(
+                    EmptyCard(
                         title = "No emulators yet",
                         body = "Create a virtual phone, tablet, watch or TV to use without a real device.",
                         button = "New emulator", icon = Icons.Filled.Add, onClick = onNew,
-                    ) else Text(
-                        "No emulators yet. Create one in Android Studio's Device Manager.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp),
                     )
                     (sdk as? SdkLookup.Found)?.let { SdkLine(it, state.home, onChooseSdk) }
                 }

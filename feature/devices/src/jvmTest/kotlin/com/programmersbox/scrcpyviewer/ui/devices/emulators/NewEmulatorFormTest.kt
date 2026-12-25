@@ -4,6 +4,9 @@ import com.programmersbox.scrcpyviewer.emulator.ApiLevel
 import com.programmersbox.scrcpyviewer.emulator.AvdKind
 import com.programmersbox.scrcpyviewer.emulator.SystemImage
 import com.programmersbox.scrcpyviewer.emulator.deviceProfiles
+import com.programmersbox.scrcpyviewer.emulator.packages.License
+import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
+import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -75,14 +78,6 @@ class NewEmulatorFormTest {
         assertEquals(device("wearos_large_round"), watch.device)
         assertEquals(wear(34), watch.image)
         assertEquals("Large round watch Wear OS 5", watch.name)
-    }
-
-    @Test
-    fun `there is something to create only when a kind has a version`() {
-        val pages16k = image(ApiLevel(36), "google_apis_playstore_ps16k")
-        assertFalse(canCreateFrom(emptyList()))
-        assertFalse(canCreateFrom(listOf(pages16k)))
-        for (image in listOf(play(36), apis(36), plain(36), wear(34), tv(34))) assertTrue(canCreateFrom(listOf(pages16k, image)), image.tag)
     }
 
     @Test
@@ -161,4 +156,109 @@ class NewEmulatorFormTest {
         assertEquals("Give it a name.", form.withName("  ").nameError(names))
         assertEquals("You already have an emulator with this name.", form.withName(" work PHONE ").nameError(names))
     }
+
+    private fun SystemImage.download(size: Long = 2 * GB, minEmulator: Revision? = null) = copy(
+        download = RemotePackage(
+            "system-images;${api.folder};$tag;$abi", Revision(1), "An image", License("android-sdk-license", "Terms"),
+            "https://dl.google.com/image.zip", size, "", minEmulator, "",
+        ),
+    )
+
+    private val installed = Revision(36, 1)
+
+    @Test
+    fun `it opens on the newest version, on this computer or not`() {
+        val offers = listOf(play(37).download(), play(34))
+        assertEquals(offers[0], newEmulatorForm(offers, emptySet()).image)
+    }
+
+    @Test
+    fun `a newer emulator is needed only for a download that asks for one`() {
+        fun needs(min: Revision?, have: Revision?) = needsNewerEmulator(play(37).download(minEmulator = min), have)
+        assertEquals(Revision(36, 5), needs(Revision(36, 5), installed))
+        assertNull(needs(Revision(36, 1), installed))
+        assertNull(needs(Revision(35, 9), installed))
+        assertNull(needs(null, installed))
+        assertNull(needs(Revision(99), null), "a version that can't be read blocks nothing")
+        assertNull(needsNewerEmulator(play(37), installed))
+    }
+
+    @Test
+    fun `a version this emulator is too old for can't be picked`() {
+        val tooNew = play(37).download(minEmulator = Revision(36, 5))
+        val offers = listOf(tooNew, play(36).download(), play(34))
+        val form = newEmulatorForm(offers, emptySet(), installed)
+        assertEquals(offers[1], form.image, "the newest one that can is picked")
+        assertEquals(offers, form.choices(offers), "it stays in the list")
+        assertEquals(form, form.withImage(tooNew, emptySet()))
+        val apis = offers + apis(34)
+        val back = form.withPlayStore(false, apis, emptySet()).withPlayStore(true, apis, emptySet())
+        assertEquals(offers[2], back.image)
+    }
+
+    @Test
+    fun `with only versions this emulator is too old for there is no image`() {
+        val offers = listOf(play(37).download(minEmulator = Revision(36, 5)))
+        val form = newEmulatorForm(offers, emptySet(), installed)
+        assertNull(form.image)
+        assertTrue(form.playStore)
+        assertNull(form.withKind(AvdKind.Tablet, offers, emptySet()).image)
+    }
+
+    @Test
+    fun `too little space`() {
+        fun problem(image: SystemImage, free: Long) = createProblem(newEmulatorForm(listOf(image), emptySet()), free)
+        // 3 times 1.5 GB and 4 GB is 8.5 GB.
+        val download = play(37).download(size = 3 * GB / 2)
+        assertEquals("Needs about 9 GB free. This computer has 4.1 GB.", problem(download, (4.1 * GB).toLong()))
+        assertNull(problem(download, 17 * GB / 2))
+        assertEquals("Needs about 4 GB free. This computer has 3.0 GB.", problem(play(37), 3 * GB), "installed ones too")
+        assertNull(problem(play(37), 4 * GB))
+    }
+
+    @Test
+    fun `space that can't be read doesn't block`() {
+        assertNull(createProblem(newEmulatorForm(listOf(play(37).download()), emptySet()), null))
+        assertNull(createProblem(newEmulatorForm(emptyList(), emptySet()), 0))
+    }
+
+    @Test
+    fun `an untouched form moves to the newest version when the lists arrive`() {
+        val here = listOf(apis(34))
+        val form = newEmulatorForm(here, emptySet())
+        val all = listOf(play(37).download(), apis(37).download(), apis(34))
+        val loaded = form.refreshed(all, emptySet(), installed)
+        assertEquals(all[0], loaded.image)
+        assertTrue(loaded.playStore)
+        assertEquals("Pixel 9 Android 17", loaded.name)
+        assertEquals(4096, loaded.memoryMb)
+
+        val named = form.withName("Work").copy(storageGb = 16).refreshed(all, emptySet(), installed)
+        assertEquals("Work", named.name)
+        assertEquals(16, named.storageGb)
+        assertEquals(all[0], named.image)
+        assertEquals("", form.withName("").refreshed(all, emptySet(), installed).name, "a cleared name stays")
+    }
+
+    @Test
+    fun `versions that load while the dialog is open keep the user's choice`() {
+        val here = listOf(play(34), apis(34), wear(34))
+        val form = newEmulatorForm(here, emptySet())
+        val all = listOf(play(37).download(), apis(37).download(), wear(36).download()) + here
+        fun loaded(touched: NewEmulatorForm) = touched.refreshed(all, emptySet(), installed)
+
+        assertEquals(play(34), loaded(form.withImage(play(34), emptySet())).image)
+        assertEquals(play(34), loaded(form.withDevice(device("pixel_8a"), emptySet())).image)
+        assertEquals(wear(34), loaded(form.withKind(AvdKind.Watch, here, emptySet())).image)
+        assertEquals(apis(34), loaded(form.withPlayStore(false, here, emptySet())).image)
+    }
+
+    @Test
+    fun `a chosen download that gets installed stays chosen`() {
+        val offers = listOf(play(37).download(), play(36).download())
+        val form = newEmulatorForm(offers, emptySet()).withImage(offers[1], emptySet())
+        assertEquals(play(36), form.refreshed(listOf(offers[0], play(36)), emptySet(), installed).image)
+    }
 }
+
+private const val GB = 1024L * 1024 * 1024

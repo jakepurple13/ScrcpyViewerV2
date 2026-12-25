@@ -27,6 +27,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.emulator.deviceProfiles
+import com.programmersbox.scrcpyviewer.emulator.PendingState
+import com.programmersbox.scrcpyviewer.emulator.PendingEmulator
+import com.programmersbox.scrcpyviewer.emulator.NewAvd
 import com.programmersbox.scrcpyviewer.emulator.AndroidSdk
 import com.programmersbox.scrcpyviewer.emulator.Avd
 import com.programmersbox.scrcpyviewer.emulator.AvdKind
@@ -606,28 +610,29 @@ class EmulatorSectionTest {
     }
 
     @Test
-    fun `New is off with no installed Android version`() = onEdt {
-        withSection(ui(row(pixel))) {
-            val new = need("New emulator")
-            assertTrue(new.off)
-            assertEquals("No Android versions on this computer yet", new.config.getOrNull(SemanticsProperties.StateDescription))
-            click("New emulator")
-            frames(20)
-            assertEquals(null, node("Create"))
-            assertEquals(emptyList(), events)
-            section = section.copy(images = images)
-            frames(5)
-            assertFalse(need("New emulator").off)
+    fun `New is on with no installed version`() = onEdt {
+        for (installed in listOf(emptyList(), listOf(testImage(36, "google_apis_playstore_ps16k")))) {
+            withSection(ui(row(pixel)).copy(images = installed)) {
+                assertFalse(need("New emulator").off)
+                click("New emulator")
+                frames(40)
+                assertNotNull(node("Create"), "the dialog is open")
+            }
+            withSection(ui().copy(images = installed)) {
+                assertNotNull(node("No emulators yet"))
+                assertNotNull(node("Create a virtual phone, tablet, watch or TV to use without a real device."))
+            }
         }
     }
 
     @Test
-    fun `New is off when no installed version fits any kind`() = onEdt {
-        val pages16k = listOf(testImage(36, "google_apis_playstore_ps16k"))
-        withSection(ui(row(pixel)).copy(images = pages16k)) { assertTrue(need("New emulator").off) }
-        withSection(ui().copy(images = pages16k)) {
-            assertTrue(need("New emulator").off)
-            assertNotNull(node("No emulators yet. Create one in Android Studio's Device Manager."), "the card has no button either")
+    fun `names of pending emulators are taken in the dialog`() = onEdt {
+        val pending = PendingEmulator(1, NewAvd("Pixel 9 Android 16", deviceProfiles.first(), images[0]), PendingState.Waiting)
+        withSection(ui(row(pixel)).copy(images = images, pending = listOf(pending))) {
+            click("New emulator")
+            frames(40)
+            click("Create")
+            assertEquals("Pixel 9 Android 16 (2)", events.filterIsInstance<EmulatorEvent.Create>().single().new.name)
         }
     }
 
@@ -665,7 +670,6 @@ class EmulatorSectionTest {
             frames(40)
             assertNotNull(node("Create"))
         }
-        withSection(ui()) { assertNotNull(node("No emulators yet. Create one in Android Studio's Device Manager.")) }
     }
 
     @Test

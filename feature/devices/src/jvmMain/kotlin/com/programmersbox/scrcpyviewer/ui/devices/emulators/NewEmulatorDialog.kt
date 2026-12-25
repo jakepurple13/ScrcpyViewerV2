@@ -93,9 +93,7 @@ private class NewEmulatorState(private var images: List<SystemImage>, private va
         if (images == this.images && names == this.names) return
         this.images = images
         this.names = names
-        val next = form.withPlayStore(form.playStore, images, names)
-        // A name the user just cleared stays empty.
-        form = if (form.name.isBlank()) next.copy(name = form.name) else next
+        form = form.refreshed(images, names)
     }
 }
 
