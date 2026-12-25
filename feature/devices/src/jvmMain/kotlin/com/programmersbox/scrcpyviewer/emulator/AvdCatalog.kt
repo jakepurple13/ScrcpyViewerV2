@@ -48,7 +48,10 @@ internal fun avdKind(config: Map<String, String>): AvdKind {
     val tag = config["tag.id"].orEmpty().lowercase()
     if ("wear" in tag) return AvdKind.Watch
     if ("tv" in tag) return AvdKind.Tv
-    if ("tablet" in config["hw.device.name"].orEmpty().lowercase()) return AvdKind.Tablet
+    val device = config["hw.device.name"].orEmpty().lowercase()
+    if ("tablet" in device) return AvdKind.Tablet
+    // Unfolded, a foldable is as wide as a tablet.
+    if ("fold" in device) return AvdKind.Phone
     val w = config["hw.lcd.width"]?.toIntOrNull()
     val h = config["hw.lcd.height"]?.toIntOrNull()
     val density = config["hw.lcd.density"]?.toIntOrNull()

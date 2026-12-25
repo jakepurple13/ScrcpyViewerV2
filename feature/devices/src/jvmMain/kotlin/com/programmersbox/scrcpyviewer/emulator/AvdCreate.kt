@@ -20,11 +20,14 @@ private val windowsDeviceNames =
     setOf("con", "prn", "aux", "nul") + (1..9).flatMap { listOf("com$it", "lpt$it") }
 
 private val unsafeIdChars = Regex("""[^A-Za-z0-9._-]+""")
+
+/** File names stop at 255 characters, and the emulator adds its own endings to the id. */
+private const val MAX_ID_LENGTH = 64
 private val lineBreaks = Regex("""[\r\n]+""")
 
 /** A file name for [name] that every OS and `emulator -avd` accept, and that no [taken] id has, ignoring case. */
 internal fun avdIdFor(name: String, taken: Set<String>): String {
-    var base = name.replace(unsafeIdChars, "_").trim('_', '.', '-').ifEmpty { "Emulator" }
+    var base = name.replace(unsafeIdChars, "_").trim('_', '.', '-').take(MAX_ID_LENGTH).trimEnd('_', '.', '-').ifEmpty { "Emulator" }
     // "nul.backup" is as reserved as "nul", and a suffix after the dot would not change that.
     if (base.substringBefore('.').lowercase() in windowsDeviceNames) base = base.replace('.', '_')
     val used = taken.mapTo(mutableSetOf()) { it.lowercase() }

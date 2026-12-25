@@ -39,6 +39,20 @@ class AvdCreateTest {
     }
 
     @Test
+    fun `a very long name still gets a usable id`() {
+        val name = "x".repeat(300)
+        val created = createAvd(new(name), home)
+        assertEquals("x".repeat(64), created.id)
+        assertEquals(name, created.name)
+    }
+
+    @Test
+    fun `a created emulator keeps its device's kind`() {
+        deviceProfiles.filter { it.kind == AvdKind.Phone || it.kind == AvdKind.Tablet }
+            .forEach { assertEquals(it.kind, createAvd(new(it.id, it.id), home).kind, it.id) }
+    }
+
+    @Test
     fun `a created avd reads back through readAvds`() {
         val image = image("android-36.1", "google_apis_playstore")
         val created = createAvd(new("テスト", "pixel_tablet", image), home, cores = 8)
