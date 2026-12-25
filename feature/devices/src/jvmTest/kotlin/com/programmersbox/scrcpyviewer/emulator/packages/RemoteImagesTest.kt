@@ -32,7 +32,8 @@ class RemoteImagesTest {
     private fun images(answer: suspend MockRequestHandleScope.(name: String) -> HttpResponseData): RemoteImages {
         val engine = MockEngine { request ->
             asked += request
-            answer(request.url.toString().substringAfter("/sys-img/").substringBefore('/'))
+            val url = request.url.toString()
+            answer(if ("/sys-img/" in url) url.substringAfter("/sys-img/").substringBefore('/') else TOOLS_LIST)
         }
         return RemoteImages(HttpClient(engine), OpenPlatform.Mac) { now }
     }
@@ -40,13 +41,14 @@ class RemoteImagesTest {
     private fun MockRequestHandleScope.list(name: String) = respond(sdkList(name))
 
     @Test
-    fun `the five lists are loaded and kept`() = runBlocking {
+    fun `the six lists are loaded and kept`() = runBlocking {
         val images = images { list(it) }
         val packages = images.load().getOrThrow()
         for (name in sdkListNames) assertTrue(packages.any { it.url.startsWith(sdkListUrl(name)) }, name)
+        assertTrue(packages.map { it.path }.containsAll(listOf(EMULATOR, PLATFORM_TOOLS)))
         assertEquals(packages, images.load().getOrThrow())
         assertEquals(
-            sdkListNames.map { "${sdkListUrl(it)}sys-img2-4.xml" }.sorted(),
+            (sdkListNames.map { "${sdkListUrl(it)}sys-img2-4.xml" } + "$TOOLS_LIST_URL$TOOLS_LIST.xml").sorted(),
             asked.map { it.url.toString() }.sorted(),
         )
         assertTrue(asked.all { it.method == HttpMethod.Get })
@@ -60,15 +62,15 @@ class RemoteImagesTest {
         images.load()
         now += day - 1
         images.load()
-        assertEquals(5, asked.size)
+        assertEquals(6, asked.size)
         now += 1
         assertTrue(images.load().isSuccess)
-        assertEquals(10, asked.size)
+        assertEquals(12, asked.size)
         images.load()
-        assertEquals(10, asked.size, "a day from then")
+        assertEquals(12, asked.size, "a day from then")
         now -= 1
         images.load()
-        assertEquals(15, asked.size, "the clock was set back")
+        assertEquals(18, asked.size, "the clock was set back")
     }
 
     @Test
@@ -84,7 +86,7 @@ class RemoteImagesTest {
         first.cancelAndJoin()
         gate.complete(Unit)
         assertTrue(rest.awaitAll().all { it.isSuccess })
-        assertEquals(5, asked.size)
+        assertEquals(6, asked.size)
     }
 
     @Test
@@ -105,6 +107,14 @@ class RemoteImagesTest {
             assertTrue(packages.isNotEmpty())
             assertTrue(packages.none { it.url.startsWith(sdkListUrl("android-tv")) })
             assertTrue(images { respond("", gone) }.load().isFailure)
+        }
+    }
+
+    @Test
+    fun `no tools list fails the load, even when Google says it is gone`() = runBlocking {
+        for (status in listOf(HttpStatusCode.NotFound, HttpStatusCode.Gone, HttpStatusCode.ServiceUnavailable)) {
+            val images = images { if (it == TOOLS_LIST) respond("", status) else list(it) }
+            assertTrue(images.load().isFailure, "$status")
         }
     }
 

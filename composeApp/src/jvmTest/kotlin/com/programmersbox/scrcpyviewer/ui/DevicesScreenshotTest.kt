@@ -54,7 +54,9 @@ import com.programmersbox.scrcpyviewer.ui.devices.info.Load
 import com.programmersbox.scrcpyviewer.emulator.AndroidSdk
 import com.programmersbox.scrcpyviewer.emulator.Avd
 import com.programmersbox.scrcpyviewer.emulator.AvdKind
+import com.programmersbox.scrcpyviewer.emulator.AccelProblem
 import com.programmersbox.scrcpyviewer.emulator.AvdState
+import com.programmersbox.scrcpyviewer.emulator.TurnOnStatus
 import com.programmersbox.scrcpyviewer.emulator.BootStage
 import com.programmersbox.scrcpyviewer.emulator.SdkLookup
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
@@ -82,6 +84,10 @@ import com.programmersbox.scrcpyviewer.emulator.packages.License
 import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
 import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.LicenseDialog
+import com.programmersbox.scrcpyviewer.ui.devices.emulators.AccelerationDialog
+import com.programmersbox.scrcpyviewer.ui.devices.emulators.InstallEmulatorDialog
+import com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorTools
+import com.programmersbox.scrcpyviewer.emulator.InstallFolder
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.RemoteState
 
 /** Excluded from the default `jvmTest` run; run with `./gradlew :composeApp:jvmTest -Pscreenshots`. */
@@ -362,6 +368,7 @@ class DevicesScreenshotTest {
 
     private val allStates = EmulatorsUiState(
         sdk = foundSdk,
+        installFolder = InstallFolder.Ready(sdkRoot),
         rows = listOf(
             emuRow(headsUp, AvdState.Booting("emulator-5556", BootStage.Booting, emulatorNow - 12_000, cold = false), 5_476_083_302),
             emuRow(pixel9, AvdState.Running("emulator-5554")),
@@ -442,18 +449,128 @@ class DevicesScreenshotTest {
     @Test
     fun `emulators no sdk`() = renderEmulators(
         "emulators-light-no-sdk.png", ThemeMode.Light,
-        EmulatorsUiState(sdk = SdkLookup.NotFound("~/Library/Android/sdk")),
+        noSdk(),
     )
 
     @Test
     fun `emulators no emulator dark`() = renderEmulators(
         "emulators-dark-no-emulator.png", ThemeMode.Dark,
-        EmulatorsUiState(sdk = SdkLookup.NoEmulator(sdkRoot), home = allStates.home),
+        EmulatorsUiState(
+            sdk = SdkLookup.NoEmulator(sdkRoot), installFolder = InstallFolder.Ready(sdkRoot), tools = EmulatorTools(needed = null),
+            home = allStates.home,
+        ),
     )
+
+    private val documents = Paths.get(System.getProperty("user.home"), "Documents")
+
+    private fun noSdk(folder: InstallFolder = InstallFolder.Ready(sdkRoot), supported: Boolean = true) = EmulatorsUiState(
+        sdk = SdkLookup.NotFound("~/Library/Android/sdk", sdkRoot), installFolder = folder,
+        tools = EmulatorTools(needed = null, emulatorInstalled = false), supported = supported, home = Paths.get(System.getProperty("user.home")),
+    )
+
+    private val tool = RemotePackage(
+        "emulator", Revision(37, 3, 10), "Android Emulator", License("android-sdk-license", "Terms"), "https://dl.google.com/e.zip",
+        420L shl 20, "", null, "",
+    )
+
+    /** The section's states on a computer that lacks something, at a phone's width and a wide one. */
+    @Test
+    fun `emulators setup states`() {
+        val wrong = noSdk(InstallFolder.NotAnSdk(documents)).copy(sdk = SdkLookup.NoEmulator(documents))
+        val rows = allStates.copy(
+            sdk = SdkLookup.NoEmulator(sdkRoot), rows = listOf(emuRow(pixel9, AvdState.Stopped), emuRow(pixelTablet, AvdState.Stopped)),
+            tools = EmulatorTools(needed = listOf(tool), emulatorInstalled = false),
+        )
+        fun installing(state: PendingState) = rows.copy(installing = mapOf(pixel9.id to state))
+        val cases = mapOf(
+            "empty" to noSdk(),
+            "wrong-folder" to wrong,
+            "read-only" to noSdk(InstallFolder.ReadOnly(sdkRoot)),
+            "unsupported" to noSdk(supported = false),
+            "rows-wrong-folder" to rows.copy(installFolder = InstallFolder.NotAnSdk(documents)),
+            "rows-read-only" to rows.copy(installFolder = InstallFolder.ReadOnly(sdkRoot)),
+            "tool-download" to installing(PendingState.Downloading(210L shl 20, 420L shl 20)),
+            "tool-install" to installing(PendingState.Unpacking(tool = true)),
+            "tool-wait" to installing(PendingState.WaitingForStop),
+        )
+        val one = state.copy(devices = state.devices.take(1), advanced = false, errors = emptyMap(), canMirror = true)
+        for ((name, emulators) in cases) for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) for (width in listOf(360, 1000)) {
+            render(
+                "emulators-${mode.name.lowercase()}-$name-$width.png", mode, one, width = width,
+                listWidthPx = 460.takeIf { width == 1000 }, emulators = emulators,
+            )
+        }
+    }
+
+    @Test
+    fun `emulators install dialog`() {
+        val arm = License("android-sdk-arm-dbt-license", "Arm terms")
+        val two = listOf(tool.copy(path = "platform-tools", size = 10L shl 20), tool.copy(license = arm))
+        val cases = mapOf<String, Pair<List<RemotePackage>?, RemoteState>>(
+            "install" to (two to RemoteState.Loaded),
+            "install-loading" to (null to RemoteState.Loading),
+            "install-failed" to (null to RemoteState.Failed),
+        )
+        for ((name, case) in cases) for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) for (width in listOf(360, 1000)) {
+            renderEmulatorDialog("emulators-${mode.name.lowercase()}-$name-$width.png", mode, width, 640) {
+                InstallEmulatorDialog(
+                    true, "Pixel 9", case.first, case.first.orEmpty().map { it.license }.associateBy { it.id }, case.second,
+                    InstallFolder.Ready(sdkRoot), supported = true, freeSpace = 100 * gib, home = null,
+                    onLoad = {}, onStart = {}, onDismiss = {}, motion = true,
+                )
+            }
+        }
+    }
+
+    /** Computers that can't run an emulator yet: each problem's row, and the dialog behind Fix…. */
+    @Test
+    fun `emulators without virtualization`() {
+        fun failed(problem: AccelProblem, reason: String) = AvdState.Failed(reason, cold = false, problem)
+        val featureOff = failed(AccelProblem.WindowsFeatureOff, "Windows Hypervisor Platform is off.")
+        val rows = allStates.copy(
+            rows = listOf(
+                emuRow(headsUp, featureOff),
+                emuRow(pixel9, featureOff).copy(turnOn = TurnOnStatus.RestartNeeded),
+                emuRow(pixelTablet, failed(AccelProblem.KvmMissing, "This computer can't use KVM.")),
+                emuRow(tv, failed(AccelProblem.FirmwareOff, "Virtualization is off in this computer's BIOS.")),
+                emuRow(wear, AvdState.Stopped),
+            ),
+        )
+        val dialogs = mapOf(
+            "turn-on" to (AccelProblem.WindowsFeatureOff to TurnOnStatus.NotAsked),
+            "waiting" to (AccelProblem.WindowsFeatureOff to TurnOnStatus.Waiting),
+            "failed" to (AccelProblem.WindowsFeatureOff to TurnOnStatus.Failed),
+            "restart" to (AccelProblem.WindowsFeatureOff to TurnOnStatus.RestartNeeded),
+            "kvm-access" to (AccelProblem.KvmNoAccess to TurnOnStatus.NotAsked),
+            "kvm-missing" to (AccelProblem.KvmMissing to TurnOnStatus.NotAsked),
+        )
+        val one = state.copy(devices = state.devices.take(1), advanced = false, errors = emptyMap(), canMirror = true)
+        for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) for (width in listOf(360, 1000)) {
+            val theme = mode.name.lowercase()
+            render("accel-$theme-rows-$width.png", mode, one, width = width, listWidthPx = 460.takeIf { width == 1000 }, emulators = rows)
+            for ((name, shown) in dialogs) renderEmulatorDialog("accel-$theme-$name-$width.png", mode, width, 640) {
+                AccelerationDialog(true, shown.first, shown.second, onTurnOn = {}, onDismiss = {}, motion = true, openLink = {})
+            }
+        }
+    }
+
+    @Test
+    fun `emulators new dialog with two licenses`() {
+        val sdkTerms = License("android-sdk-license", "Terms")
+        val tools = EmulatorTools(needed = listOf(tool), emulatorInstalled = false)
+        for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) for (width in listOf(360, 1000)) {
+            renderEmulatorDialog("emulators-${mode.name.lowercase()}-new-two-licenses-$width.png", mode, width, 820) {
+                NewEmulatorDialog(
+                    true, offers(), setOf("Pixel 9"), onCreate = { _, _ -> }, onDismiss = {}, motion = true, tools = tools,
+                    licensesToAccept = mapOf(license.id to license, sdkTerms.id to sdkTerms),
+                )
+            }
+        }
+    }
 
     @Test
     fun `emulators no avds`() = renderEmulators(
-        "emulators-light-no-avds.png", ThemeMode.Light, EmulatorsUiState(sdk = foundSdk, home = allStates.home),
+        "emulators-light-no-avds.png", ThemeMode.Light, EmulatorsUiState(sdk = foundSdk, installFolder = InstallFolder.Ready(sdkRoot), home = allStates.home),
     )
 
     @Test

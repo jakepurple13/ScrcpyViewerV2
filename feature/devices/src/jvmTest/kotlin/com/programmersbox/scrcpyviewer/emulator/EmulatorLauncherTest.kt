@@ -13,12 +13,16 @@ import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
 import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent.EmulatorStarted
+import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorRequests
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
@@ -27,11 +31,16 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorOrigins
 import java.awt.Rectangle
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -124,6 +133,12 @@ class EmulatorLauncherTest {
             if (info) DeviceInfo("sdk_gphone64_arm64", "16", 36) else null,
         )
 
+    /** The checks for virtualization that were made, and what makes one. */
+    private val checks = mutableListOf<Pair<List<String>, FakeProcess>>()
+    private var startCheck: (List<String>, Map<String, String>) -> EmulatorProcess =
+        { command, _ -> FakeProcess().also { checks += command to it } }
+    private var runElevated: suspend (List<String>) -> Int = { error("nothing asks for administrator rights") }
+
     /** What the launcher measures: 3 GB for each folder that exists, unless a test says otherwise. */
     private var sizeOf: (Path) -> Long? = { if (Files.isDirectory(it)) 3L shl 30 else null }
 
@@ -132,6 +147,10 @@ class EmulatorLauncherTest {
         deleteAvd: suspend (Avd, List<Path>) -> Unit = { avd, keep -> deleteAvdFiles(avd, keep) },
         deleteImage: (SystemImage, Path, List<Path>) -> Unit = { image, root, keep -> deleteSystemImage(image, root, keep) },
         ioContext: CoroutineContext = EmptyCoroutineContext,
+        // Never checked there, so that only the tests of the check have one.
+        os: OpenPlatform = OpenPlatform.Mac,
+        arch: String = "amd64",
+        realArch: suspend () -> String? = { null },
     ) = EmulatorLauncher(
         adb = adb,
         devices = devices,
@@ -150,6 +169,11 @@ class EmulatorLauncherTest {
         deleteImage = deleteImage,
         sizeOf = { sizeOf(it) },
         ioContext = ioContext,
+        os = os,
+        startCheck = { command, env -> startCheck(command, env) },
+        runElevated = { runElevated(it) },
+        arch = arch,
+        realArch = realArch,
     ).also { runCurrent() }
 
     private fun TestScope.notices(launcher: EmulatorLauncher): List<EmulatorNotice> {
@@ -367,11 +391,483 @@ class EmulatorLauncherTest {
         val launcher = EmulatorLauncher(
             adb, devices, settings, MirrorRequests(requested), logDir, backgroundScope,
             starter = { _, _, _ -> throw java.io.IOException("Permission denied") },
-            clock = { testScheduler.currentTime }, isPortFree = { true }, telemetry = telemetry,
+            clock = { testScheduler.currentTime }, isPortFree = { true }, telemetry = telemetry, os = OpenPlatform.Mac,
         )
         launcher.start(pixel, sdk)
         assertEquals(AvdState.Failed("Couldn't start the emulator: Permission denied", cold = false), launcher.stateOf(pixel.id))
         assertEquals(listOf<TelemetryEvent>(EmulatorStarted(coldBoot = false, success = false, bootSeconds = 0)), telemetry.events)
+    }
+
+    @Test
+    fun `nothing starts while the emulator is being replaced`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val moved = CompletableDeferred<Unit>()
+        val replacing = backgroundScope.launch { launcher.whileNoneStarts { moved.await() } }
+        runCurrent()
+        launcher.start(pixel, sdk)
+        assertEquals(emptyList(), starter.started)
+        assertEquals(AvdState.Stopped, launcher.stateOf(pixel.id))
+        assertEquals(listOf(EmulatorNotice("Android Emulator is being updated. Try again in a moment.")), notices)
+        moved.complete(Unit)
+        replacing.join()
+        launcher.start(pixel, sdk)
+        assertEquals(1, starter.started.size)
+        assertEquals(1, notices.size)
+    }
+
+    @Test
+    fun `starts are allowed again after a replacement that failed or was canceled, but not before the last ended`() = runTest {
+        val launcher = launcher()
+        assertTrue(runCatching { launcher.whileNoneStarts { throw java.io.IOException("Full") } }.isFailure)
+        val canceled = backgroundScope.launch { launcher.whileNoneStarts { awaitCancellation() } }
+        runCurrent()
+        canceled.cancel()
+        runCurrent()
+        launcher.start(pixel, sdk)
+        assertEquals(1, starter.started.size)
+        launcher.whileNoneStarts {
+            launcher.whileNoneStarts { }
+            launcher.start(tablet, sdk)
+        }
+        assertEquals(1, starter.started.size)
+    }
+
+    // --- Computers that can't run it yet ----------------------------------------------------------------------------
+
+    private fun EmulatorLauncher.isBooting(avd: Avd) = stateOf(avd.id) is AvdState.Booting
+
+    /** Answers the last check. */
+    private fun TestScope.answer(code: Int) {
+        checks.last().second.exit.complete(code)
+        runCurrent()
+    }
+
+    private val featureOff = AvdState.Failed("Windows Hypervisor Platform is off.", cold = false, AccelProblem.WindowsFeatureOff)
+
+    @Test
+    fun `the first start checks first, and a pass is kept for that emulator`() = runTest {
+        val launcher = launcher(os = OpenPlatform.Windows)
+        launcher.start(pixel, sdk)
+        assertEquals(AvdState.Booting("emulator-5554", BootStage.Starting, 0, cold = false), launcher.stateOf(pixel.id))
+        runCurrent()
+        assertEquals(listOf(sdk.emulator.toString(), "-accel-check"), checks.single().first)
+        assertEquals(emptyList(), starter.started)
+        advanceTimeBy(3_000)
+        answer(0)
+        assertEquals("5554", starter.started.single().command[4])
+        // The seconds in the row go on.
+        assertEquals(AvdState.Booting("emulator-5554", BootStage.Starting, 0, cold = false), launcher.stateOf(pixel.id))
+
+        launcher.start(tablet, sdk)
+        assertEquals(2, starter.started.size)
+        assertEquals(1, checks.size)
+        launcher.start(watch, sdk.copy(emulator = dir.resolve("other").resolve("emulator")))
+        runCurrent()
+        assertEquals(2, checks.size)
+        assertEquals(2, starter.started.size)
+    }
+
+    @Test
+    fun `macOS is never checked`() = runTest {
+        launcher(os = OpenPlatform.Mac).start(pixel, sdk)
+        assertEquals(1, starter.started.size)
+        runCurrent()
+        assertEquals(emptyList(), checks)
+    }
+
+    @Test
+    fun `a check that knows nothing lets the start go ahead, but is made again`() = runTest {
+        val launcher = launcher(os = OpenPlatform.Linux)
+        launcher.start(pixel, sdk)
+        runCurrent()
+        answer(138)
+        assertEquals(1, starter.started.size)
+        launcher.start(tablet, sdk)
+        runCurrent()
+        assertEquals(2, checks.size)
+        advanceTimeBy(9_999)
+        assertEquals(1, starter.started.size)
+        advanceTimeBy(2)
+        assertEquals(2, starter.started.size)
+        assertTrue(checks.last().second.forced)
+        startCheck = { _, _ -> throw java.io.IOException("Permission denied") }
+        launcher.start(watch, sdk)
+        runCurrent()
+        assertEquals(3, starter.started.size)
+        assertTrue(listOf(pixel, tablet, watch).all { launcher.isBooting(it) })
+    }
+
+    @Test
+    fun `a problem fails the start, and a retry checks again`() = runTest {
+        val launcher = launcher(os = OpenPlatform.Windows)
+        val notices = notices(launcher)
+        launcher.start(pixel, sdk, cold = true)
+        runCurrent()
+        answer(6)
+        assertEquals(featureOff.copy(cold = true), launcher.stateOf(pixel.id))
+        assertEquals(emptyList(), starter.started)
+        assertEquals(emptySet(), launcher.bootingSerials.value)
+        assertEquals(listOf<TelemetryEvent>(EmulatorStarted(coldBoot = true, success = false, bootSeconds = 0)), telemetry.events)
+        // No log: no emulator ran.
+        assertEquals(listOf(EmulatorNotice("Pixel 9 didn't start.")), notices)
+
+        launcher.start(pixel, sdk, cold = true)
+        runCurrent()
+        assertEquals(2, checks.size)
+        answer(0)
+        assertTrue("-no-snapshot-load" in starter.started.single().command)
+    }
+
+    @Test
+    fun `each problem has its sentence`() = runTest {
+        val launcher = launcher(os = OpenPlatform.Linux)
+        val sentences = mapOf(
+            11 to AvdState.Failed("This computer can't use KVM.", false, AccelProblem.KvmNoAccess),
+            8 to AvdState.Failed("This computer can't use KVM.", false, AccelProblem.KvmMissing),
+            9 to AvdState.Failed("Virtualization is off in this computer's BIOS.", false, AccelProblem.FirmwareOff),
+        )
+        for ((code, failed) in sentences) {
+            launcher.start(pixel, sdk)
+            runCurrent()
+            answer(code)
+            assertEquals(failed, launcher.stateOf(pixel.id))
+        }
+    }
+
+    @Test
+    fun `a stop during the check ends it, and nothing starts`() = runTest {
+        val launcher = launcher(os = OpenPlatform.Windows)
+        launcher.start(pixel, sdk)
+        runCurrent()
+        launcher.stop(pixel.id)
+        assertEquals(AvdState.Stopped, launcher.stateOf(pixel.id))
+        runCurrent()
+        assertTrue(checks.single().second.forced)
+
+        // Its answer is there already, only not read yet.
+        launcher.start(pixel, sdk)
+        runCurrent()
+        checks.last().second.exit.complete(0)
+        launcher.stop(pixel.id)
+        runCurrent()
+        // Before the check itself began.
+        launcher.start(pixel, sdk)
+        launcher.stop(pixel.id)
+        advanceTimeBy(20_000)
+        assertEquals(emptyList(), starter.started)
+        assertEquals(AvdState.Stopped, launcher.stateOf(pixel.id))
+        assertEquals(emptyList(), telemetry.events)
+        assertEquals(emptyList(), adb.execs)
+    }
+
+    @Test
+    fun `an old check does not start the one that came after a stop`() = runTest {
+        val launcher = launcher(os = OpenPlatform.Windows)
+        launcher.start(pixel, sdk)
+        runCurrent()
+        checks.single().second.exit.complete(0)
+        launcher.stop(pixel.id)
+        launcher.start(pixel, sdk, cold = true)
+        runCurrent()
+        assertEquals(emptyList(), starter.started)
+        answer(0)
+        assertTrue("-no-snapshot-load" in starter.started.single().command)
+    }
+
+    @Test
+    fun `starts at once neither start twice nor share a port`() = runTest {
+        val launcher = launcher(os = OpenPlatform.Linux)
+        repeat(2) { launcher.start(pixel, sdk) }
+        launcher.start(tablet, sdk)
+        runCurrent()
+        launcher.start(pixel, sdk)
+        assertEquals(setOf("emulator-5554", "emulator-5556"), launcher.bootingSerials.value)
+        assertEquals(2, checks.size)
+        checks.forEach { it.second.exit.complete(0) }
+        runCurrent()
+        assertEquals(setOf("Pixel_9_API_36" to "5554", "Tablet_API_35" to "5556"), starter.started.map { it.command[2] to it.command[4] }.toSet())
+        assertEquals(2, starter.started.size)
+    }
+
+    @Test
+    fun `a port taken during the check is left to the other`() = runTest {
+        val launcher = launcher(os = OpenPlatform.Linux)
+        launcher.start(pixel, sdk)
+        runCurrent()
+        adb.avdNames["emulator-5554"] = tablet.id
+        devices.value = listOf(emulator("emulator-5554"))
+        busyPorts = setOf(5554, 5555, 5557)
+        runCurrent()
+        assertEquals(AvdState.Running("emulator-5554"), launcher.stateOf(tablet.id))
+        answer(0)
+        assertEquals("5558", starter.started.single().command[4])
+        assertEquals("emulator-5558", (launcher.stateOf(pixel.id) as AvdState.Booting).serial)
+    }
+
+    @Test
+    fun `a stop during the check leaves the emulator that took its port alone`() = runTest {
+        val launcher = launcher(os = OpenPlatform.Linux)
+        launcher.start(pixel, sdk)
+        runCurrent()
+        adb.avdNames["emulator-5554"] = tablet.id
+        devices.value = listOf(emulator("emulator-5554"))
+        runCurrent()
+        launcher.stop(pixel.id)
+        runCurrent()
+        assertEquals(AvdState.Stopped, launcher.stateOf(pixel.id))
+        assertEquals(AvdState.Running("emulator-5554"), launcher.stateOf(tablet.id))
+        assertTrue(adb.execs.none { "kill" in it })
+    }
+
+    @Test
+    fun `an emulator of the same avd is matched once the check ends its start`() = runTest {
+        adb.avdNames["emulator-5560"] = pixel.id
+        val launcher = launcher(os = OpenPlatform.Windows)
+        launcher.start(pixel, sdk)
+        runCurrent()
+        devices.value = listOf(emulator("emulator-5560"))
+        runCurrent()
+        assertTrue(launcher.isBooting(pixel))
+        answer(6)
+        assertEquals(AvdState.Running("emulator-5560"), launcher.stateOf(pixel.id))
+    }
+
+    @Test
+    fun `an update refuses the starts that are still being checked`() = runTest {
+        for (answered in listOf(false, true)) {
+            val launcher = launcher(os = OpenPlatform.Windows)
+            val notices = notices(launcher)
+            launcher.start(pixel, sdk)
+            launcher.start(tablet, sdk)
+            runCurrent()
+            val running = checks.takeLast(2).map { it.second }
+            if (answered) running.forEach { it.exit.complete(0) }
+            val moved = CompletableDeferred<Unit>()
+            var gone = false
+            // At once, so before an answer that is there has been read.
+            val update = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                launcher.whileNoneStarts {
+                    gone = running.all { it.exit.isCompleted }
+                    moved.await()
+                }
+            }
+            runCurrent()
+            assertTrue(gone, "the checks were still running when the files moved")
+            assertEquals(emptyMap(), launcher.states.value)
+            moved.complete(Unit)
+            update.join()
+            advanceTimeBy(20_000)
+            assertEquals(emptyList(), starter.started)
+            assertEquals(emptyMap(), launcher.states.value)
+            assertEquals(listOf(EmulatorNotice("Android Emulator is being updated. Try again in a moment.")), notices)
+        }
+    }
+
+    @Test
+    fun `an update waits for the check of a start that was just stopped`() = runTest {
+        val launcher = launcher(os = OpenPlatform.Windows)
+        launcher.start(pixel, sdk)
+        runCurrent()
+        launcher.stop(pixel.id)
+        var killed: Boolean? = null
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            launcher.whileNoneStarts { killed = checks.single().second.forced }
+        }
+        runCurrent()
+        assertEquals(true, killed)
+    }
+
+    @Test
+    fun `an emulator that is being checked cannot be wiped or deleted`() = runTest {
+        val folder = avdFolder(pixel)
+        val launcher = launcher(os = OpenPlatform.Linux)
+        launcher.start(pixel, sdk)
+        assertEquals("it's running", launcher.wipe(pixel).exceptionOrNull()?.message)
+        runCurrent()
+        assertEquals("it's running", launcher.wipe(pixel).exceptionOrNull()?.message)
+        assertEquals("it's running", launcher.delete(pixel, null, sdkRoot, dir).exceptionOrNull()?.message)
+        assertTrue(exists(folder.resolve("userdata-qemu.img")))
+        answer(0)
+        assertEquals(1, starter.started.size)
+    }
+
+    /** On real threads, where a stop or an update can land between any two steps of a check. */
+    @Test
+    fun `after a stop nothing runs, and nothing starts during an update`() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val processes = ConcurrentLinkedQueue<FakeProcess>()
+        val launcher = EmulatorLauncher(
+            adb, devices, settings, MirrorRequests(requested), logDir, scope,
+            starter = { _, _, _ -> FakeProcess().also { processes += it } }, isPortFree = { true }, uiContext = EmptyCoroutineContext,
+            os = OpenPlatform.Linux, arch = "amd64",
+            // Not a pass, which would be kept.
+            startCheck = { _, _ -> FakeProcess().also { scope.launch { it.exit.complete(138) } } },
+        )
+        var startedInUpdate = 0
+        try {
+            withContext(Dispatchers.Default) {
+                val update = launch {
+                    while (true) {
+                        launcher.whileNoneStarts {
+                            val before = processes.size
+                            repeat(20) { yield() }
+                            if (processes.size != before) startedInUpdate++
+                        }
+                        yield()
+                    }
+                }
+                List(4) { n ->
+                    launch {
+                        repeat(200) { i ->
+                            val avd = pixel.copy(id = "A$n")
+                            launcher.start(avd, sdk)
+                            repeat(i % 7) { yield() }
+                            launcher.stop(avd.id)
+                            assertEquals(AvdState.Stopped, launcher.stateOf(avd.id))
+                        }
+                    }
+                }.joinAll()
+                update.cancelAndJoin()
+                withTimeout(10_000) {
+                    // On a slow computer an update or a stop can end every check above before it gets a process.
+                    launcher.start(pixel, sdk)
+                    launcher.processAlive.first { pixel.id in it }
+                    launcher.stop(pixel.id)
+                    launcher.processAlive.first { it.isEmpty() }
+                }
+            }
+        } finally {
+            scope.cancel()
+        }
+        assertEquals(0, startedInUpdate)
+        assertTrue(processes.isNotEmpty() && processes.all { it.destroyed })
+    }
+
+    @Test
+    fun `an ARM computer that Java takes for x64 has no emulator, and isn't checked`() = runTest {
+        var asked = 0
+        val answer = CompletableDeferred<String?>()
+        val launcher = launcher(os = OpenPlatform.Windows, realArch = { asked++; answer.await() })
+        assertTrue(launcher.supported.value, "as Java says")
+        assertEquals(0, asked)
+        launcher.start(pixel, sdk)
+        runCurrent()
+        assertEquals(BootStage.Starting, (launcher.stateOf(pixel.id) as AvdState.Booting).stage)
+        answer.complete("ARM64")
+        runCurrent()
+        assertFalse(launcher.supported.value)
+        assertEquals(1, starter.started.size)
+        launcher.start(tablet, sdk)
+        runCurrent()
+        assertEquals(2, starter.started.size)
+        assertEquals(1, asked, "once")
+        assertEquals(emptyList(), checks)
+    }
+
+    @Test
+    fun `the processor is only looked up on Windows, where Java can be wrong`() = runTest {
+        for (real in listOf("AMD64", null)) {
+            assertTrue(launcher(os = OpenPlatform.Windows, realArch = { real }).checkSupported())
+        }
+        val unasked: suspend () -> String? = { error("not asked") }
+        assertTrue(launcher(os = OpenPlatform.Mac, arch = "aarch64", realArch = unasked).checkSupported())
+        assertTrue(launcher(os = OpenPlatform.Linux, realArch = unasked).checkSupported())
+        assertFalse(launcher(os = OpenPlatform.Linux, arch = "aarch64", realArch = unasked).checkSupported())
+        assertFalse(launcher(os = OpenPlatform.Windows, arch = "aarch64", realArch = unasked).checkSupported())
+    }
+
+    // --- Turning on Windows Hypervisor Platform ---------------------------------------------------------------------
+
+    /** [pixel], cold, and [tablet] failed for want of the feature. */
+    private fun TestScope.withFeatureOff(): EmulatorLauncher {
+        val launcher = launcher(os = OpenPlatform.Windows)
+        launcher.start(pixel, sdk, cold = true)
+        launcher.start(tablet, sdk)
+        runCurrent()
+        checks.forEach { it.second.exit.complete(6) }
+        runCurrent()
+        assertEquals(mapOf(pixel.id to featureOff.copy(cold = true), tablet.id to featureOff), launcher.states.value)
+        return launcher
+    }
+
+    @Test
+    fun `once the feature is on, the start that asked is tried again`() = runTest {
+        val code = CompletableDeferred<Int>()
+        val commands = mutableListOf<List<String>>()
+        runElevated = { commands += it; code.await() }
+        val launcher = withFeatureOff()
+        assertEquals(emptyList(), commands)
+        assertEquals(TurnOnStatus.NotAsked, launcher.turnOnStatus.value)
+        launcher.launchTurnOn(pixel, sdk)
+        assertEquals(TurnOnStatus.Waiting, launcher.turnOnStatus.value)
+        launcher.launchTurnOn(pixel, sdk)
+        launcher.launchTurnOn(tablet, sdk)
+        advanceTimeBy(20 * 60_000)
+        assertEquals(1, commands.size)
+        code.complete(0)
+        runCurrent()
+        assertEquals(TurnOnStatus.NotAsked, launcher.turnOnStatus.value)
+        // Checked again. The other one is no longer said to have the problem.
+        assertEquals(setOf(pixel.id), launcher.states.value.keys)
+        assertEquals(3, checks.size)
+        answer(0)
+        assertTrue("-no-snapshot-load" in starter.started.single().command)
+    }
+
+    @Test
+    fun `a feature turned on starts nothing that has moved on`() = runTest {
+        val code = CompletableDeferred<Int>()
+        runElevated = { code.await() }
+        val launcher = withFeatureOff()
+        launcher.launchTurnOn(pixel, sdk)
+        runCurrent()
+        launcher.start(pixel, sdk)
+        runCurrent()
+        launcher.stop(pixel.id)
+        code.complete(0)
+        advanceTimeBy(1_000)
+        assertEquals(emptyMap(), launcher.states.value)
+        assertEquals(emptyList(), starter.started)
+    }
+
+    @Test
+    fun `a needed restart is kept, and a retry still checks`() = runTest {
+        var asked = 0
+        runElevated = { asked++; 3010 }
+        val launcher = withFeatureOff()
+        repeat(2) {
+            launcher.launchTurnOn(pixel, sdk)
+            runCurrent()
+            assertEquals(TurnOnStatus.RestartNeeded, launcher.turnOnStatus.value)
+        }
+        assertEquals(1, asked)
+        assertEquals(featureOff.copy(cold = true), launcher.stateOf(pixel.id))
+        launcher.start(pixel, sdk, cold = true)
+        runCurrent()
+        assertEquals(3, checks.size)
+        answer(6)
+        assertEquals(featureOff.copy(cold = true), launcher.stateOf(pixel.id))
+        assertEquals(TurnOnStatus.RestartNeeded, launcher.turnOnStatus.value)
+    }
+
+    @Test
+    fun `a declined permission asks again, and a failure is said until the next try`() = runTest {
+        var code = 1223
+        runElevated = { code }
+        val launcher = withFeatureOff()
+        val states = launcher.states.value
+        launcher.launchTurnOn(pixel, sdk)
+        runCurrent()
+        assertEquals(TurnOnStatus.NotAsked, launcher.turnOnStatus.value)
+        code = 1
+        launcher.launchTurnOn(pixel, sdk)
+        runCurrent()
+        assertEquals(TurnOnStatus.Failed, launcher.turnOnStatus.value)
+        launcher.launchTurnOn(pixel, sdk)
+        assertEquals(TurnOnStatus.Waiting, launcher.turnOnStatus.value)
+        runCurrent()
+        assertEquals(states, launcher.states.value)
     }
 
     @Test

@@ -32,6 +32,7 @@ import com.programmersbox.scrcpyviewer.emulator.deviceProfiles
 import com.programmersbox.scrcpyviewer.emulator.PendingState
 import com.programmersbox.scrcpyviewer.emulator.PendingEmulator
 import com.programmersbox.scrcpyviewer.emulator.NewAvd
+import com.programmersbox.scrcpyviewer.emulator.InstallFolder
 import com.programmersbox.scrcpyviewer.emulator.AndroidSdk
 import com.programmersbox.scrcpyviewer.emulator.Avd
 import com.programmersbox.scrcpyviewer.emulator.AvdKind
@@ -63,7 +64,7 @@ class EmulatorSectionTest {
     private fun row(avd: Avd, state: AvdState = AvdState.Stopped) = EmulatorRow(avd, state, 8_804_682_956L, EmulatorPrefs(lastBootMillis = 20_000))
 
     private fun ui(vararg rows: EmulatorRow, sdk: SdkLookup? = this.sdk, expanded: Boolean = true) =
-        EmulatorsUiState(sdk = sdk, rows = rows.toList(), expanded = expanded)
+        EmulatorsUiState(sdk = sdk, rows = rows.toList(), expanded = expanded, installFolder = InstallFolder.Ready(root))
 
     private val booting = AvdState.Booting("emulator-5554", BootStage.Starting, startedAt = 0, cold = false)
 
@@ -300,13 +301,14 @@ class EmulatorSectionTest {
         platform: OpenPlatform = OpenPlatform.Mac,
         motion: Boolean = true,
         events: MutableList<Any> = mutableListOf(),
+        installFailed: Boolean = false,
     ): SceneDriver = SceneDriver(ImageComposeScene(320, 420, Density(1f)) {
         ScrcpyViewerTheme(ThemeMode.Light) {
             Surface(Modifier.fillMaxSize()) {
                 Column {
                     EmulatorMenu(
                         row, onEvent = { events += it }, onDismiss = { events += "dismiss" }, onWipe = { events += "wipe" }, onDelete = { events += "delete" },
-                        motion = motion, platform = platform,
+                        motion = motion, platform = platform, installing = installFailed, installFailed = installFailed,
                     )
                 }
             }
@@ -341,6 +343,22 @@ class EmulatorSectionTest {
             try {
                 d.frames(20)
                 assertTrue(assertNotNull(d.node("Wipe data…")).config.contains(SemanticsProperties.Disabled), "$row")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `a failed download of the tools can be dismissed`() = onEdt {
+        for (failed in listOf(true, false)) {
+            val events = mutableListOf<Any>()
+            val d = menuScene(row(pixel), events = events, installFailed = failed)
+            try {
+                d.frames(20)
+                assertEquals(failed, d.node("Dismiss") != null)
+                if (failed) d.click("Dismiss")
+                assertEquals(if (failed) listOf<Any>("dismiss", EmulatorEvent.CancelInstall(pixel.id)) else emptyList(), events)
             } finally {
                 d.scene.close()
             }
@@ -626,14 +644,14 @@ class EmulatorSectionTest {
             frames(30)
             val create = events.filterIsInstance<EmulatorEvent.Create>().single()
             assertEquals(offer, create.new.image)
-            assertEquals(sdkLicense, create.acceptedLicense)
+            assertEquals(setOf(sdkLicense), create.acceptedLicenses)
         }
         withSection(open) {
             click("New emulator")
             frames(60)
             click("Create")
             frames(30)
-            assertNull(events.filterIsInstance<EmulatorEvent.Create>().single().acceptedLicense, "none was asked for")
+            assertEquals(emptySet(), events.filterIsInstance<EmulatorEvent.Create>().single().acceptedLicenses, "none was asked for")
         }
     }
 

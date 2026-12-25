@@ -1,17 +1,21 @@
 package com.programmersbox.scrcpyviewer.emulator
 
+import com.programmersbox.scrcpyviewer.emulator.packages.EMULATOR
 import com.programmersbox.scrcpyviewer.emulator.packages.InstallException
 import com.programmersbox.scrcpyviewer.emulator.packages.InstallProblem
 import com.programmersbox.scrcpyviewer.emulator.packages.InstallStep
 import com.programmersbox.scrcpyviewer.emulator.packages.License
+import com.programmersbox.scrcpyviewer.emulator.packages.PLATFORM_TOOLS
 import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
 import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.emulator.packages.isAccepted
+import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.io.path.name
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -22,13 +26,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 class EmulatorDownloadsTest {
     private val root: Path = Files.createTempDirectory("emulator-downloads")
@@ -55,9 +63,44 @@ class EmulatorDownloadsTest {
     /** An install that ends well even though it was canceled: the cancel came after its last step. */
     private var ignoresCancel = false
 
-    private suspend fun install(pkg: RemotePackage, target: Path, onStep: (InstallStep) -> Unit) {
-        if (Files.exists(target.resolve("system.img"))) return
+    /** Runs as each install begins. */
+    private var onCall: () -> Unit = {}
+
+    /** The tools that are there already, but have to be replaced. */
+    private val outdated = mutableSetOf<String>()
+
+    /** The tools that were replaced, and whether starts were refused then. */
+    private val replaced = mutableListOf<Pair<String, Boolean>>()
+
+    private var startsRefused = false
+    private val started = mutableListOf<String>()
+
+    /** What the check for running emulators answers, one after the other. The last answer stays. */
+    private var running = listOf(false)
+    private var checks = 0
+    private val alive = MutableStateFlow(emptySet<String>())
+
+    private fun isRunning(): Boolean = running[minOf(checks++, running.lastIndex)]
+
+    private suspend fun refusingStarts(action: suspend () -> Unit) {
+        startsRefused = true
+        try {
+            action()
+        } finally {
+            startsRefused = false
+        }
+    }
+
+    private suspend fun install(
+        pkg: RemotePackage,
+        target: Path,
+        beforeReplace: suspend (suspend () -> Unit) -> Unit,
+        onStep: (InstallStep) -> Unit,
+    ) {
+        val file = target.resolve(if (pkg.path == EMULATOR || pkg.path == PLATFORM_TOOLS) pkg.path else "system.img")
+        if (Files.exists(file) && pkg.path !in outdated) return
         val call = Call(pkg, target, onStep).also { calls += it }
+        onCall()
         try {
             if (ignoresCancel) withContext(NonCancellable) { call.end.await() } else call.end.await()
         } catch (e: Exception) {
@@ -65,8 +108,16 @@ class EmulatorDownloadsTest {
             if (call.canceled) withContext(NonCancellable) { call.cleanedUp.await() }
             throw e
         }
-        Files.createDirectories(target)
-        Files.writeString(target.resolve("system.img"), "image")
+        if (pkg.path in outdated) {
+            onStep(InstallStep.Unpacking)
+            beforeReplace {
+                replaced += pkg.path to startsRefused
+                outdated -= pkg.path
+            }
+        } else {
+            Files.createDirectories(target)
+            Files.writeString(file, "content")
+        }
     }
 
     private suspend fun create(new: NewAvd): Result<Avd> {
@@ -80,9 +131,14 @@ class EmulatorDownloadsTest {
 
     private fun TestScope.downloads() = EmulatorDownloads(
         scope = backgroundScope,
-        installVersion = { pkg, _, target, onStep -> install(pkg, target, onStep) },
-        cleanSdk = { cleaned.add(it) },
+        installPackage = { pkg, _, target, beforeReplace, onStep -> install(pkg, target, beforeReplace, onStep) },
+        cleanSdk = { cleaned.add(it); it == sdk },
         createAvd = { new, _ -> create(new) },
+        startAvd = { avd, sdk, cold -> started += "${avd.id} ${sdk.root.name}" + if (cold) " cold" else "" },
+        whileNoneStarts = ::refusingStarts,
+        isRunning = { isRunning() },
+        processAlive = alive,
+        os = OpenPlatform.Mac,
         io = EmptyCoroutineContext,
     )
 
@@ -117,7 +173,7 @@ class EmulatorDownloadsTest {
         call.onStep(InstallStep.Downloading(40, 100))
         assertEquals(listOf<PendingState>(PendingState.Downloading(40, 100)), downloads.states())
         call.onStep(InstallStep.Unpacking)
-        assertEquals(listOf<PendingState>(PendingState.Unpacking), downloads.states())
+        assertEquals(listOf<PendingState>(PendingState.Unpacking()), downloads.states())
         call.end.complete(Unit)
         runCurrent()
         assertEquals(listOf<PendingState>(PendingState.Creating), downloads.states())
@@ -299,6 +355,8 @@ class EmulatorDownloadsTest {
             InstallException(InstallProblem.Damaged) to "The download was damaged. Try again.",
             InstallException(InstallProblem.DiskFull) to "The disk is full.",
             InstallException(InstallProblem.Busy) to "Another copy of Scrcpy Vwr is downloading. Try again when it finishes.",
+            InstallException(InstallProblem.OtherFiles, folder = sdk.resolve(EMULATOR)) to
+                "${sdk.resolve(EMULATOR)} has other files in it, so nothing is installed there.",
             InstallException(InstallProblem.Other) to "Couldn't install Android 16.",
             IOException("Something else") to "Couldn't install Android 16.",
         )
@@ -406,8 +464,10 @@ class EmulatorDownloadsTest {
         val downloads = downloads()
         repeat(2) { downloads.deleteLeftovers(sdk) }
         assertEquals(emptyList(), cleaned)
+        assertEquals(0, downloads.cleanups.value)
         runCurrent()
         assertEquals(listOf(sdk), cleaned)
+        assertEquals(1, downloads.cleanups.value, "there were some")
         val otherSdk = Files.createDirectories(root.resolve("sdk2"))
         downloads.add(new("A"), sdk, home)
         runCurrent()
@@ -415,6 +475,7 @@ class EmulatorDownloadsTest {
         downloads.add(NewAvd("B", deviceProfiles.first(), image(36, otherSdk)), otherSdk, home)
         runCurrent()
         assertEquals(listOf(sdk, otherSdk), cleaned)
+        assertEquals(1, downloads.cleanups.value, "there were none")
         assertEquals(2, calls.size)
     }
 
@@ -437,8 +498,12 @@ class EmulatorDownloadsTest {
         lateinit var downloads: EmulatorDownloads
         downloads = EmulatorDownloads(
             scope = scope,
-            installVersion = { _, _, _, onStep -> onStep(InstallStep.Unpacking) },
-            cleanSdk = {},
+            installPackage = { _, _, _, _, onStep -> onStep(InstallStep.Unpacking) },
+            cleanSdk = { false },
+            startAvd = { _, _, _ -> error("not reached") },
+            whileNoneStarts = { it() },
+            isRunning = { false },
+            processAlive = alive,
             createAvd = { new, _ ->
                 // Creating can't be canceled, so one that is created is always listed as that.
                 if (downloads.pending.value.none { it.new.name == new.name && it.state == PendingState.Creating }) wrong += new.name
@@ -462,5 +527,433 @@ class EmulatorDownloadsTest {
         }
         assertEquals(emptyList(), wrong.toList())
         assertTrue(downloads.pending.value.size >= 150)
+    }
+
+    private fun tool(path: String, size: Long = 100, license: License = this.license) =
+        RemotePackage(path, Revision(37, 3, 10), path, license, "https://dl.google.com/$path.zip", size, "", null, "")
+
+    private val platformTools = tool(PLATFORM_TOOLS, size = 10)
+    private val emulator = tool(EMULATOR, size = 400)
+    private val tools = listOf(platformTools, emulator)
+    private val pixel = Avd("Pixel", "Pixel 9", 36, "16", AvdKind.Phone, home.resolve("Pixel.avd"))
+
+    private fun putTool(pkg: RemotePackage) {
+        Files.writeString(Files.createDirectories(sdk.resolve(pkg.path)).resolve(pkg.path), "content")
+    }
+
+    /** One that is there, but has to be replaced. */
+    private fun putOldEmulator() {
+        putTool(emulator)
+        outdated += EMULATOR
+    }
+
+    private fun TestScope.finishCall(index: Int = calls.lastIndex) {
+        calls[index].end.complete(Unit)
+        runCurrent()
+    }
+
+    private fun EmulatorDownloads.installing() = installing.value[pixel.id]
+
+    @Test
+    fun `the tools come before the version, and one bar covers them all`() = runTest {
+        val downloads = downloads()
+        val seen = mutableListOf<PendingState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            downloads.pending.collect { all -> all.singleOrNull()?.let { seen += it.state } }
+        }
+        downloads.add(new("A"), sdk, home, tools)
+        runCurrent()
+        for (size in listOf(10L, 400L, 100L)) {
+            calls.last().onStep(InstallStep.Downloading(size / 2, size))
+            calls.last().onStep(InstallStep.Downloading(size, size))
+            calls.last().onStep(InstallStep.Unpacking)
+            finishCall()
+        }
+        assertEquals(listOf(sdk.resolve(PLATFORM_TOOLS), sdk.resolve(EMULATOR), image(36).dir), calls.map { it.target })
+        assertEquals(
+            listOf(
+                PendingState.Waiting,
+                PendingState.Downloading(5, 510), PendingState.Downloading(10, 510), PendingState.Unpacking(tool = true),
+                PendingState.Downloading(10, 510),
+                PendingState.Downloading(210, 510), PendingState.Downloading(410, 510), PendingState.Unpacking(tool = true),
+                PendingState.Downloading(410, 510),
+                PendingState.Downloading(460, 510), PendingState.Downloading(510, 510), PendingState.Unpacking(),
+                PendingState.Creating,
+            ),
+            seen.distinctUntilChanged(),
+        )
+        assertEquals(listOf("A"), created)
+    }
+
+    private fun <T> List<T>.distinctUntilChanged() = filterIndexed { i, it -> i == 0 || it != this[i - 1] }
+
+    @Test
+    fun `an installed version still gets the tools first`() = runTest {
+        val downloads = downloads()
+        val image = image(36, installed = true).also(::putOnDisk)
+        downloads.add(NewAvd("A", deviceProfiles.first(), image), sdk, home, listOf(emulator))
+        runCurrent()
+        assertEquals(sdk.resolve(EMULATOR), calls.single().target)
+        assertEquals(emptyList(), created)
+        finishCall()
+        assertEquals(1, calls.size)
+        assertEquals(listOf("A"), created)
+    }
+
+    @Test
+    fun `two that need the same tool share it, and canceling one leaves it for the other`() = runTest {
+        val downloads = downloads()
+        downloads.add(new("A"), sdk, home, listOf(emulator))
+        downloads.add(new("B", 35), sdk, home, listOf(emulator))
+        runCurrent()
+        calls.single().onStep(InstallStep.Downloading(40, 400))
+        assertEquals(List(2) { PendingState.Downloading(40, 500) }, downloads.states())
+        downloads.cancel(downloads.key("A"))
+        runCurrent()
+        assertFalse(calls.single().canceled)
+        finishCall()
+        assertEquals(listOf(sdk.resolve(EMULATOR), image(35).dir), calls.map { it.target })
+        finishCall()
+        assertEquals(listOf("B"), created)
+    }
+
+    @Test
+    fun `one that waits for a turn after a shared tool says so`() = runTest {
+        val downloads = downloads()
+        downloads.add(new("A"), sdk, home, listOf(emulator))
+        downloads.add(new("B", 35), sdk, home, listOf(emulator))
+        runCurrent()
+        finishCall()
+        assertEquals(listOf(PendingState.Downloading(400, 500), PendingState.Waiting), downloads.states())
+        finishCall()
+        calls.last().onStep(InstallStep.Downloading(1, 100))
+        assertEquals(PendingState.Downloading(401, 500), downloads.states().last())
+    }
+
+    @Test
+    fun `the version that another one downloads counts, whatever comes first`() = runTest {
+        val downloads = downloads()
+        downloads.add(new("A"), sdk, home)
+        runCurrent()
+        downloads.add(new("B"), sdk, home, listOf(emulator))
+        calls.single().onStep(InstallStep.Downloading(40, 100))
+        assertEquals(listOf(PendingState.Downloading(40, 100), PendingState.Downloading(40, 500)), downloads.states())
+        finishCall()
+        assertEquals(sdk.resolve(EMULATOR), calls.last().target)
+        assertEquals(PendingState.Downloading(100, 500), downloads.states().last())
+        finishCall()
+        assertEquals(2, calls.size)
+        assertEquals(listOf("A", "B"), created)
+    }
+
+    @Test
+    fun `a tool that turned out to be there counts as downloaded`() = runTest {
+        putTool(platformTools)
+        val downloads = downloads()
+        downloads.add(new("A"), sdk, home, tools)
+        runCurrent()
+        assertEquals(sdk.resolve(EMULATOR), calls.single().target)
+        calls.single().onStep(InstallStep.Downloading(1, 400))
+        assertEquals(PendingState.Downloading(11, 510), downloads.states().single())
+    }
+
+    @Test
+    fun `after a failed version, retry leaves the tools alone`() = runTest {
+        val downloads = downloads()
+        downloads.add(new("A"), sdk, home, tools)
+        runCurrent()
+        finishCall()
+        finishCall()
+        calls.last().onStep(InstallStep.Downloading(90, 100))
+        calls.last().end.completeExceptionally(InstallException(InstallProblem.Offline))
+        runCurrent()
+        assertEquals(PendingState.Failed("Download stopped. Check your connection."), downloads.states().single())
+        downloads.retry(downloads.key("A"))
+        runCurrent()
+        assertEquals(listOf(image(36).dir, image(36).dir), calls.drop(2).map { it.target })
+        calls.last().onStep(InstallStep.Downloading(1, 100))
+        assertEquals(PendingState.Downloading(1, 100), downloads.states().single())
+        finishCall()
+        assertEquals(listOf("A"), created)
+    }
+
+    @Test
+    fun `canceling the version leaves the tools for the next`() = runTest {
+        val downloads = downloads()
+        downloads.add(new("A"), sdk, home, tools)
+        runCurrent()
+        finishCall()
+        finishCall()
+        calls.last().cleanedUp.complete(Unit)
+        downloads.cancel(downloads.key("A"))
+        runCurrent()
+        assertTrue(calls.last().canceled)
+        downloads.add(new("B"), sdk, home, tools)
+        runCurrent()
+        assertEquals(image(36).dir, calls[3].target)
+        assertEquals(4, calls.size)
+    }
+
+    @Test
+    fun `a tool that fails is called the emulator, unless there is more to say`() = runTest {
+        val reasons = mapOf(
+            InstallException(InstallProblem.Other) to "Couldn't install Android Emulator.",
+            IOException("Something else") to "Couldn't install Android Emulator.",
+            InstallException(InstallProblem.DiskFull) to "The disk is full.",
+        )
+        val downloads = downloads()
+        downloads.add(new("A"), sdk, home, tools)
+        for (tool in tools) {
+            for ((problem, reason) in reasons) {
+                runCurrent()
+                assertEquals(sdk.resolve(tool.path), calls.last().target)
+                calls.last().end.completeExceptionally(problem)
+                runCurrent()
+                assertEquals(PendingState.Failed(reason), downloads.states().single())
+                downloads.retry(downloads.key("A"))
+            }
+            runCurrent()
+            finishCall()
+        }
+    }
+
+    @Test
+    fun `every license is saved before the first download`() = runTest {
+        val others = listOf(License("android-sdk-arm-dbt-license", "Other terms"), License("android-sdk-preview-license", "More terms"))
+        val downloads = downloads()
+        downloads.add(new("A"), sdk, home, listOf(tool(PLATFORM_TOOLS, license = others[0]), tool(EMULATOR, license = others[1])))
+        val saved = mutableListOf<Boolean>()
+        onCall = { (others + license).mapTo(saved) { isAccepted(it, sdk) } }
+        runCurrent()
+        assertEquals(sdk.resolve(PLATFORM_TOOLS), calls.single().target)
+        assertEquals(List(3) { true }, saved)
+    }
+
+    @Test
+    fun `an update waits until no emulator runs, and is put in place while none can start`() = runTest {
+        putOldEmulator()
+        running = listOf(true, true, false)
+        val downloads = downloads()
+        downloads.add(new("A"), sdk, home, listOf(emulator))
+        runCurrent()
+        calls.last().onStep(InstallStep.Downloading(400, 400))
+        assertEquals(0, checks, "only once it is ready to be put in place")
+        finishCall()
+        assertEquals(PendingState.WaitingForStop, downloads.states().single())
+        downloads.add(new("B", 35), sdk, home, listOf(emulator))
+        assertEquals(List(2) { PendingState.WaitingForStop }, downloads.states(), "one that joins says so too")
+        advanceTimeBy(2_000)
+        assertEquals(1, checks)
+        runCurrent()
+        assertEquals(2, checks)
+        assertEquals(emptyList(), replaced)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(listOf(EMULATOR to true), replaced)
+        assertEquals(4, checks, "once more while none can start")
+        assertFalse(startsRefused)
+        assertEquals(image(36).dir, calls.last().target)
+    }
+
+    @Test
+    fun `an update looks again as soon as an emulator stops`() = runTest {
+        putOldEmulator()
+        alive.value = setOf("X", "Y")
+        running = listOf(true)
+        val downloads = downloads()
+        downloads.add(new("A"), sdk, home, listOf(emulator))
+        runCurrent()
+        finishCall()
+        alive.value = setOf("X", "Y", "Z")
+        runCurrent()
+        assertEquals(1, checks, "one that starts changes nothing")
+        running = listOf(false)
+        alive.value = setOf("X", "Z")
+        runCurrent()
+        assertEquals(0, testScheduler.currentTime)
+        assertEquals(listOf(EMULATOR to true), replaced)
+    }
+
+    @Test
+    fun `an emulator that started just before the update is waited for`() = runTest {
+        putOldEmulator()
+        // The first check sees none, the one while starts are refused does.
+        running = listOf(false, true, false)
+        val downloads = downloads()
+        downloads.add(new("A"), sdk, home, listOf(emulator))
+        runCurrent()
+        finishCall()
+        assertEquals(2, checks)
+        assertEquals(emptyList(), replaced)
+        assertFalse(startsRefused, "others can start while it waits")
+        assertEquals(PendingState.WaitingForStop, downloads.states().single())
+        advanceTimeBy(2_001)
+        assertEquals(listOf(EMULATOR to true), replaced)
+    }
+
+    @Test
+    fun `an update that waits can be canceled`() = runTest {
+        putOldEmulator()
+        running = listOf(true)
+        val downloads = downloads()
+        downloads.add(new("A"), sdk, home, listOf(emulator))
+        runCurrent()
+        finishCall()
+        assertEquals(PendingState.WaitingForStop, downloads.cancel(downloads.key("A")))
+        running = listOf(false)
+        advanceTimeBy(10_000)
+        assertEquals(1, checks)
+        assertEquals(emptyList(), replaced)
+        downloads.add(new("B", 35), sdk, home)
+        runCurrent()
+        assertEquals(image(35).dir, calls.last().target)
+    }
+
+    @Test
+    fun `platform-tools are replaced while an emulator runs`() = runTest {
+        putTool(platformTools)
+        outdated += PLATFORM_TOOLS
+        running = listOf(true)
+        val downloads = downloads()
+        downloads.add(new("A"), sdk, home, listOf(platformTools))
+        runCurrent()
+        finishCall()
+        assertEquals(listOf(PLATFORM_TOOLS to false), replaced)
+        assertEquals(0, checks)
+    }
+
+    @Test
+    fun `installed tools start the emulator that needs them, once`() = runTest {
+        val downloads = downloads()
+        downloads.installTools(pixel, sdk, tools, cold = true)
+        assertEquals(PendingState.Waiting, downloads.installing())
+        // A second click.
+        downloads.installTools(pixel, sdk, tools, cold = false)
+        runCurrent()
+        calls.last().onStep(InstallStep.Downloading(5, 10))
+        assertEquals(PendingState.Downloading(5, 410), downloads.installing())
+        assertEquals(emptyList(), downloads.pending.value)
+        finishCall()
+        assertEquals(emptyList(), started)
+        finishCall()
+        assertEquals(listOf("Pixel sdk cold"), started)
+        assertEquals(emptyMap(), downloads.installing.value)
+        assertEquals(2, calls.size)
+    }
+
+    @Test
+    fun `a canceled install of tools starts nothing`() = runTest {
+        ignoresCancel = true
+        val downloads = downloads()
+        downloads.installTools(pixel, sdk, listOf(emulator), cold = false)
+        runCurrent()
+        // Too late to stop the install, but not the start.
+        calls.single().end.complete(Unit)
+        assertEquals(PendingState.Waiting, downloads.cancelInstall(pixel.id))
+        runCurrent()
+        assertTrue(Files.exists(sdk.resolve(EMULATOR).resolve(EMULATOR)))
+        assertEquals(emptyList(), started)
+        assertEquals(emptyMap(), downloads.installing.value)
+        assertEquals(null, downloads.cancelInstall(pixel.id))
+    }
+
+    @Test
+    fun `failed tools stay listed until they are retried, asked for again or canceled`() = runTest {
+        val downloads = downloads()
+        val failed = PendingState.Failed("The disk is full.")
+        fun fail() {
+            calls.last().end.completeExceptionally(InstallException(InstallProblem.DiskFull))
+            runCurrent()
+            assertEquals(failed, downloads.installing())
+        }
+        downloads.installTools(pixel, sdk, tools, cold = false)
+        runCurrent()
+        finishCall()
+        fail()
+        downloads.retryInstall(pixel.id)
+        runCurrent()
+        assertEquals(sdk.resolve(EMULATOR), calls[2].target)
+        fail()
+        downloads.installTools(pixel, sdk, listOf(emulator), cold = true)
+        assertEquals(PendingState.Waiting, downloads.installing())
+        runCurrent()
+        fail()
+        assertEquals(failed, downloads.cancelInstall(pixel.id))
+        assertEquals(emptyMap(), downloads.installing.value)
+        downloads.installTools(pixel, sdk, listOf(emulator), cold = true)
+        runCurrent()
+        finishCall()
+        assertEquals(listOf("Pixel sdk cold"), started)
+    }
+
+    @Test
+    fun `without an emulator nothing starts, and retry gets all of the tools again`() = runTest {
+        val downloads = downloads()
+        downloads.installTools(pixel, sdk, listOf(platformTools), cold = false)
+        runCurrent()
+        finishCall()
+        assertEquals(PendingState.Failed("Couldn't install Android Emulator."), downloads.installing())
+        assertEquals(emptyList(), started)
+        Files.delete(sdk.resolve(PLATFORM_TOOLS).resolve(PLATFORM_TOOLS))
+        putTool(emulator)
+        downloads.retryInstall(pixel.id)
+        runCurrent()
+        assertEquals(2, calls.size)
+        finishCall()
+        assertEquals(listOf("Pixel sdk"), started)
+    }
+
+    @Test
+    fun `another SDK drops its installs of tools, but only names the new emulators`() = runTest {
+        val downloads = downloads()
+        val otherSdk = Files.createDirectories(root.resolve("sdk2"))
+        downloads.installTools(pixel, sdk, tools, cold = false)
+        downloads.add(new("A"), sdk, home, tools)
+        runCurrent()
+        calls.single().cleanedUp.complete(Unit)
+        assertEquals(emptyList(), downloads.keepOnly(sdk))
+        assertEquals(setOf(pixel.id), downloads.installing.value.keys)
+        assertEquals(listOf("A"), downloads.keepOnly(otherSdk).map { it.new.name })
+        assertEquals(emptyMap(), downloads.installing.value)
+        runCurrent()
+        assertTrue(calls.single().canceled)
+        assertEquals(emptyList(), started)
+    }
+
+    /** On real threads, like the one above for new emulators. */
+    @Test
+    fun `an emulator is started once, unless its cancel came first`() = runTest {
+        putTool(emulator)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val starts = ConcurrentLinkedQueue<String>()
+        val canceled = ConcurrentLinkedQueue<String>()
+        val downloads = EmulatorDownloads(
+            scope = scope,
+            installPackage = { _, _, _, _, onStep -> onStep(InstallStep.Unpacking) },
+            cleanSdk = { false },
+            createAvd = { _, _ -> error("not reached") },
+            startAvd = { avd, _, _ -> starts += avd.id },
+            whileNoneStarts = { it() },
+            isRunning = { false },
+            processAlive = alive,
+            os = OpenPlatform.Mac,
+        )
+        try {
+            withContext(Dispatchers.Default) {
+                List(300) { i ->
+                    launch {
+                        val avd = pixel.copy(id = "A$i")
+                        downloads.installTools(avd, sdk, tools.take(1 + i % 2), cold = false)
+                        if (i % 3 == 0) yield()
+                        if (i % 2 == 0 && downloads.cancelInstall(avd.id) != null) canceled += avd.id
+                    }
+                }.joinAll()
+                downloads.installing.first { it.isEmpty() }
+            }
+        } finally {
+            scope.cancel()
+        }
+        assertEquals((0 until 300).map { "A$it" }.toSet() - canceled.toSet(), starts.toSet())
+        assertEquals(starts.toSet().size, starts.size)
     }
 }

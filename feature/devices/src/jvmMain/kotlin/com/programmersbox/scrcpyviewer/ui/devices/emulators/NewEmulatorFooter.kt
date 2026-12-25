@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.emulator.formatSize
+import com.programmersbox.scrcpyviewer.emulator.packages.EMULATOR
 import com.programmersbox.scrcpyviewer.emulator.packages.License
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
@@ -34,39 +35,64 @@ import com.programmersbox.scrcpyviewer.ui.theme.Button
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import java.nio.file.Path
 
+internal const val LIST_FAILED = "Couldn't load the list of downloads. Check your connection."
+
+/** The list of downloads may still come: opening the dialog asks for it. */
+internal val RemoteState.isComing: Boolean get() = this == RemoteState.NotLoaded || this == RemoteState.Loading
+
 /** What Create will do, or the [problem] that keeps it off. */
 internal data class FooterNote(val text: String, val problem: Boolean = false)
 
-/** Null when there is no version to create from. [downloading] are the folders of the versions on their way. */
-internal fun footerNote(form: NewEmulatorForm, freeSpace: Long?, downloading: Set<Path> = emptySet()): FooterNote? {
+/**
+ * Null when there is no version to create from. [downloading] are the folders of the versions on their way, and
+ * [loading] says that the list of downloads may still come.
+ */
+internal fun footerNote(
+    form: NewEmulatorForm,
+    freeSpace: Long?,
+    downloading: Set<Path> = emptySet(),
+    loading: Boolean = false,
+): FooterNote? {
     val image = form.image ?: return null
+    val tools = form.tools.forImage(image)
+        ?: return FooterNote(LIST_FAILED, problem = true).takeUnless { loading }
     val shared = image.isIn(downloading)
     createProblem(form, freeSpace, shared)?.let { return FooterNote(it, problem = true) }
-    val size = image.download?.size ?: return FooterNote("Ready in a few seconds. Nothing to download.")
+    if (image.download == null && tools.isEmpty()) return FooterNote("Ready in a few seconds. Nothing to download.")
     if (shared) return FooterNote("Already downloading. Yours is created after it.")
-    return FooterNote("Downloads ${formatSize(size)} from Google first.")
+    val size = (image.download?.size ?: 0) + tools.sumOf { it.size }
+    val from = "Downloads ${formatSize(size)} from Google first"
+    return FooterNote(
+        when {
+            tools.isEmpty() -> "$from."
+            form.tools.emulatorInstalled && tools.any { it.path == EMULATOR } -> "$from, with an update of Android Emulator."
+            // Both tools go by the emulator's name: few know platform-tools.
+            else -> "$from: Android Emulator" + image.download?.let { " and ${image.title}" }.orEmpty() + "."
+        },
+    )
 }
 
 /**
- * The note, the license to accept, Cancel and Create. The buttons are beside the note, or under it when it would get too
- * narrow, and always when there is a [license], which needs the width. [onRead] opens its text.
+ * The note, the licenses to accept, Cancel and Create. The buttons are beside the note, or under it when it would get too
+ * narrow, and always when there are [licenses], which need the width. [ticked] are the accepted texts, and [onRead]
+ * opens one.
  */
 @Composable
 internal fun NewEmulatorFooter(
     note: FooterNote?,
-    license: License?,
-    accepted: Boolean,
-    onAccept: (Boolean) -> Unit,
-    onRead: () -> Unit,
-    linkFocus: FocusRequester,
+    licenses: List<License>,
+    ticked: Set<String>,
+    onTick: (License, Boolean) -> Unit,
+    onRead: (License, FocusRequester) -> Unit,
     canCreate: Boolean,
     onCreate: () -> Unit,
     onCancel: () -> Unit,
     motion: Boolean,
 ) {
-    val asking = remember { MutableTransitionState(license != null) }
-    asking.targetState = license != null
-    val shown = heldWhileLeaving(license != null, license to accepted)
+    val any = licenses.isNotEmpty()
+    val asking = remember { MutableTransitionState(any) }
+    asking.targetState = any
+    val shown = heldWhileLeaving(any, licenses to ticked)
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 24.dp, top = 12.dp, end = 24.dp, bottom = 20.dp)) {
         // The license has all of the width at once, also while the note beside the buttons is still getting it.
         val whole = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).width(maxWidth)
@@ -75,7 +101,7 @@ internal fun NewEmulatorFooter(
                 Column {
                     NoteLine(note, motion)
                     AnimatedVisibility(asking, whole, enter = licenseEnter(motion), exit = shrinkExit(motion)) {
-                        shown.first?.let { LicenseRow(it, shown.second, onAccept, onRead, linkFocus, motion, Modifier.padding(top = 8.dp)) }
+                        LicenseBoxes(shown.first, shown.second, onTick, onRead, motion, Modifier.padding(top = 8.dp))
                     }
                 }
             },
@@ -86,7 +112,7 @@ internal fun NewEmulatorFooter(
                 }
             },
             // The buttons come back up once the license is gone, so the two never cross.
-            textMin = if (license != null || asking.currentState) Dp.Infinity else 150.dp,
+            textMin = if (any || asking.currentState) Dp.Infinity else 150.dp,
             fillControlWhenStacked = true,
         )
     }

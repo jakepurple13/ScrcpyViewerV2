@@ -419,6 +419,7 @@ class AdbModule {
         @Provided dataDir: DataDir,
         scope: AppScope,
         telemetry: Telemetry,
+        @Provided environment: EmulatorEnvironment,
     ): EmulatorLauncher = EmulatorLauncher(
         adb = client,
         devices = tracker.devices,
@@ -427,6 +428,7 @@ class AdbModule {
         logDir = dataDir.path.resolve("emulator-logs"),
         scope = scope,
         telemetry = telemetry,
+        realArch = environment.realArch,
     )
 
     /** No request timeout, as an Android version is 1 to 2 GB; connect and read stalls still fail. */

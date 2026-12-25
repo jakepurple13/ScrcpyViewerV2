@@ -16,16 +16,20 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.io.readByteArray
 
-private const val BASE_URL = "https://dl.google.com/android/repository/sys-img/"
+private const val TOOLS_URL = "https://dl.google.com/android/repository/"
+private const val IMAGES_URL = "${TOOLS_URL}sys-img/"
 private val lists = listOf("android", "google_apis", "google_apis_playstore", "android-wear", "android-tv")
 
-/** Today's lists are under 300 KB. */
+/** Today's lists are under 500 KB. */
 private const val MAX_LIST_BYTES = 16L * 1024 * 1024
 
 /** The app can stay open for weeks, and Google may replace what an old list names. */
 private const val KEPT_MILLIS = 24L * 60 * 60 * 1000
 
-/** The versions Google offers for download, asked for once and kept for a day by [clock] (wall time, ms). */
+/**
+ * The versions Google offers for download, and the tools that run them, asked for once and kept for a day by [clock]
+ * (wall time, ms).
+ */
 class RemoteImages(
     private val client: HttpClient,
     private val os: OpenPlatform = OpenPlatform.current(),
@@ -59,20 +63,24 @@ class RemoteImages(
     private fun isOld(): Boolean = loadedAt?.let { clock() - it !in 0 until KEPT_MILLIS } ?: false
 
     private suspend fun fetchAll(): List<RemotePackage> = coroutineScope {
-        val there = lists.map { async { fetch(it) } }.awaitAll().filterNotNull()
+        // Nothing runs without the tools, so unlike an image list theirs may not be missing.
+        val tools = async {
+            checkNotNull(fetch(TOOLS_URL, "repository2-3.xml")) { "The list of tools is not there any more" }
+        }
+        val there = lists.map { async { fetch("$IMAGES_URL$it/", "sys-img2-4.xml") } }.awaitAll().filterNotNull()
         check(there.isNotEmpty()) { "None of the lists is there any more" }
-        there.flatten()
+        there.flatten() + tools.await()
     }
 
-    /** Null when Google no longer has [list], which must not hide the versions of the others. */
-    private suspend fun fetch(list: String): List<RemotePackage>? {
-        val base = "$BASE_URL$list/"
-        val xml = client.prepareGet("${base}sys-img2-4.xml").execute { response ->
+    /** Null when Google no longer has the list, which for an image list must not hide the versions of the others. */
+    private suspend fun fetch(base: String, file: String): List<RemotePackage>? {
+        val url = base + file
+        val xml = client.prepareGet(url).execute { response ->
             if (response.status == HttpStatusCode.NotFound || response.status == HttpStatusCode.Gone) return@execute null
-            check(response.status.isSuccess()) { "$list: ${response.status}" }
+            check(response.status.isSuccess()) { "$url: ${response.status}" }
             response.bodyAsChannel().readRemaining(MAX_LIST_BYTES + 1).readByteArray()
         } ?: return null
-        check(xml.size <= MAX_LIST_BYTES) { "$list: the list is too large" }
+        check(xml.size <= MAX_LIST_BYTES) { "$url: the list is too large" }
         return parsePackageList(xml, base, os)
     }
 }

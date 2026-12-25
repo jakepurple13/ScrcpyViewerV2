@@ -64,7 +64,7 @@ internal val tagRows = listOf(playStoreTags, phoneTags, watchTags, tvTags)
 internal fun hostAbis(arch: String = System.getProperty("os.arch")): List<String> =
     if (arch.lowercase() in setOf("aarch64", "arm64")) listOf("arm64-v8a") else listOf("x86_64", "x86")
 
-private fun folders(dir: Path): List<Path> =
+internal fun folders(dir: Path): List<Path> =
     runCatching { Files.list(dir).use { s -> s.filter { Files.isDirectory(it) }.toList() } }.getOrDefault(emptyList())
 
 /**

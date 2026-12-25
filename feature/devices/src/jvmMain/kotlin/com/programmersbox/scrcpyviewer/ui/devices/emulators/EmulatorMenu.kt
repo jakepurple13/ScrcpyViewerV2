@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AcUnit
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.Icon
@@ -65,7 +66,7 @@ internal fun canWipe(row: EmulatorRow): Boolean =
     (row.state is AvdState.Stopped || row.state is AvdState.Failed) && !row.wiping && !row.exiting && !row.deleting
 
 /**
- * The ⋮ menu's items: the AVD id, Cold boot (Stopped or Failed only), the Mirror when ready and Show emulator window
+ * The ⋮ menu's items: the AVD id, Cold boot (Stopped or Failed only), Dismiss ([installFailed] only), the Mirror when ready and Show emulator window
  * checkboxes (which leave the menu open), a divider, Show in Finder / Show in folder, Wipe data… and Delete emulator…
  * ([onWipe] and [onDelete] open their confirm dialogs; both enabled only when [canWipe]). Cold boot comes and goes, and
  * the last two's enabled state changes, with a crossfade. Internal for screenshots (popups do not render offscreen).
@@ -79,6 +80,10 @@ fun EmulatorMenu(
     onDelete: () -> Unit = {},
     motion: Boolean = !LocalReduceMotion.current,
     platform: OpenPlatform = OpenPlatform.current(),
+    /** While its tools are on their way, which starts it: no other start is offered. */
+    installing: Boolean = false,
+    /** Those couldn't be downloaded: Dismiss drops that, and leaves the emulator as it was. */
+    installFailed: Boolean = false,
 ) {
     val id = row.avd.id
     Text(
@@ -86,7 +91,8 @@ fun EmulatorMenu(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
     )
-    val canColdBoot = (row.state is AvdState.Stopped || row.state is AvdState.Failed) && !row.wiping && !row.deleting
+    val canColdBoot =
+        (row.state is AvdState.Stopped || row.state is AvdState.Failed) && !row.wiping && !row.deleting && !installing
     val coldBoot = remember { MutableTransitionState(canColdBoot) }
     coldBoot.targetState = canColdBoot
     AnimatedVisibility(coldBoot, enter = menuItemEnter(motion), exit = menuItemExit(motion)) {
@@ -94,6 +100,15 @@ fun EmulatorMenu(
             text = { Text("Cold boot") },
             onClick = { onDismiss(); onEvent(EmulatorEvent.ColdBoot(id)) },
             leadingIcon = { Icon(Icons.Filled.AcUnit, contentDescription = null, Modifier.size(18.dp)) },
+        )
+    }
+    val dismiss = remember { MutableTransitionState(installFailed) }
+    dismiss.targetState = installFailed
+    AnimatedVisibility(dismiss, enter = menuItemEnter(motion), exit = menuItemExit(motion)) {
+        DropdownMenuItem(
+            text = { Text("Dismiss") },
+            onClick = { onDismiss(); onEvent(EmulatorEvent.CancelInstall(id)) },
+            leadingIcon = { Icon(Icons.Filled.Close, contentDescription = null, Modifier.size(18.dp)) },
         )
     }
     DropdownMenuItem(

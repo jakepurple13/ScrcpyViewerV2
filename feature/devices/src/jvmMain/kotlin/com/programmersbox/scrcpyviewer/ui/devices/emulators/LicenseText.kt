@@ -1,6 +1,8 @@
 package com.programmersbox.scrcpyviewer.ui.devices.emulators
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.LocalScrollbarStyle
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.VerticalScrollbar
@@ -28,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -50,12 +53,96 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.emulator.packages.License
+import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
 import com.programmersbox.scrcpyviewer.emulator.packages.title
 import com.programmersbox.scrcpyviewer.ui.common.dialogWidth
 import com.programmersbox.scrcpyviewer.ui.theme.Checkbox
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import kotlinx.coroutines.launch
+
+/** The licenses of [packages] that still have to be accepted. */
+internal fun licensesAsked(packages: List<RemotePackage>, toAccept: Map<String, License>): List<License> =
+    packages.map { it.license }.filter { it.id in toAccept }.distinct()
+
+/** The ticked license [texts]. A tick is for the text it was put under. */
+internal class LicenseTicks(ticked: Set<String>) {
+    var texts by mutableStateOf(ticked)
+        private set
+
+    fun tick(license: License, on: Boolean) {
+        texts = if (on) texts + license.text else texts - license.text
+    }
+
+    fun covers(licenses: List<License>): Boolean = licenses.all { it.text in texts }
+}
+
+/**
+ * The ticks for [asked]. A text that is no longer asked for loses its tick, unless nothing is asked for at all, as for a
+ * version that is installed.
+ */
+@Composable
+internal fun rememberLicenseTicks(asked: List<License>): LicenseTicks {
+    val texts = heldWhileLeaving(asked.isNotEmpty(), asked.mapTo(mutableSetOf()) { it.text }.toSet())
+    val last = remember { Held(LicenseTicks(emptySet())) }
+    return remember(texts) { LicenseTicks(last.value.texts.filterTo(mutableSetOf()) { it in texts }) }.also { last.value = it }
+}
+
+/** The license whose text is open, and the link that opened it, which gets the focus back. */
+internal class LicenseReader {
+    private var open by mutableStateOf(false)
+    private var license by mutableStateOf<License?>(null)
+    private var link: FocusRequester? = null
+
+    fun read(license: License, link: FocusRequester) {
+        this.license = license
+        this.link = link
+        open = true
+    }
+
+    /** The text itself, over the dialog that asks. */
+    @Composable
+    fun Text(motion: Boolean) {
+        license?.let {
+            LicenseDialog(open, it, motion, onDismiss = {
+                open = false
+                runCatching { link?.requestFocus() }
+            })
+        }
+    }
+}
+
+/**
+ * A [LicenseRow] for each text of [licenses]: those with the same text share one. A box that comes or goes while the
+ * others stay grows or shrinks.
+ */
+@Composable
+internal fun LicenseBoxes(
+    licenses: List<License>,
+    ticked: Set<String>,
+    onTick: (License, Boolean) -> Unit,
+    onRead: (License, FocusRequester) -> Unit,
+    motion: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val boxes = licenses.distinctBy { it.text }
+    val first = remember { boxes.size }
+    val most = remember { Held(boxes.size) }
+    most.value = maxOf(most.value, boxes.size)
+    Column(modifier) {
+        // By place, so that a box whose license changes stays and fades to the new name.
+        repeat(most.value) { at ->
+            val license = boxes.getOrNull(at)
+            val shown = heldWhileLeaving(license != null, license?.let { it to (it.text in ticked) })
+            val visible = remember { MutableTransitionState(at < first) }
+            visible.targetState = license != null
+            AnimatedVisibility(visible, enter = growEnter(motion), exit = shrinkExit(motion)) {
+                val link = remember { FocusRequester() }
+                shown?.let { (of, accepted) -> LicenseRow(of, accepted, { onTick(of, it) }, { onRead(of, link) }, link, motion) }
+            }
+        }
+    }
+}
 
 /** "I accept the <license>": a checkbox for the whole row, and in it a link to the text, with [linkFocus]. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -107,7 +194,7 @@ private const val MORE_PARAGRAPHS = 4
 private val paragraphBreak = Regex("""\n\s*\n""")
 
 /**
- * The text of [license], over the New emulator dialog. It is tens of KB, so laying all of it out at once would hold up
+ * The text of [license], over the dialog that asks for it. It is tens of KB, so laying all of it out at once would hold up
  * the opening: the part below the window follows over the next frames. All of it can be selected.
  */
 @Composable

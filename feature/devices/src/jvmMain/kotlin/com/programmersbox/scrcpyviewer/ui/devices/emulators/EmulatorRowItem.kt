@@ -69,11 +69,13 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import com.programmersbox.scrcpyviewer.emulator.AccelProblem
 import com.programmersbox.scrcpyviewer.emulator.AvdKind
 import com.programmersbox.scrcpyviewer.emulator.AvdState
 import com.programmersbox.scrcpyviewer.emulator.BootStage
 import com.programmersbox.scrcpyviewer.emulator.PendingState
 import com.programmersbox.scrcpyviewer.emulator.SystemImage
+import com.programmersbox.scrcpyviewer.emulator.TurnOnStatus
 import com.programmersbox.scrcpyviewer.emulator.formatSize
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.animateHeight
@@ -120,10 +122,8 @@ internal data class Subtitle(
     val lines: Int = if (error) 2 else 1,
 )
 
-internal fun subtitle(listed: ListedRow): Subtitle = when (listed) {
-    is ListedRow.Real -> subtitle(listed.row)
-    is ListedRow.Pending -> pendingSubtitle(listed.new.state)
-}
+internal fun subtitle(listed: ListedRow): Subtitle =
+    listed.progress?.let(::pendingSubtitle) ?: subtitle((listed as ListedRow.Real).row)
 
 internal fun subtitle(row: EmulatorRow): Subtitle = when {
     row.deleting -> Subtitle("Deleting…")
@@ -145,8 +145,22 @@ internal fun subtitle(row: EmulatorRow): Subtitle = when {
         )
         is AvdState.Running -> Subtitle(s.serial, mono = true)
         is AvdState.Stopping -> Subtitle(s.serial, mono = true)
-        is AvdState.Failed -> Subtitle(s.reason, error = true)
+        is AvdState.Failed -> when {
+            // Its first lines wouldn't say what to do.
+            s.problem != null -> Subtitle(if (row.needsRestart) RESTART_WINDOWS else s.reason, error = true, lines = Int.MAX_VALUE)
+            else -> Subtitle(s.reason, error = true)
+        }
     }
+}
+
+/** The feature is on, but only once Windows has restarted. */
+private val EmulatorRow.needsRestart: Boolean get() = turnOn == TurnOnStatus.RestartNeeded
+
+/** What Fix… helps with, or null when the row doesn't offer it. */
+private fun fixable(listed: ListedRow): AccelProblem? {
+    val row = (listed as? ListedRow.Real)?.row ?: return null
+    if (listed.progress != null || row.wiping || row.deleting) return null
+    return (row.state as? AvdState.Failed)?.problem?.takeIf { it.hasFix }
 }
 
 /** Seconds since [startedAt] (wall clock), checked each frame and changed once a second; 0 when null. */
@@ -190,7 +204,22 @@ internal fun EmulatorRowItem(
     val elapsed = rememberElapsedSeconds(booting?.startedAt, now)
     var confirmWipe by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var fixing by remember { mutableStateOf(false) }
+    val problem = fixable(listed)
     if (row != null) {
+        // One that starts again has nothing left to fix.
+        LaunchedEffect(problem) { if (problem == null) fixing = false }
+        val shownProblem = heldWhileLeaving(problem != null, problem)
+        if (shownProblem != null) {
+            AccelerationDialog(
+                visible = fixing && problem != null,
+                problem = shownProblem,
+                status = row.turnOn,
+                onTurnOn = { onEvent(EmulatorEvent.TurnOnVirtualization(row.avd.id)) },
+                onDismiss = { fixing = false },
+                motion = motion,
+            )
+        }
         WipeDialog(
             visible = confirmWipe && !row.deleting,
             name = row.avd.name,
@@ -237,8 +266,11 @@ internal fun EmulatorRowItem(
             Column {
                 Text(listed.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 RowSubtitle(subtitle(listed), motion)
+                AnimatedVisibility(problem != null && row?.needsRestart == false, enter = growEnter(motion), exit = shrinkExit(motion)) {
+                    InlineButton({ fixing = true }) { Text("Fix…") }
+                }
                 BootTrack(row, elapsed, motion)
-                PendingTrack(pending, motion)
+                PendingTrack(listed.progress, listed.queued, motion)
             }
         },
         controls = { RowControls(listed, elapsed, onEvent, motion) },
@@ -251,7 +283,10 @@ internal fun EmulatorRowItem(
                     menuInitiallyOpen, motion,
                 ) { dismiss ->
                     if (row != null) {
-                        EmulatorMenu(row, onEvent, dismiss, onWipe = { confirmWipe = true }, onDelete = { confirmDelete = true }, motion)
+                        EmulatorMenu(
+                            row, onEvent, dismiss, onWipe = { confirmWipe = true }, onDelete = { confirmDelete = true }, motion,
+                            installing = listed.progress != null, installFailed = listed.progress is PendingState.Failed,
+                        )
                     } else if (pending != null) {
                         PendingMenu(onDelete = { dismiss(); onEvent(EmulatorEvent.CancelPending(pending.new.key)) }, motion)
                     }
@@ -386,32 +421,28 @@ private enum class ChipKind { Booting, Running, Stopping, Failed, Downloading }
 
 private enum class ButtonKind { Start, Stop, None, Retry, Cancel }
 
-private fun chipKind(listed: ListedRow): ChipKind? = when (listed) {
-    is ListedRow.Real -> when (listed.row.state) {
+private fun chipKind(listed: ListedRow): ChipKind? = when (listed.progress) {
+    is PendingState.Downloading -> ChipKind.Downloading
+    // A failed one says all of its reason instead, which needs the room.
+    null -> when ((listed as ListedRow.Real).row.state) {
         AvdState.Stopped -> null
         is AvdState.Booting -> ChipKind.Booting
         is AvdState.Running -> ChipKind.Running
         is AvdState.Stopping -> ChipKind.Stopping
         is AvdState.Failed -> ChipKind.Failed
     }
-    is ListedRow.Pending -> when (listed.new.state) {
-        is PendingState.Downloading -> ChipKind.Downloading
-        // A failed one says all of its reason instead, which needs the room.
-        else -> null
-    }
+    else -> null
 }
 
-private fun buttonKind(listed: ListedRow): ButtonKind = when (listed) {
-    is ListedRow.Real -> when (listed.row.state) {
+private fun buttonKind(listed: ListedRow): ButtonKind = when (listed.progress) {
+    PendingState.Waiting, is PendingState.Downloading, is PendingState.Unpacking, PendingState.WaitingForStop -> ButtonKind.Cancel
+    PendingState.Creating -> ButtonKind.None
+    is PendingState.Failed -> ButtonKind.Retry
+    null -> when ((listed as ListedRow.Real).row.state) {
         AvdState.Stopped -> ButtonKind.Start
         is AvdState.Booting, is AvdState.Running -> ButtonKind.Stop
         is AvdState.Stopping -> ButtonKind.None
         is AvdState.Failed -> ButtonKind.Retry
-    }
-    is ListedRow.Pending -> when (listed.new.state) {
-        PendingState.Waiting, is PendingState.Downloading, PendingState.Unpacking -> ButtonKind.Cancel
-        PendingState.Creating -> ButtonKind.None
-        is PendingState.Failed -> ButtonKind.Retry
     }
 }
 
@@ -420,7 +451,7 @@ private fun buttonKind(listed: ListedRow): ButtonKind = when (listed) {
 private fun RowControls(listed: ListedRow, elapsed: State<Int>, onEvent: (EmulatorEvent) -> Unit, motion: Boolean) {
     val chip = chipKind(listed)
     val button = buttonKind(listed)
-    val download = (listed as? ListedRow.Pending)?.new?.state as? PendingState.Downloading
+    val download = listed.progress as? PendingState.Downloading
     val percent = heldWhileLeaving(download != null, download?.percent ?: 0)
     // Held off while the AVD's files are being wiped or deleted (the launcher refuses it too), or the row leaves.
     val leaving = when (listed) {
@@ -454,7 +485,10 @@ private fun RowControls(listed: ListedRow, elapsed: State<Int>, onEvent: (Emulat
             when (kind) {
                 ButtonKind.Start -> TonalAction("Start", Icons.Filled.PlayArrow, startable) { send({ EmulatorEvent.Start(it) }, { null }) }
                 ButtonKind.Retry -> TonalAction("Retry", Icons.Filled.Replay, startable) {
-                    send({ EmulatorEvent.Retry(it) }, { EmulatorEvent.RetryPending(it) })
+                    send(
+                        { if (listed.progress != null) EmulatorEvent.RetryInstall(it) else EmulatorEvent.Retry(it) },
+                        { EmulatorEvent.RetryPending(it) },
+                    )
                 }
                 ButtonKind.Stop -> IconAction("Stop", Icons.Filled.Stop, 32.dp, 20.dp, enabled = !leaving, motion) {
                     send({ EmulatorEvent.Stop(it) }, { null })
@@ -463,7 +497,9 @@ private fun RowControls(listed: ListedRow, elapsed: State<Int>, onEvent: (Emulat
                 ButtonKind.Cancel -> Box(Modifier.height(32.dp), contentAlignment = Alignment.Center) {
                     IconAction("Cancel download", Icons.Filled.Close, 28.dp, 18.dp, enabled = !leaving, motion) {
                         // It comes in where Retry was: the second click of a double-click there must not cancel again.
-                        if (transition.currentState == EnterExitState.Visible) send({ null }, { EmulatorEvent.CancelPending(it) })
+                        if (transition.currentState == EnterExitState.Visible) {
+                            send({ EmulatorEvent.CancelInstall(it) }, { EmulatorEvent.CancelPending(it) })
+                        }
                     }
                 }
                 ButtonKind.None -> Spacer(Modifier.size(0.dp, 32.dp))

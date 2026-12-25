@@ -1,11 +1,16 @@
 package com.programmersbox.scrcpyviewer.emulator.packages
 
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission.GROUP_EXECUTE
+import java.nio.file.attribute.PosixFilePermission.OTHERS_EXECUTE
+import java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE
 import java.util.zip.ZipException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class UnpackTest {
@@ -37,6 +42,41 @@ class UnpackTest {
         assertEquals(big.length + 1L, unpackedSize(zip))
         // On Windows this fails while the zip is still open.
         Files.delete(zip)
+    }
+
+    @Test
+    fun `a file the zip marks as a program can be executed`() {
+        if ("posix" !in root.fileSystem.supportedFileAttributeViews()) return
+        val zip = zip(
+            zipOf("top/run" to "#!/bin/sh", "top/data" to "x", "top/sly" to "x").withModes(
+                "top/run" to "100755".toInt(8),
+                "top/data" to "100644".toInt(8),
+                // Setuid and writable by all: only the execute bits may come of it.
+                "top/sly" to "104777".toInt(8),
+            ),
+        )
+        val top = unpack(zip, into) {}
+        assertTrue(Files.isExecutable(top.resolve("run")))
+        assertFalse(Files.isExecutable(top.resolve("data")))
+        fun permissions(name: String) = Files.getPosixFilePermissions(top.resolve(name))
+        val execute = setOf(OWNER_EXECUTE, GROUP_EXECUTE, OTHERS_EXECUTE)
+        assertEquals(permissions("data") + execute, permissions("run"))
+        assertEquals(permissions("run"), permissions("sly"))
+        assertEquals(0, (Files.getAttribute(top.resolve("sly"), "unix:mode") as Int) and "7000".toInt(8))
+    }
+
+    @Test
+    fun `the execute bit is set before the file is forced to disk`() {
+        if ("posix" !in root.fileSystem.supportedFileAttributeViews()) return
+        var executable: Boolean? = null
+        val disk = object : Disk() {
+            override fun force(path: Path, channel: FileChannel) {
+                executable = Files.isExecutable(path)
+                super.force(path, channel)
+            }
+        }
+        unpack(zip(zipOf("top/run" to "x").withModes("top/run" to "100755".toInt(8))), into, disk) {}
+        assertEquals(true, executable)
     }
 
     @Test

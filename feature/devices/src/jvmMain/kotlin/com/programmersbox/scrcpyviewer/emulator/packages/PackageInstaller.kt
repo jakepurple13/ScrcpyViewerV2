@@ -2,8 +2,8 @@ package com.programmersbox.scrcpyviewer.emulator.packages
 
 import com.programmersbox.scrcpyviewer.emulator.deleteEntry
 import com.programmersbox.scrcpyviewer.emulator.deleteTree
-import com.programmersbox.scrcpyviewer.emulator.installedImages
 import com.programmersbox.scrcpyviewer.emulator.isLink
+import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import io.ktor.client.HttpClient
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.HttpResponse
@@ -19,6 +19,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.AccessDeniedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -39,17 +40,23 @@ sealed interface InstallStep {
     data object Unpacking : InstallStep
 }
 
-/** [Busy]: another install, maybe by another copy of the app, is running in the same SDK. */
-enum class InstallProblem { Offline, Damaged, DiskFull, Busy, Other }
+/**
+ * [Busy]: another install, maybe by another copy of the app, is running in the same SDK. [OtherFiles]: where the package
+ * goes is a folder of the user's own, [InstallException.folder].
+ */
+enum class InstallProblem { Offline, Damaged, DiskFull, Busy, OtherFiles, Other }
 
 /** An install that failed and left the SDK as it was. */
-class InstallException(val problem: InstallProblem, cause: Throwable? = null) : IOException(problem.name, cause)
+class InstallException(val problem: InstallProblem, cause: Throwable? = null, val folder: Path? = null) :
+    IOException(problem.name, cause)
 
 /** The app's own folder in an SDK. A download is on the same disk there, so the last step is only a move. */
 private const val HOME = ".scrcpy-vwr"
 private const val LOCK = "lock"
 private const val PREVIOUS = "previous"
-private const val IMAGES = "system-images"
+
+/** What [PREVIOUS] is called once it has a replacement, and is only there to be deleted. */
+private const val REPLACED = "replaced"
 private val installFolder = Regex("install-[0-9a-f-]{36}")
 
 /** Often enough to look smooth. */
@@ -70,51 +77,73 @@ private const val FULL_BYTES = 64L * 1024 * 1024
 private val heldHere = ConcurrentHashMap.newKeySet<Path>()
 
 /**
- * Installs Android versions into an SDK that Android Studio and other copies of the app use too. Everything is prepared
- * in a folder of its own inside [HOME] and checked there, then moved into place, so a cancel or a failure leaves the SDK
- * as it was. [freeSpace] is what is left on the disk of a folder.
+ * Installs Android versions and tools into an SDK that Android Studio and other copies of the app use too. Everything is
+ * prepared in a folder of its own inside [HOME] and checked there, then moved into place, so a cancel or a failure leaves
+ * the SDK as it was. [freeSpace] is what is left on the disk of a folder, and [os] the system that the tools are for.
  */
 class PackageInstaller internal constructor(
     private val client: HttpClient,
     private val freeSpace: (Path) -> Long,
     private val disk: Disk,
+    private val os: OpenPlatform = OpenPlatform.current(),
 ) {
     constructor(client: HttpClient, freeSpace: (Path) -> Long = { Files.getFileStore(it).usableSpace }) :
         this(client, freeSpace, Disk())
 
     /**
-     * Downloads [pkg] and installs it at [target], its own folder in [sdkRoot]. Returns at once when [target] is already
-     * installed. Throws an [InstallException] when it fails. A cancel waits until everything temporary is deleted; one that
-     * comes after the last step leaves the version installed. [onStep] is called on a background thread.
+     * Downloads [pkg] and installs it at [target], its own folder in [sdkRoot]. Returns at once when what is installed there
+     * will do: any revision of an image, or the same or a newer one of a tool. Throws an [InstallException] when it fails. A
+     * cancel waits until everything temporary is deleted; one that comes after the last step leaves the package installed.
+     *
+     * [beforeReplace] is only called to replace a tool, even an incomplete one, since that can be running too. It is called
+     * once the new package is ready, and must call `move`, which replaces the old one. It may wait first, until nothing uses
+     * that, and is still in charge when it has to go back. Without it, the old one is replaced at once.
+     * [onStep] is called on a background thread.
      */
-    suspend fun install(pkg: RemotePackage, sdkRoot: Path, target: Path, onStep: (InstallStep) -> Unit) =
-        withContext(Dispatchers.IO) {
-            try {
-                requireOwnFolder(pkg, sdkRoot, target)
-                if (isInstalled(target, sdkRoot)) return@withContext
-                val home = sdkRoot.resolve(HOME)
-                refuseLinks(home, sdkRoot)
-                refuseLinks(target, sdkRoot)
-                Files.createDirectories(home)
-                val context = currentCoroutineContext()
-                val lock = waitForLock(home) { context.ensureActive() } ?: throw InstallException(InstallProblem.Busy)
-                lock.use {
-                    // The one that held the lock may have installed the same version.
-                    if (!isInstalled(target, sdkRoot)) installLocked(pkg, sdkRoot, target, onStep)
-                }
-            } catch (e: Exception) {
-                // A cancel can also surface as an error of the connection it closed.
-                currentCoroutineContext().ensureActive()
-                throw e as? InstallException ?: InstallException(problemOf(e), e)
+    suspend fun install(
+        pkg: RemotePackage,
+        sdkRoot: Path,
+        target: Path,
+        // Not "= { it() }": the Kotlin 2.4.21 compiler crashes on that when only tests leave it out.
+        beforeReplace: (suspend (move: suspend () -> Unit) -> Unit)? = null,
+        onStep: (InstallStep) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        val made = mutableListOf<Path>()
+        try {
+            val kind = ownKind(pkg, sdkRoot, target, os)
+            if (kind.hasAtLeast(pkg.revision, sdkRoot)) return@withContext
+            val home = sdkRoot.resolve(HOME)
+            refuseLinks(home, sdkRoot)
+            refuseLinks(target, sdkRoot)
+            refuseOtherFiles(kind, sdkRoot)
+            makeFolders(home, made)
+            val context = currentCoroutineContext()
+            val lock = waitForLock(home) { context.ensureActive() } ?: throw InstallException(InstallProblem.Busy)
+            lock.use {
+                // First, since they take up space, and what one puts back may do.
+                deleteInstallFolders(sdkRoot)
+                // The one that held the lock may have installed the same package.
+                if (!kind.hasAtLeast(pkg.revision, sdkRoot)) installLocked(pkg, kind, sdkRoot, beforeReplace ?: { it() }, onStep)
             }
+        } catch (e: Exception) {
+            // Only empty ones go. Once the lock was there, its file stays and keeps them.
+            made.asReversed().forEach { runCatching { Files.delete(it) } }
+            // A cancel can also surface as an error of the connection it closed.
+            currentCoroutineContext().ensureActive()
+            throw e as? InstallException ?: InstallException(problemOf(e), e)
         }
+    }
 
-    private suspend fun installLocked(pkg: RemotePackage, sdkRoot: Path, target: Path, onStep: (InstallStep) -> Unit) {
+    private suspend fun installLocked(
+        pkg: RemotePackage,
+        kind: PackageKind,
+        sdkRoot: Path,
+        beforeReplace: suspend (move: suspend () -> Unit) -> Unit,
+        onStep: (InstallStep) -> Unit,
+    ) {
         val folder = sdkRoot.resolve(HOME).resolve("install-${UUID.randomUUID()}")
-        // First, since they take up space.
-        deleteInstallFolders(sdkRoot)
-        // The zip, and twice that unpacked: more than any image needs. Checked again when the real size is known.
-        requireSpace(sdkRoot, 3 * pkg.size)
+        // Checked again when the real size is known.
+        requireSpace(sdkRoot, kind.spaceFactor * pkg.size)
         val context = currentCoroutineContext()
         try {
             Files.createDirectory(folder)
@@ -123,18 +152,36 @@ class PackageInstaller internal constructor(
             onStep(InstallStep.Unpacking)
             requireSpace(sdkRoot, unpackedSize(zip))
             val ready = onDisk(sdkRoot) { unpack(zip, folder.resolve("unpacked"), disk) { context.ensureActive() } }
-            for (name in listOf("system.img", "source.properties")) {
-                if (!hasContent(ready.resolve(name))) throw ZipException("No $name")
-            }
+            requirePackage(ready, kind)
             // Last, as it is what makes Android Studio take a folder for a package.
             onDisk(sdkRoot) { writePackageXml(pkg, ready.resolve("package.xml")) }
             // A power cut must not leave a version that is listed but has empty files.
             Files.walk(ready).use { it.toList() }.filter { Files.isDirectory(it) }.forEach(::forceFolder)
             context.ensureActive()
-            moveIn(ready, folder, sdkRoot, target) { context.ensureActive() }
+            val move = Move(ready, folder, sdkRoot, kind, pkg.revision) { context.ensureActive() }
+            if (kind.program != null && exists(kind.folderIn(sdkRoot)) && !kind.hasAtLeast(pkg.revision, sdkRoot)) {
+                var moved = false
+                beforeReplace {
+                    context.ensureActive()
+                    moveIn(move)
+                    moved = true
+                }
+                check(moved) { "The new package was never moved in" }
+            } else {
+                moveIn(move)
+            }
         } finally {
             cleanUp(folder, sdkRoot)
         }
+    }
+
+    /** Throws when [ready], as unpacked, isn't a package of [kind] that works. */
+    private fun requirePackage(ready: Path, kind: PackageKind) {
+        if (kind.topFolder.let { it != null && it != ready.name }) throw ZipException("Not ${kind.topFolder}: ${ready.name}")
+        for (name in kind.neededFiles) if (!hasContent(ready.resolve(name))) throw ZipException("No $name")
+        // Windows has no such thing, and its zips don't say.
+        val program = kind.program?.takeIf { os != OpenPlatform.Windows } ?: return
+        if (!Files.isExecutable(ready.resolve(program))) throw ZipException("$program can't be executed")
     }
 
     /** A free space that can't be read doesn't block. */
@@ -226,35 +273,54 @@ class PackageInstaller internal constructor(
         }
     }
 
+    /** Puts [ready] in place in [sdkRoot]. What is in the way goes into [folder]. */
+    private class Move(
+        val ready: Path,
+        val folder: Path,
+        val sdkRoot: Path,
+        val kind: PackageKind,
+        val revision: Revision,
+        val ensureActive: () -> Unit,
+    )
+
     /**
-     * Moves [ready] to [target]. Something incomplete there is moved into [folder] first; [cleanUp] deletes it, or puts it
-     * back when this fails. An install that appeared meanwhile is kept, and [ready] is not needed.
+     * Something older or incomplete that is in the way is moved into the install's folder first, and goes back when this
+     * fails; [cleanUp] deletes it, or tries again. The user's own files are never moved. One that will do and appeared
+     * meanwhile is kept, and ours isn't needed.
      */
-    private fun moveIn(ready: Path, folder: Path, sdkRoot: Path, target: Path, ensureActive: () -> Unit) {
-        if (isInstalled(target, sdkRoot)) return
+    private fun moveIn(new: Move) {
+        val sdkRoot = new.sdkRoot
+        if (new.kind.hasAtLeast(new.revision, sdkRoot)) return
+        val target = new.kind.folderIn(sdkRoot)
+        val previous = new.folder.resolve(PREVIOUS)
         refuseLinks(target, sdkRoot)
+        // Again: what is moved aside is deleted later.
+        refuseOtherFiles(new.kind, sdkRoot)
+        val parents = generateSequence(target.parent) { it.parent }.take(new.kind.folder.size).toList()
         val made = mutableListOf<Path>()
         try {
-            for (parent in listOf(target.parent.parent.parent, target.parent.parent, target.parent)) {
-                if (Files.isDirectory(parent)) continue
-                Files.createDirectory(parent)
-                made.add(parent)
+            for (folder in parents.asReversed() + new.kind.emptyFolders.map(sdkRoot::resolve)) {
+                if (exists(folder)) continue
+                Files.createDirectory(folder)
+                made.add(folder)
             }
             if (exists(target)) {
                 // Its path in the SDK is kept, so that it can be put back even after a crash.
-                val aside = folder.resolve(PREVIOUS).resolve(sdkRoot.resolve(IMAGES).relativize(target))
+                val aside = new.kind.folderIn(previous)
                 Files.createDirectories(aside.parent)
-                move(target, aside, ensureActive)
+                move(target, aside, new.ensureActive)
             }
-            move(ready, target, ensureActive)
+            move(new.ready, target, new.ensureActive)
         } catch (e: Exception) {
-            if (isInstalled(target, sdkRoot)) return
+            if (new.kind.hasAtLeast(new.revision, sdkRoot)) return
+            // Now, while the caller still keeps others from using it.
+            if (exists(previous)) runCatching { putBack(previous, sdkRoot) }
             // One that something else has used since isn't empty, and stays.
             made.asReversed().forEach { runCatching { Files.delete(it) } }
             throw e
         }
         // Before what was moved aside is deleted.
-        generateSequence(target.parent) { it.parent }.take(4).forEach(::forceFolder)
+        parents.forEach(::forceFolder)
     }
 
     /**
@@ -284,76 +350,88 @@ class PackageInstaller internal constructor(
         return takeLock(home)
     }
 
-    /** Deletes an install's [folder], but never something it moved aside that has no replacement: that goes back. */
+    /**
+     * Deletes an install's [folder], but never something it moved aside that has no replacement: that goes back. One that has
+     * is renamed first, so that what a delete cut short leaves of it never passes for the whole.
+     */
     private fun cleanUp(folder: Path, sdkRoot: Path) {
         runCatching {
             val previous = folder.resolve(PREVIOUS)
             Files.list(folder).use { it.toList() }.filter { it != previous }.forEach { runCatching { deleteEntry(it) } }
-            if (exists(previous)) putBack(previous, sdkRoot)
+            if (exists(previous)) {
+                putBack(previous, sdkRoot)
+                if (packagesIn(previous, os).isNotEmpty()) {
+                    move(previous, folder.resolve(REPLACED))
+                    forceFolder(folder)
+                }
+            }
             deleteTree(folder)
         }
     }
 
     /** Throws when something in [previous] has to stay there. */
     private fun putBack(previous: Path, sdkRoot: Path) {
-        val images = Files.walk(previous, 3).use { s -> s.filter { previous.relativize(it).nameCount == 3 }.toList() }
-        for (image in images) {
-            val target = sdkRoot.resolve(IMAGES).resolve(previous.relativize(image))
-            if (isInstalled(target, sdkRoot)) continue
+        for (kind in packagesIn(previous, os)) {
+            if (kind.isComplete(sdkRoot)) {
+                if (kind.canReplace(previous)) continue
+                throw IOException("Not Google's: ${kind.folderIn(previous)}")
+            }
+            val target = kind.folderIn(sdkRoot)
             // Kept until that is gone or complete. Nothing says which of the two is worth more.
             if (exists(target)) throw IOException("Something else is at $target")
             refuseLinks(target, sdkRoot)
             Files.createDirectories(target.parent)
-            move(image, target)
+            move(kind.folderIn(previous), target)
         }
     }
 
     /**
      * Deletes what installs left in [sdkRoot] when the app was killed. Does nothing while an install is running there, in
-     * this copy of the app or another.
+     * this copy of the app or another. Returns whether there was something, so the SDK may have changed.
      */
-    fun deleteLeftovers(sdkRoot: Path) {
-        runCatching {
-            val home = sdkRoot.resolve(HOME)
-            if (!exists(home)) return
-            refuseLinks(home, sdkRoot)
-            takeLock(home)?.use { deleteInstallFolders(sdkRoot) }
-        }
-    }
+    fun deleteLeftovers(sdkRoot: Path): Boolean = runCatching {
+        val home = sdkRoot.resolve(HOME)
+        if (!exists(home)) return false
+        refuseLinks(home, sdkRoot)
+        takeLock(home)?.use { deleteInstallFolders(sdkRoot) } == true
+    }.getOrDefault(false)
 
     /** Only for the one that holds the lock: any install folder is then a leftover. */
-    private fun deleteInstallFolders(sdkRoot: Path) {
-        Files.list(sdkRoot.resolve(HOME)).use { it.toList() }
+    private fun deleteInstallFolders(sdkRoot: Path): Boolean {
+        val leftovers = Files.list(sdkRoot.resolve(HOME)).use { it.toList() }
             .filter { installFolder.matches(it.name) && Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) && !isLink(it) }
-            .forEach { cleanUp(it, sdkRoot) }
+        leftovers.forEach { cleanUp(it, sdkRoot) }
+        return leftovers.isNotEmpty()
     }
 }
 
-/** 3 times the zip (itself, and twice that unpacked), and 4 GB for the files the emulator makes when it runs. */
-internal fun spaceNeeded(downloadBytes: Long): Long = 3 * downloadBytes + 4L * 1024 * 1024 * 1024
+/** What [packages] take while they are installed: 3 times an image's zip (itself, and twice that unpacked), 4 times a tool's. */
+internal fun installSpace(packages: List<RemotePackage>): Long = packages.sumOf { (if (it.isTool) 4 else 3) * it.size }
 
-private fun exists(path: Path): Boolean = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+/** [installSpace], and 4 GB for the files a new emulator makes when it runs. */
+internal fun spaceNeeded(packages: List<RemotePackage>): Long = installSpace(packages) + 4L * 1024 * 1024 * 1024
 
 /** Refuses any [target] but the folder [pkg]'s path names: the SDK holds much that isn't ours. */
-private fun requireOwnFolder(pkg: RemotePackage, sdkRoot: Path, target: Path) {
-    val (api, tag, abi) = imagePath(pkg.path) ?: throw IOException("Not a system image: ${pkg.path}")
-    val own = sdkRoot.resolve(IMAGES).resolve(api).resolve(tag).resolve(abi)
+private fun ownKind(pkg: RemotePackage, sdkRoot: Path, target: Path, os: OpenPlatform): PackageKind {
+    val kind = packageKind(pkg.path, os) ?: throw IOException("Neither a system image nor a tool: ${pkg.path}")
+    val own = kind.folderIn(sdkRoot)
     if (own.toAbsolutePath() != target.toAbsolutePath()) throw IOException("${pkg.path} doesn't belong at $target")
+    return kind
 }
 
-/**
- * Whether Android Studio or the app would list what is at [target]. An empty file is what a power cut can leave of a full
- * one, and [installedImages] doesn't look at that. It does list an image without a package.xml, which old tools made.
- */
-private fun isInstalled(target: Path, sdkRoot: Path): Boolean {
-    if (!hasContent(target.resolve("system.img")) || !hasContent(target.resolve("source.properties"))) return false
-    val packageXml = target.resolve("package.xml")
-    if (exists(packageXml)) return hasContent(packageXml)
-    return installedImages(sdkRoot, listOf(target.name)).any { it.dir.toAbsolutePath() == target.toAbsolutePath() }
+/** Makes [folder] and what is missing above it, and adds each to [made] as soon as it is there. */
+private fun makeFolders(folder: Path, made: MutableList<Path>) {
+    val missing = generateSequence(folder.toAbsolutePath()) { it.parent }.takeWhile { !Files.isDirectory(it) }.toList()
+    for (next in missing.asReversed()) {
+        try {
+            Files.createDirectory(next)
+            made.add(next)
+        } catch (e: FileAlreadyExistsException) {
+            // Another program may have been faster.
+            if (!Files.isDirectory(next)) throw e
+        }
+    }
 }
-
-internal fun hasContent(file: Path): Boolean =
-    runCatching { Files.isRegularFile(file) && Files.size(file) > 0 }.getOrDefault(false)
 
 /** Throws when [path], or a folder between it and [sdkRoot], is a link or a file: writing there could land anywhere. */
 private fun refuseLinks(path: Path, sdkRoot: Path) {
@@ -361,6 +439,11 @@ private fun refuseLinks(path: Path, sdkRoot: Path) {
     generateSequence(path.toAbsolutePath()) { it.parent }.takeWhile { it != root }.filter(::exists).forEach {
         if (isLink(it) || !Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS)) throw IOException("$it is not a plain folder")
     }
+}
+
+/** Throws when the folder that [kind] goes to is the user's own, and only has the same name. */
+private fun refuseOtherFiles(kind: PackageKind, sdkRoot: Path) {
+    if (!kind.canReplace(sdkRoot)) throw InstallException(InstallProblem.OtherFiles, folder = kind.folderIn(sdkRoot))
 }
 
 /** The lock of [home], or null while an install holds it. The file stays: deleting it would let two hold "the" lock. */

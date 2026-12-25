@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.emulator
 
+import com.programmersbox.scrcpyviewer.Os
 import org.koin.core.annotation.Provided
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -16,9 +17,13 @@ class EmulatorEnvironment(
     val home: Path,
     /** An AVD folder's size on disk in bytes, or null. */
     val sizeOf: (Path) -> Long?,
+    /** This computer's processor, where Java's `os.arch` can be wrong about it. Null when it isn't, or that can't be read. */
+    val realArch: suspend () -> String? = { null },
 ) {
     companion object {
-        fun system(): EmulatorEnvironment =
-            EmulatorEnvironment(System::getenv, Paths.get(System.getProperty("user.home")), { avdSize(it) })
+        fun system(): EmulatorEnvironment = EmulatorEnvironment(
+            System::getenv, Paths.get(System.getProperty("user.home")), { avdSize(it) },
+            realArch = { if (Os.isWindows) windowsProcessor(windowsFolder(System::getenv), ::outputOf) else null },
+        )
     }
 }

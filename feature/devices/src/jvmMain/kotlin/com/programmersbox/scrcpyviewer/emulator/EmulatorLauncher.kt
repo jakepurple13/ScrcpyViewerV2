@@ -4,15 +4,18 @@ import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.emulator.packages.hasEmulator
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
 import com.programmersbox.scrcpyviewer.telemetry.Telemetry
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
+import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorOrigins
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorRequests
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -71,15 +75,15 @@ enum class BootStage { Starting, Booting, WaitingForAdb }
 sealed interface AvdState {
     data object Stopped : AvdState
 
-    /** [startedAt] is the [EmulatorLauncher] clock (wall time, ms) when the process started. */
+    /** [startedAt] is the [EmulatorLauncher] clock (wall time, ms) when it was started. */
     data class Booting(val serial: String, val stage: BootStage, val startedAt: Long, val cold: Boolean) : AvdState
 
     data class Running(val serial: String) : AvdState
 
     data class Stopping(val serial: String) : AvdState
 
-    /** [cold] repeats on Retry: a failed Cold boot retries cold. */
-    data class Failed(val reason: String, val cold: Boolean) : AvdState
+    /** [cold] repeats on Retry: a failed Cold boot retries cold. [problem]: this computer can't run any emulator yet. */
+    data class Failed(val reason: String, val cold: Boolean, val problem: AccelProblem? = null) : AvdState
 }
 
 /**
@@ -103,6 +107,7 @@ private const val DESTROY_GRACE_MS = 5_000L
 private const val FIRST_PORT = 5554
 private const val LAST_PORT = 5682
 
+private const val BEING_UPDATED = "Android Emulator is being updated. Try again in a moment."
 internal const val BOOT_TIMEOUT_REASON = "Android didn't finish booting in 4 minutes."
 
 private val emulatorSerial = Regex("""emulator-\d+""")
@@ -139,6 +144,15 @@ class EmulatorLauncher(
     private val sizeOf: (Path) -> Long? = { avdSize(it) },
     /** Where [create] writes, and [delete] measures and deletes. Tests stay on their own thread. */
     private val ioContext: CoroutineContext = Dispatchers.IO,
+    private val os: OpenPlatform = OpenPlatform.current(),
+    /** Starts the emulator's own check for virtualization with a command and what to add to its environment. */
+    private val startCheck: (List<String>, Map<String, String>) -> EmulatorProcess = ::startQuietly,
+    /** Runs the command that asks for administrator rights to its end, and gives its exit code. */
+    private val runElevated: suspend (List<String>) -> Int = ::exitCodeOf,
+    /** Java's word for this computer's processor. On Windows it can be wrong. */
+    arch: String = System.getProperty("os.arch"),
+    /** [EmulatorEnvironment.realArch]. */
+    private val realArch: suspend () -> String? = { null },
 ) {
     private class Session(
         val avdId: String,
@@ -150,6 +164,11 @@ class EmulatorLauncher(
         val process: EmulatorProcess,
     ) {
         var job: Job? = null
+    }
+
+    /** A start that waits to hear whether this computer can run an emulator. It has no process yet, but holds its port. */
+    private class Check(val avd: Avd, val sdk: AndroidSdk, val cold: Boolean, val port: Int, val startedAt: Long) {
+        val serial get() = "emulator-$port"
     }
 
     private sealed interface Outcome {
@@ -164,6 +183,7 @@ class EmulatorLauncher(
     // Changed under [lock].
     private val _wiping = MutableStateFlow<Set<String>>(emptySet())
     private val _deleting = MutableStateFlow<Set<String>>(emptySet())
+    private val _turnOnStatus = MutableStateFlow(TurnOnStatus.NotAsked)
 
     /**
      * One create at a time, so two can't pick the same id, and none during a delete. The delete frees the id, and a new
@@ -179,6 +199,17 @@ class EmulatorLauncher(
     // Stopped, and their AVD cannot be wiped (the emulator may still be saving its snapshot).
     private val live = HashMap<String, String>()
     private val _alive = MutableStateFlow<Set<String>>(emptySet())
+    /** How many [whileNoneStarts] run. */
+    private var startBlocks = 0
+
+    /** By AVD id, the starts that are being checked. None during [whileNoneStarts]. */
+    private val checks = HashMap<String, Check>()
+
+    /** By [Check], its job. One that was dropped stays until its process is told to end. */
+    private val checkJobs = HashMap<Check, Job>()
+
+    /** The emulator programs whose check passed. Only for this run of the app: the user can turn it off again. */
+    private val accelerated = HashSet<Path>()
 
     /** By AVD id; Stopped AVDs are absent. */
     val states: StateFlow<Map<String, AvdState>> = _states.asStateFlow()
@@ -205,6 +236,26 @@ class EmulatorLauncher(
      */
     val processAlive: StateFlow<Set<String>> = _alive.asStateFlow()
 
+    /** Where [launchTurnOn] is. */
+    val turnOnStatus: StateFlow<TurnOnStatus> = _turnOnStatus.asStateFlow()
+
+    private val _supported = MutableStateFlow(hasEmulator(os, arch))
+
+    /** Whether Google has an Android Emulator for this computer. Goes by Java's word until [checkSupported] knows better. */
+    val supported: StateFlow<Boolean> = _supported.asStateFlow()
+
+    /** Once for this run of the app: a computer keeps its processor. */
+    private val supportCheck = scope.async(ioContext, CoroutineStart.LAZY) {
+        if (os != OpenPlatform.Windows || !_supported.value) return@async
+        realArch()?.let { _supported.value = hasEmulator(os, it) }
+    }
+
+    /** [supported], once this computer's real processor is known. The first call finds that out, in up to 5 seconds. */
+    internal suspend fun checkSupported(): Boolean {
+        supportCheck.await()
+        return supported.value
+    }
+
     init {
         scope.launch { devices.collect(::onDevices) }
     }
@@ -213,7 +264,11 @@ class EmulatorLauncher(
 
     /**
      * Starts [avd] unless it is already booting, running or stopping. [cold] adds `-no-snapshot-load`. Refused, with a
-     * notice, while it is being wiped or deleted: it would boot on half-deleted images.
+     * notice, while it is being wiped or deleted: it would boot on half-deleted images. So are all during
+     * [whileNoneStarts].
+     *
+     * The first start asks the emulator whether this computer can run it, and fails with an [AccelProblem] when not. The
+     * AVD is Booting meanwhile. macOS always can. Where Google has no emulator it isn't asked: nothing would fix it.
      */
     internal fun start(avd: Avd, sdk: AndroidSdk, cold: Boolean = false): Unit = synchronized(lock) {
         val current = stateOf(avd.id)
@@ -226,23 +281,84 @@ class EmulatorLauncher(
             _notices.tryEmit(EmulatorNotice("${avd.name} is being deleted."))
             return
         }
-        val taken = devices.value.map { it.serial }.toSet() + sessions.values.map { it.serial } + live.keys
-        val port = pickPort(taken, isPortFree) ?: run {
-            set(avd.id, AvdState.Failed("Couldn't start the emulator: no free port from $FIRST_PORT to $LAST_PORT", cold))
-            telemetry.track(TelemetryEvent.EmulatorStarted(coldBoot = cold, success = false, bootSeconds = 0))
+        if (startBlocks > 0) {
+            _notices.tryEmit(EmulatorNotice(BEING_UPDATED))
             return
         }
+        val port = freePort() ?: return noPort(avd, cold)
+        val check = Check(avd, sdk, cold, port, clock())
+        if (os == OpenPlatform.Mac || sdk.emulator in accelerated) return launchEmulator(check)
+        checks[avd.id] = check
+        set(avd.id, AvdState.Booting(check.serial, BootStage.Starting, check.startedAt, cold))
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val code = if (checkSupported()) withContext(ioContext) { accelCheck(sdk, startCheck) } else null
+            checked(check, code)
+        }
+        checkJobs[check] = job
+        job.invokeOnCompletion { synchronized(lock) { checkJobs.remove(check) } }
+        job.start()
+    }
+
+    /** Goes on with a start whose [check] ended with [code]. One that was stopped or refused meanwhile is over. */
+    private fun checked(check: Check, code: Int?): Unit = synchronized(lock) {
+        val avd = check.avd
+        if (checks[avd.id] !== check) return
+        checks.remove(avd.id)
+        val problem = code?.let { accelProblem(it, os) }
+        if (problem == null) {
+            if (code == 0) accelerated.add(check.sdk.emulator)
+            launchEmulator(check)
+        } else {
+            startFailed(avd, check.cold, problem.sentence, problem)
+            _notices.tryEmit(EmulatorNotice("${avd.name} didn't start."))
+        }
+        // One of the same AVD that came up meanwhile was left aside.
+        if (avd.id !in sessions) rematch()
+    }
+
+    /** Ends the start [check] is for: its row is Stopped, and its check is killed soon after. Callers hold [lock]. */
+    private fun dropCheck(check: Check) {
+        checks.remove(check.avd.id)
+        checkJobs[check]?.cancel()
+        set(check.avd.id, AvdState.Stopped)
+        rematch()
+    }
+
+    /** The serials that no new emulator can get. Callers hold [lock]. */
+    private fun takenSerials(): Set<String> =
+        devices.value.map { it.serial }.toSet() + sessions.values.map { it.serial } + live.keys + checks.values.map { it.serial }
+
+    /** [first] if it is free, else the lowest that is. Callers hold [lock]. */
+    private fun freePort(first: Int? = null): Int? {
+        val taken = takenSerials()
+        return first?.let { pickPort(taken, it..it, isPortFree) } ?: pickPort(taken, isFree = isPortFree)
+    }
+
+    private fun noPort(avd: Avd, cold: Boolean) =
+        startFailed(avd, cold, "Couldn't start the emulator: no free port from $FIRST_PORT to $LAST_PORT")
+
+    /** For a start that got no process. Callers hold [lock]. */
+    private fun startFailed(avd: Avd, cold: Boolean, reason: String, problem: AccelProblem? = null) {
+        set(avd.id, AvdState.Failed(reason, cold, problem))
+        telemetry.track(TelemetryEvent.EmulatorStarted(coldBoot = cold, success = false, bootSeconds = 0))
+    }
+
+    /** Makes the process of the start that [check] was for. Callers hold [lock]. */
+    private fun launchEmulator(check: Check) {
+        val avd = check.avd
+        val sdk = check.sdk
+        val cold = check.cold
+        // Its port can be gone: an emulator started elsewhere doesn't know that it was held.
+        val port = freePort(first = check.port) ?: return noPort(avd, cold)
         val prefs = settings.settings.value.emulatorPrefs[avd.id] ?: EmulatorPrefs()
         val log = logDir.resolve("${avd.id}.log")
         val process = try {
             Files.createDirectories(logDir)
             starter.start(emulatorCommand(sdk, avd, port, prefs.showWindow, cold), emulatorEnv(sdk), log)
         } catch (e: Exception) {
-            set(avd.id, AvdState.Failed("Couldn't start the emulator: ${e.message ?: e::class.simpleName}", cold))
-            telemetry.track(TelemetryEvent.EmulatorStarted(coldBoot = cold, success = false, bootSeconds = 0))
-            return
+            return startFailed(avd, cold, "Couldn't start the emulator: ${e.message ?: e::class.simpleName}")
         }
-        val session = Session(avd.id, avd.name, "emulator-$port", cold, clock(), log, process)
+        val session = Session(avd.id, avd.name, "emulator-$port", cold, check.startedAt, log, process)
         sessions[avd.id] = session
         live[session.serial] = avd.id
         _alive.value = live.values.toSet()
@@ -258,11 +374,65 @@ class EmulatorLauncher(
     }
 
     /**
-     * Stops [avdId]. Booting and not yet listed by adb: our process is destroyed and the row is Stopped at once.
+     * Turns on Windows Hypervisor Platform, once at a time, in the app-wide scope: closing what asked for it doesn't stop
+     * it. Windows asks the user for administrator rights. When that is all it takes, [avd] is started again if it still
+     * has failed for want of the feature. Does nothing when only a restart is missing.
+     */
+    internal fun launchTurnOn(avd: Avd, sdk: AndroidSdk) {
+        synchronized(lock) {
+            if (_turnOnStatus.value == TurnOnStatus.Waiting || _turnOnStatus.value == TurnOnStatus.RestartNeeded) return
+            _turnOnStatus.value = TurnOnStatus.Waiting
+        }
+        scope.launch {
+            val result = withContext(ioContext) { turnOnHypervisorPlatform(runElevated) }
+            synchronized(lock) {
+                // Before the status, which would ask again as long as a start has the problem.
+                if (result == TurnOn.Done) featureIsOn(avd, sdk)
+                _turnOnStatus.value = when (result) {
+                    TurnOn.RestartNeeded -> TurnOnStatus.RestartNeeded
+                    TurnOn.Failed -> TurnOnStatus.Failed
+                    TurnOn.Done, TurnOn.Refused -> TurnOnStatus.NotAsked
+                }
+            }
+        }
+    }
+
+    /** No emulator is without the feature any more. Callers hold [lock]. */
+    private fun featureIsOn(avd: Avd, sdk: AndroidSdk) {
+        val failed = _states.value.filterValues { (it as? AvdState.Failed)?.problem == AccelProblem.WindowsFeatureOff }
+        failed.keys.forEach { set(it, AvdState.Stopped) }
+        (failed[avd.id] as? AvdState.Failed)?.let { start(avd, sdk, it.cold) }
+    }
+
+    /**
+     * Runs [action], which replaces the emulator's own files, while [start] refuses every AVD. A start that came just
+     * before has made its process by the time [action] runs, so that can still find it. One that is still being checked
+     * is refused too: it would start an emulator that isn't the one that was checked, or isn't there.
+     */
+    internal suspend fun whileNoneStarts(action: suspend () -> Unit) {
+        val ending = synchronized(lock) {
+            startBlocks++
+            if (checks.isNotEmpty()) _notices.tryEmit(EmulatorNotice(BEING_UPDATED))
+            checks.values.toList().forEach(::dropCheck)
+            checkJobs.values.toList()
+        }
+        try {
+            // Until then a check could still start its process, from the files that [action] replaces.
+            ending.joinAll()
+            action()
+        } finally {
+            synchronized(lock) { startBlocks-- }
+        }
+    }
+
+    /**
+     * Stops [avdId]. Still being checked: that ends, and no emulator starts.
+     * Booting and not yet listed by adb: our process is destroyed and the row is Stopped at once.
      * Listed by adb: `emu kill`, then Stopped when the serial leaves; still listed after [STOP_WAIT_MS], our own
      * process is destroyed, while one started elsewhere returns to Running with "Couldn't stop <[name]>.".
      */
     fun stop(avdId: String, name: String = avdId): Unit = synchronized(lock) {
+        checks[avdId]?.let { return dropCheck(it) }
         val current = stateOf(avdId)
         val session = sessions[avdId]
         val serial = when (current) {
@@ -643,7 +813,7 @@ class EmulatorLauncher(
                 return
             }
             if (devices.value.none { it.serial == device.serial }) return
-            if (sessions.containsKey(id) || sessions.values.any { it.serial == device.serial }) {
+            if (id in checks || sessions.containsKey(id) || sessions.values.any { it.serial == device.serial }) {
                 // Ours is booting this AVD (or owns the serial): ask again once that session ends.
                 asked.remove(device.serial to device.transportId)
                 return
@@ -835,11 +1005,11 @@ internal fun emulatorEnv(sdk: AndroidSdk): Map<String, String> =
     mapOf("ANDROID_SDK_ROOT" to sdk.root.toString(), "ANDROID_HOME" to sdk.root.toString())
 
 /**
- * The lowest even port from 5554 to 5682 with no `emulator-<port>` in [connected] and both it and the next port
+ * The lowest even port of [ports] with no `emulator-<port>` in [connected] and both it and the next port
  * free; null when none is.
  */
-internal fun pickPort(connected: Set<String>, isFree: (Int) -> Boolean): Int? =
-    (FIRST_PORT..LAST_PORT step 2).firstOrNull { "emulator-$it" !in connected && isFree(it) && isFree(it + 1) }
+internal fun pickPort(connected: Set<String>, ports: IntRange = FIRST_PORT..LAST_PORT, isFree: (Int) -> Boolean): Int? =
+    (ports step 2).firstOrNull { "emulator-$it" !in connected && isFree(it) && isFree(it + 1) }
 
 private val failureLine = Regex("""(?:ERROR|FATAL)\s*\|\s*(.*)|PANIC:\s*(.*)""")
 
@@ -868,16 +1038,26 @@ internal fun loopbackPortFree(port: Int): Boolean = try {
  * The process is never destroyed on app exit, so emulators outlive the app.
  */
 object SystemProcessStarter : ProcessStarter {
-    override fun start(command: List<String>, env: Map<String, String>, log: Path): EmulatorProcess {
-        val process = ProcessBuilder(command)
-            .apply { environment().putAll(env) }
-            .redirectInput(ProcessBuilder.Redirect.from(File(if (Os.isWindows) "NUL" else "/dev/null")))
-            .redirectErrorStream(true)
-            .redirectOutput(log.toFile())
-            .start()
-        return SystemEmulatorProcess(process)
-    }
+    override fun start(command: List<String>, env: Map<String, String>, log: Path): EmulatorProcess =
+        startProcess(command, env, ProcessBuilder.Redirect.to(log.toFile()))
 }
+
+private fun startProcess(command: List<String>, env: Map<String, String>, output: ProcessBuilder.Redirect): EmulatorProcess {
+    val process = ProcessBuilder(command)
+        .apply { environment().putAll(env) }
+        .redirectInput(ProcessBuilder.Redirect.from(File(if (Os.isWindows) "NUL" else "/dev/null")))
+        .redirectErrorStream(true)
+        .redirectOutput(output)
+        .start()
+    return SystemEmulatorProcess(process)
+}
+
+/** Starts a program whose exit code is all that matters. */
+internal fun startQuietly(command: List<String>, env: Map<String, String>): EmulatorProcess =
+    startProcess(command, env, ProcessBuilder.Redirect.DISCARD)
+
+/** Runs [command] to its end, however long that takes. */
+internal suspend fun exitCodeOf(command: List<String>): Int = startQuietly(command, emptyMap()).exit.await()
 
 /**
  * Destroys the process tree, not just the launcher: on Windows `emulator.exe` runs qemu as a child, which

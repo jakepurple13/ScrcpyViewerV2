@@ -13,8 +13,11 @@ sealed interface SdkLookup {
     /** The SDK folder exists but holds no emulator binary. */
     data class NoEmulator(val root: Path) : SdkLookup
 
-    /** No candidate folder exists; [defaultPath] is the platform default, as shown to the user. */
-    data class NotFound(val defaultPath: String) : SdkLookup
+    /**
+     * No candidate folder exists; [defaultPath] is the platform default, as shown to the user. [root] is that folder, which
+     * an install would make: null only on Windows without `LOCALAPPDATA`.
+     */
+    data class NotFound(val defaultPath: String, val root: Path? = null) : SdkLookup
 }
 
 private fun defaultDisplay(os: OpenPlatform) = when (os) {
@@ -43,10 +46,15 @@ internal fun findSdk(override: String?, env: (String) -> String?, home: Path, os
         env("ANDROID_SDK_ROOT")?.let(::asPath),
         defaultSdk(env, home, os),
     )
-    val root = candidates.firstOrNull { Files.isDirectory(it) } ?: return SdkLookup.NotFound(defaultDisplay(os))
+    val root = candidates.firstOrNull { Files.isDirectory(it) }
+        ?: return SdkLookup.NotFound(defaultDisplay(os), defaultSdk(env, home, os))
+    return sdkIn(root, os)?.let { SdkLookup.Found(it) } ?: SdkLookup.NoEmulator(root)
+}
+
+/** The SDK in [root], or null when it holds no emulator binary. */
+internal fun sdkIn(root: Path, os: OpenPlatform): AndroidSdk? {
     val binary = root.resolve("emulator").resolve(if (os == OpenPlatform.Windows) "emulator.exe" else "emulator")
-    if (!Files.isRegularFile(binary)) return SdkLookup.NoEmulator(root)
-    return SdkLookup.Found(AndroidSdk(root, binary, emulatorVersion(root)))
+    return if (Files.isRegularFile(binary)) AndroidSdk(root, binary, emulatorVersion(root)) else null
 }
 
 /** `Pkg.Revision` from `<sdk>/emulator/source.properties`; no process is run. */

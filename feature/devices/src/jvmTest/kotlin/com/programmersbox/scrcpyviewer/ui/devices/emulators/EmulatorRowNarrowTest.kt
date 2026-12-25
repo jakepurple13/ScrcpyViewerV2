@@ -26,6 +26,7 @@ import com.programmersbox.scrcpyviewer.emulator.AndroidSdk
 import com.programmersbox.scrcpyviewer.emulator.Avd
 import com.programmersbox.scrcpyviewer.emulator.AvdKind
 import com.programmersbox.scrcpyviewer.emulator.AvdState
+import com.programmersbox.scrcpyviewer.emulator.InstallFolder
 import com.programmersbox.scrcpyviewer.emulator.SdkLookup
 import com.programmersbox.scrcpyviewer.options.OptionCatalog
 import com.programmersbox.scrcpyviewer.options.OptionValues
@@ -62,6 +63,7 @@ class EmulatorRowNarrowTest {
 
     private val avds = EmulatorsUiState(
         sdk = sdk,
+        installFolder = InstallFolder.Ready(root),
         rows = listOf(
             row(avd("Pixel_9_API_36", "Pixel 9"), AvdState.Running("emulator-5554")),
             row(avd("Pixel_Tablet_API_35", "Pixel Tablet")),

@@ -12,6 +12,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -204,6 +205,61 @@ class PackageListTest {
             rows.filter { it.tag == "android-tv" }.map { it.api.label to it.abi },
         )
         assertEquals("x86_64", rows.single { it.tag == "google_apis" && it.api == ApiLevel(30) }.abi)
+    }
+
+    private fun tools(os: OpenPlatform = OpenPlatform.Mac, arch: String = "aarch64") =
+        parsePackageList(sdkList(TOOLS_LIST), TOOLS_LIST_URL, os, arch).associateBy { it.path }
+
+    private fun toolUrl(path: String, os: OpenPlatform, arch: String) =
+        tools(os, arch)[path]?.url?.removePrefix(TOOLS_LIST_URL)
+
+    @Test
+    fun `only the stable emulator and platform-tools are read from the tools list`() {
+        val tools = tools()
+        assertEquals(setOf(EMULATOR, PLATFORM_TOOLS), tools.keys)
+        assertEquals(Revision(37, 3, 10), tools.getValue(EMULATOR).revision)
+        assertEquals(Revision(37, 0, 3), tools.getValue(PLATFORM_TOOLS).revision)
+        assertTrue(tools.values.all { it.license.id == "android-sdk-license" })
+    }
+
+    @Test
+    fun `a tool's archive is the one for this system and processor`() {
+        for (arch in listOf("aarch64", "arm64")) {
+            assertTrue(toolUrl(EMULATOR, OpenPlatform.Mac, arch)!!.startsWith("emulator-darwin_aarch64-"), arch)
+        }
+        for (arch in listOf("x86_64", "amd64")) {
+            assertTrue(toolUrl(EMULATOR, OpenPlatform.Mac, arch)!!.startsWith("emulator-darwin_x64-"), arch)
+            assertTrue(toolUrl(EMULATOR, OpenPlatform.Linux, arch)!!.startsWith("emulator-linux_x64-"), arch)
+            assertTrue(toolUrl(EMULATOR, OpenPlatform.Windows, arch)!!.startsWith("emulator-windows_x64-"), arch)
+        }
+        // Platform-tools name no processor, so theirs fits every one.
+        for (arch in listOf("aarch64", "amd64")) {
+            assertEquals("platform-tools_r37.0.3-darwin.zip", toolUrl(PLATFORM_TOOLS, OpenPlatform.Mac, arch))
+            assertEquals("platform-tools_r37.0.3-win.zip", toolUrl(PLATFORM_TOOLS, OpenPlatform.Windows, arch))
+        }
+    }
+
+    @Test
+    fun `Windows and Linux on ARM have no emulator, but keep platform-tools`() {
+        for (os in listOf(OpenPlatform.Windows, OpenPlatform.Linux)) {
+            for (arch in listOf("aarch64", "arm64")) {
+                assertEquals(setOf(PLATFORM_TOOLS), tools(os, arch).keys, "$os $arch")
+                assertFalse(hasEmulator(os, arch), "$os $arch")
+            }
+            assertFalse(hasEmulator(os, "arm"), "$os arm")
+            assertTrue(hasEmulator(os, "amd64"), "$os")
+        }
+        assertTrue(hasEmulator(OpenPlatform.Mac, "aarch64"))
+        assertTrue(hasEmulator(OpenPlatform.Mac, "x86_64"))
+    }
+
+    @Test
+    fun `the tools are not offered as Android versions`() {
+        val withTools = all + tools().values
+        assertEquals(
+            offered().map { it.sysdir },
+            offeredImages(withTools, emptyList(), sdk, arm).map { it.sysdir },
+        )
     }
 
     @Test

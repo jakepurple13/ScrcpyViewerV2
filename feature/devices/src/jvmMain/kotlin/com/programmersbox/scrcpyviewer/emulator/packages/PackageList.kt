@@ -28,9 +28,15 @@ data class Revision(val major: Int, val minor: Int = 0, val micro: Int = 0) : Co
 
 data class License(val id: String, val text: String)
 
+/** The paths of Google's tools that emulators need. */
+const val EMULATOR = "emulator"
+const val PLATFORM_TOOLS = "platform-tools"
+
+private val tools = setOf(EMULATOR, PLATFORM_TOOLS)
+
 /**
- * A system image Google offers. [details] is the package's own XML, for package.xml. [tagDisplay] is the name its tag
- * will have once installed, such as "Wear OS 6", or null when the list doesn't say.
+ * A system image or tool Google offers. [details] is the package's own XML, for package.xml. [tagDisplay] is the name
+ * an image's tag will have once installed, such as "Wear OS 6", or null when the list doesn't say.
  */
 data class RemotePackage(
     val path: String,
@@ -45,6 +51,9 @@ data class RemotePackage(
     val tagDisplay: String? = null,
 )
 
+/** Whether it is one of Google's tools, not an image. */
+internal val RemotePackage.isTool: Boolean get() = path in tools
+
 /** The oldest Android that scrcpy mirrors. */
 private const val MIN_API = 21
 
@@ -55,18 +64,29 @@ private val safeName = Regex("""[A-Za-z0-9_][A-Za-z0-9_.-]*""")
 private val sha1Regex = Regex("""[0-9a-f]{40}""")
 
 /**
- * The stable images of one of Google's lists that this [os] can download, one for each path. Throws when [xml] is not
- * such a list. A package that can't be read is left out, so that one odd entry does not hide the rest.
+ * The stable packages of one of Google's lists that this [os] and [arch] can download, one for each path: the images of
+ * an image list, or the [tools] of the SDK's own list. Throws when [xml] is neither. A package that can't be read is
+ * left out, so that one odd entry does not hide the rest.
  */
-internal fun parsePackageList(xml: ByteArray, baseUrl: String, os: OpenPlatform): List<RemotePackage> {
+internal fun parsePackageList(
+    xml: ByteArray,
+    baseUrl: String,
+    os: OpenPlatform,
+    arch: String = System.getProperty("os.arch"),
+): List<RemotePackage> {
     val root = documentBuilder().parse(ByteArrayInputStream(xml)).documentElement
-    require(root.localName == "sdk-sys-img") { "Not a list of system images: ${root.tagName}" }
+    val wanted: (String) -> Boolean = when (root.localName) {
+        "sdk-sys-img" -> { path -> imagePath(path) != null }
+        "sdk-repository" -> tools::contains
+        else -> throw IllegalArgumentException("Not a list of packages: ${root.tagName}")
+    }
     val licenses = root.children("license")
         .map { License(it.getAttribute("id"), it.textContent) }
         .filter { safeName.matches(it.id) }
         .associateBy { it.id }
     return root.children("remotePackage")
-        .mapNotNull { runCatching { readPackage(it, licenses, baseUrl, os) }.getOrNull() }
+        .filter { wanted(it.getAttribute("path")) }
+        .mapNotNull { runCatching { readPackage(it, licenses, baseUrl, os, hostArch(arch)) }.getOrNull() }
         .groupBy { it.path }.values
         .map { samePath -> samePath.maxBy { it.revision } }
 }
@@ -76,14 +96,16 @@ private fun readPackage(
     licenses: Map<String, License>,
     baseUrl: String,
     os: OpenPlatform,
+    arch: String,
 ): RemotePackage? {
     if (element.getAttribute("obsolete") == "true" || element.child("obsolete") != null) return null
     // channel-0 is the stable one.
     if (element.child("channelRef")?.getAttribute("ref") != "channel-0") return null
-    val path = element.getAttribute("path")
-    if (imagePath(path) == null) return null
     val archive = element.child("archives")?.children("archive")
-        ?.firstOrNull { archive -> archive.child("host-os").let { it == null || it.textContent.trim() == os.hostOs } }
+        ?.firstOrNull { archive ->
+            archive.text("host-os").let { it == null || it == os.hostOs } &&
+                archive.text("host-arch").let { it == null || hostArch(it) == arch }
+        }
         ?.child("complete") ?: return null
     val url = URI(baseUrl).resolve(archive.text("url") ?: return null)
     if (url.scheme != "https" || url.host != DOWNLOAD_HOST) return null
@@ -94,7 +116,7 @@ private fun readPackage(
     val emulator = element.child("dependencies")?.children("dependency")
         ?.firstOrNull { it.getAttribute("path") == "emulator" }
     return RemotePackage(
-        path = path,
+        path = element.getAttribute("path"),
         revision = readRevision(element.child("revision") ?: return null),
         displayName = element.text("display-name") ?: return null,
         license = licenses[element.child("uses-license")?.getAttribute("ref")] ?: return null,
@@ -113,6 +135,17 @@ private val OpenPlatform.hostOs: String
         OpenPlatform.Windows -> "windows"
         OpenPlatform.Linux -> "linux"
     }
+
+/** A processor as Google's lists name it. Java says `amd64` or `x86_64`, and `aarch64` or `arm64`. */
+private fun hostArch(arch: String): String = when (val name = arch.lowercase()) {
+    "arm64" -> "aarch64"
+    "x86_64", "amd64" -> "x64"
+    else -> name
+}
+
+/** Whether Google has an Android Emulator for this computer: none for Windows or Linux on ARM. */
+fun hasEmulator(os: OpenPlatform, arch: String): Boolean =
+    os == OpenPlatform.Mac || hostArch(arch).let { it != "aarch64" && !it.startsWith("arm") }
 
 private fun readRevision(element: Element): Revision = Revision(
     major = element.text("major")!!.toInt(),
