@@ -271,6 +271,24 @@ class PackageInstallerTest {
         }
     }
 
+    /** Such a channel says that the body ended, and doesn't throw. Without an announced size nothing else tells. */
+    @Test
+    fun `a connection lost between two reads is offline`() = runBlocking {
+        val sdk = newSdk()
+        val body = ByteChannel()
+        body.writeFully(goodZip.copyOf(20))
+        body.flush()
+        val e = assertFailsWith<InstallException> {
+            installer { respond(body) }.install(pkg(), sdk, target(sdk)) {
+                body.close(IOException("Connection reset"))
+                // The client passes it on from another thread. Too short a wait can only make this test miss the bug.
+                Thread.sleep(100)
+            }
+        }
+        assertEquals(InstallProblem.Offline, e.problem, "${e.cause}")
+        assertNoInstallFolder(sdk)
+    }
+
     @Test
     fun `a full disk`() {
         val size = goodZip.size.toLong()

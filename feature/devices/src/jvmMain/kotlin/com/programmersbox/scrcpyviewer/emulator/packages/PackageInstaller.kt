@@ -218,6 +218,8 @@ class PackageInstaller internal constructor(
             }
             onDisk(sdkRoot) { out.close() }
         }
+        // A connection lost between two reads ends the body without throwing.
+        channel.closedCause?.let { throw it }
         if (total < (response.contentLength() ?: 0)) throw EOFException("The connection closed early")
         if (total != pkg.size || sha1.digest().toHexString() != pkg.sha1) {
             throw InstallException(InstallProblem.Damaged, IOException("The size or SHA-1 isn't the listed one"))
