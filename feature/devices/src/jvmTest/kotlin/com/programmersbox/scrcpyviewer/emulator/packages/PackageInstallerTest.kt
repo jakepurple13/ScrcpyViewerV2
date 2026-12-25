@@ -338,7 +338,9 @@ class PackageInstallerTest {
 
     @Test
     fun `the space needed`() {
-        assertEquals(3L * 1_000_000_000 + 4L * 1024 * 1024 * 1024, spaceNeeded(1_000_000_000))
+        val image = RemotePackage("system-images;android-36;google_apis;x86_64", Revision(1), "", License("l", ""), "", 1_000_000_000, "", null, "")
+        val tool = image.copy(path = EMULATOR, size = 100_000_000)
+        assertEquals(3_400_000_000L + 4L * 1024 * 1024 * 1024, spaceNeeded(listOf(image, tool)))
     }
 
     /** Installs into SDKs with and without something incomplete, and [cancels] it on the way. */

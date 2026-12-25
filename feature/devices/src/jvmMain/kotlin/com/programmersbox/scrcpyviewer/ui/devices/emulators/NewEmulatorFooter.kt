@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.emulator.formatSize
+import com.programmersbox.scrcpyviewer.emulator.packages.EMULATOR
 import com.programmersbox.scrcpyviewer.emulator.packages.License
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
@@ -37,14 +38,33 @@ import java.nio.file.Path
 /** What Create will do, or the [problem] that keeps it off. */
 internal data class FooterNote(val text: String, val problem: Boolean = false)
 
-/** Null when there is no version to create from. [downloading] are the folders of the versions on their way. */
-internal fun footerNote(form: NewEmulatorForm, freeSpace: Long?, downloading: Set<Path> = emptySet()): FooterNote? {
+/**
+ * Null when there is no version to create from. [downloading] are the folders of the versions on their way, and
+ * [loading] says that the list of downloads may still come.
+ */
+internal fun footerNote(
+    form: NewEmulatorForm,
+    freeSpace: Long?,
+    downloading: Set<Path> = emptySet(),
+    loading: Boolean = false,
+): FooterNote? {
     val image = form.image ?: return null
+    val tools = form.tools.forImage(image)
+        ?: return FooterNote("Couldn't load the list of downloads. Check your connection.", problem = true).takeUnless { loading }
     val shared = image.isIn(downloading)
     createProblem(form, freeSpace, shared)?.let { return FooterNote(it, problem = true) }
-    val size = image.download?.size ?: return FooterNote("Ready in a few seconds. Nothing to download.")
+    if (image.download == null && tools.isEmpty()) return FooterNote("Ready in a few seconds. Nothing to download.")
     if (shared) return FooterNote("Already downloading. Yours is created after it.")
-    return FooterNote("Downloads ${formatSize(size)} from Google first.")
+    val size = (image.download?.size ?: 0) + tools.sumOf { it.size }
+    val from = "Downloads ${formatSize(size)} from Google first"
+    return FooterNote(
+        when {
+            tools.isEmpty() -> "$from."
+            form.tools.emulatorInstalled && tools.any { it.path == EMULATOR } -> "$from, with an update of Android Emulator."
+            // Both tools go by the emulator's name: few know platform-tools.
+            else -> "$from: Android Emulator" + image.download?.let { " and ${image.title}" }.orEmpty() + "."
+        },
+    )
 }
 
 /**

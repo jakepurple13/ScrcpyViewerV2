@@ -25,6 +25,13 @@ import com.programmersbox.scrcpyviewer.emulator.avdHome
 import com.programmersbox.scrcpyviewer.emulator.avdOrder
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.findSdk
+import com.programmersbox.scrcpyviewer.emulator.InstallFolder
+import com.programmersbox.scrcpyviewer.emulator.installFolder
+import com.programmersbox.scrcpyviewer.emulator.missingTools
+import com.programmersbox.scrcpyviewer.emulator.sdkRoot
+import com.programmersbox.scrcpyviewer.emulator.packages.hasEmulator
+import com.programmersbox.scrcpyviewer.emulator.packages.installSpace
+import com.programmersbox.scrcpyviewer.emulator.packages.licenseHash
 import com.programmersbox.scrcpyviewer.emulator.hostAbis
 import com.programmersbox.scrcpyviewer.emulator.imageFolder
 import com.programmersbox.scrcpyviewer.emulator.imageUse
@@ -75,7 +82,7 @@ enum class RemoteState { NotLoaded, Loading, Loaded, Failed }
 data class EmulatorsUiState(
     /** Null until the first read finishes. */
     val sdk: SdkLookup? = null,
-    /** Catalog AVDs, sorted by name; empty unless [sdk] is [SdkLookup.Found]. */
+    /** Catalog AVDs, sorted by name. */
     val rows: List<EmulatorRow> = emptyList(),
     val expanded: Boolean = true,
     /** Emulators still booting: the connected rows leave them out until they are ready. */
@@ -97,11 +104,24 @@ data class EmulatorsUiState(
     val freeSpace: Long? = null,
     /** The installed emulator's version, or null when that can't be read. */
     val emulatorVersion: Revision? = null,
-    /** By license id, those the user has to accept before downloading a version of [offers]. */
+    /** By license id, those the user has to accept before downloading a version of [offers] or a tool. */
     val licensesToAccept: Map<String, License> = emptyMap(),
     /** By AVD id, the [PendingEmulator.key] it had, so that its row can stay the same one. */
     val rowKeys: Map<String, Long> = emptyMap(),
+    /** Where downloads go, or why they can't. Null until the first read finishes. */
+    val installFolder: InstallFolder? = null,
+    /** Google has an Android Emulator for this computer. */
+    val supported: Boolean = true,
+    val tools: EmulatorTools = EmulatorTools(),
+    /** By AVD id, the emulators that wait for their tools to start. */
+    val installing: Map<String, PendingState> = emptyMap(),
 ) {
+    /** What to download before anything can start: empty when nothing is missing, null as in [EmulatorTools]. */
+    val toolsNeeded: List<RemotePackage>? get() = tools.needed
+
+    /** What creating with [image] downloads besides the image; null when it can't be used. */
+    fun toolsFor(image: SystemImage): List<RemotePackage>? = tools.forImage(image)
+
     /** The folders ([SystemImage.dir]) of the versions that a new emulator is getting. */
     val downloading: Set<Path> by lazy { foldersOnTheWay(pending) }
 
@@ -125,6 +145,9 @@ data class EmulatorsUiState(
     }
 }
 
+private const val NOT_SUPPORTED = "Google has no Android Emulator for this computer."
+private const val NO_LIST = "couldn't load the list of downloads. Check your connection."
+
 /** Of the versions that [pending] emulators are getting. A failed one gets nothing until it is retried. */
 private fun foldersOnTheWay(pending: List<PendingEmulator>): Set<Path> =
     pending.filter { it.state !is PendingState.Failed && it.new.image.download != null }.mapTo(mutableSetOf()) { it.new.image.dir }
@@ -144,10 +167,17 @@ sealed interface EmulatorEvent {
     data class Wipe(val avdId: String) : EmulatorEvent
 
     /**
-     * Creates an emulator, as chosen in the New emulator dialog. [acceptedLicense] is the one the user ticked there: a
-     * version whose license still has to be accepted isn't downloaded without it.
+     * Creates an emulator, as chosen in the New emulator dialog. [acceptedLicenses] are those the user ticked there:
+     * nothing whose license still has to be accepted is downloaded without it.
      */
-    data class Create(val new: NewAvd, val acceptedLicense: License? = null) : EmulatorEvent
+    data class Create(val new: NewAvd, val acceptedLicenses: Set<License> = emptySet()) : EmulatorEvent
+
+    /** Downloads the missing tools, once confirmed in the dialog, then starts. */
+    data class InstallAndStart(val avdId: String, val cold: Boolean, val acceptedLicenses: Set<License>) : EmulatorEvent
+
+    /** Drops the download of tools that an emulator waits for to start. */
+    data class CancelInstall(val avdId: String) : EmulatorEvent
+    data class RetryInstall(val avdId: String) : EmulatorEvent
 
     /** The New emulator dialog opened, or its Retry was pressed. */
     data object LoadVersions : EmulatorEvent
@@ -172,6 +202,8 @@ private data class Catalog(
     val freeSpace: Long? = null,
     val emulatorVersion: Revision? = null,
     val licensesToAccept: Map<String, License> = emptyMap(),
+    val installFolder: InstallFolder? = null,
+    val tools: EmulatorTools = EmulatorTools(),
     /** [offers] were made with Google's lists. */
     val withRemote: Boolean = false,
     /** [avds] are all there are: the folder they are in could be read. */
@@ -179,7 +211,12 @@ private data class Catalog(
 )
 
 /** What comes from the catalog and from the new emulators, taken together so that a row never shows in both or neither. */
-private data class Listing(val catalog: Catalog, val pending: List<PendingEmulator>, val remote: RemoteState)
+private data class Listing(
+    val catalog: Catalog,
+    val pending: List<PendingEmulator>,
+    val installing: Map<String, PendingState>,
+    val remote: RemoteState,
+)
 
 private data class LauncherState(
     val avds: Map<String, AvdState>,
@@ -219,7 +256,10 @@ class EmulatorsViewModel(
     private val loadVersions: suspend () -> Result<List<RemotePackage>> = remoteImages::load,
     /** What is left on the disk of a folder. */
     private val freeSpace: (Path) -> Long = { Files.getFileStore(it).usableSpace },
+    /** This computer's `os.arch`: Google has no emulator for some. */
+    arch: String = System.getProperty("os.arch"),
 ) : ViewModel(scope) {
+    private val supported = hasEmulator(os, arch)
     private val env = environment.env
     private val home = environment.home
     private val sizeOf = environment.sizeOf
@@ -243,7 +283,7 @@ class EmulatorsViewModel(
     private val measuredAs = mutableMapOf<Path, Any>()
 
     val state: StateFlow<EmulatorsUiState> = combine(
-        combine(catalog, downloads.pending, loading, ::Listing), sizes,
+        combine(catalog, downloads.pending, downloads.installing, loading, ::Listing), sizes,
         combine(launcher.states, launcher.wiping, launcher.processAlive, launcher.deleting, ::LauncherState),
         launcher.bootingSerials, settings.settings,
     ) { listing, sizes, launched, booting, s ->
@@ -281,8 +321,15 @@ class EmulatorsViewModel(
             emulatorVersion = cat.emulatorVersion,
             licensesToAccept = cat.licensesToAccept,
             rowKeys = rowKeys.toMap(),
+            installFolder = cat.installFolder,
+            supported = supported,
+            tools = cat.tools,
+            installing = listing.installing,
         )
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, EmulatorsUiState(expanded = settings.settings.value.emulatorsExpanded, home = home))
+    }.stateIn(
+        viewModelScope, SharingStarted.Eagerly,
+        EmulatorsUiState(expanded = settings.settings.value.emulatorsExpanded, home = home, supported = supported),
+    )
 
     init {
         // The first read comes from the Devices screen's Reload as it opens.
@@ -297,7 +344,7 @@ class EmulatorsViewModel(
                 before = now.keys
             }
         }
-        // An install that ended changes the versions and the free space, and a created emulator has to be listed.
+        // An install that ended changes the versions, the tools and the free space, and a created emulator has to be listed.
         viewModelScope.launch {
             var before = emptySet<Pair<Long, Any>>()
             downloads.pending.collect { pending ->
@@ -306,6 +353,15 @@ class EmulatorsViewModel(
                     if (ended || new.avdId != null) new.key to (new.avdId ?: new.state) else null
                 }
                 if ((now - before).isNotEmpty()) reload()
+                before = now
+            }
+        }
+        // Tools for a start leave the list once it is started, or canceled.
+        viewModelScope.launch {
+            var before = emptyMap<String, PendingState>()
+            downloads.installing.collect { now ->
+                val failed = now.any { (id, state) -> state is PendingState.Failed && before[id] != state }
+                if (failed || before.keys.any { it !in now }) reload()
                 before = now
             }
         }
@@ -328,7 +384,10 @@ class EmulatorsViewModel(
             is EmulatorEvent.ToggleWindow -> updatePrefs(event.avdId) { it.copy(showWindow = !it.showWindow) }
             is EmulatorEvent.Reveal -> catalog.value.avds.firstOrNull { it.id == event.avdId }?.let { reveal(it.dir) }
             is EmulatorEvent.Wipe -> wipe(event.avdId)
-            is EmulatorEvent.Create -> create(event.new, event.acceptedLicense)
+            is EmulatorEvent.Create -> create(event.new, event.acceptedLicenses)
+            is EmulatorEvent.InstallAndStart -> installAndStart(event)
+            is EmulatorEvent.CancelInstall -> announceCanceled(downloads.cancelInstall(event.avdId))
+            is EmulatorEvent.RetryInstall -> downloads.retryInstall(event.avdId)
             EmulatorEvent.LoadVersions -> load()
             is EmulatorEvent.CancelPending -> cancel(event.key)
             is EmulatorEvent.RetryPending -> downloads.retry(event.key)
@@ -347,8 +406,8 @@ class EmulatorsViewModel(
 
     private fun start(avdId: String, cold: Boolean) {
         val current = catalog.value
-        if (current.avds.any { it.id == avdId }) return start(current, avdId, cold)
-        // The notice of a queued one can ask before the catalog is read with it.
+        if (current.avds.any { it.id == avdId } && current.tools.needed?.isEmpty() == true) return start(current, avdId, cold)
+        // The notice of a queued one can ask before the catalog is read with it, or with the tools it brought.
         val remote = packages
         viewModelScope.launch { start(withContext(io) { readCatalog(remote) }, avdId, cold) }
     }
@@ -356,8 +415,26 @@ class EmulatorsViewModel(
     private fun start(from: Catalog, avdId: String, cold: Boolean) {
         val sdk = (from.sdk as? SdkLookup.Found)?.sdk ?: return
         val avd = from.avds.firstOrNull { it.id == avdId } ?: return
+        // With tools missing, the dialog asks first and sends InstallAndStart.
+        if (from.tools.needed?.isEmpty() != true) return
         launcher.start(avd, sdk, cold)
         reload(measure = false)
+    }
+
+    /** The dialog's checks are made again, as for [create]. */
+    private fun installAndStart(event: EmulatorEvent.InstallAndStart) {
+        val current = catalog.value
+        val avd = current.avds.firstOrNull { it.id == event.avdId } ?: return
+        val tools = current.tools.needed
+        if (tools?.isEmpty() == true) return start(current, avd.id, event.cold)
+        val root = current.sdk?.sdkRoot
+        val reason = folderRefusal(current.installFolder)
+            ?: NOT_SUPPORTED.takeUnless { supported }
+            ?: NO_LIST.takeIf { tools == null }
+            ?: licenseRefusal(tools.orEmpty(), event.acceptedLicenses, current)
+            ?: shortOfSpace(installSpace(tools.orEmpty()), current.freeSpace)
+        if (reason != null) return launcher.announce("Couldn't start ${avd.name}: $reason")
+        downloads.installTools(avd, root ?: return, tools ?: return, event.cold)
     }
 
     /**
@@ -402,12 +479,12 @@ class EmulatorsViewModel(
      * Runs and reports like [wipe]. A version to download goes to the queue instead. The dialog's checks are made again,
      * as what it showed can be out of date. The dialog has closed by then, so a notice says why nothing happens.
      */
-    private fun create(new: NewAvd, acceptedLicense: License?) {
+    private fun create(new: NewAvd, acceptedLicenses: Set<License>) {
         val current = catalog.value
-        refusal(new, acceptedLicense, current)?.let { return launcher.announce("Couldn't create ${new.name}: $it") }
-        if (new.image.download != null) {
-            val sdk = (current.sdk as? SdkLookup.Found)?.sdk ?: return
-            downloads.add(new, sdk.root, avdHome(env, home))
+        refusal(new, acceptedLicenses, current)?.let { return launcher.announce("Couldn't create ${new.name}: $it") }
+        val tools = current.tools.forImage(new.image).orEmpty()
+        if (new.image.download != null || tools.isNotEmpty()) {
+            downloads.add(new, current.sdk?.sdkRoot ?: return, avdHome(env, home), tools)
             return
         }
         val result = launcher.launchCreate(new, avdHome(env, home))
@@ -426,23 +503,43 @@ class EmulatorsViewModel(
     }
 
     /** Why [new] can't be created with what [current] says, or null. */
-    private fun refusal(new: NewAvd, acceptedLicense: License?, current: Catalog): String? {
-        val license = new.image.download?.license
-        return when (val sdk = current.sdk) {
-            null, is SdkLookup.NotFound -> "No Android SDK found."
-            is SdkLookup.NoEmulator -> "Android Emulator isn't installed."
-            // Its version is in, or goes to, a folder of the SDK the dialog showed.
-            is SdkLookup.Found -> "the SDK folder changed.".takeUnless { new.image.dir.startsWith(sdk.sdk.root) }
-        } ?: needsNewerEmulator(new.image, current.emulatorVersion)?.let { "Needs emulator ${it.label}." }
-            ?: spaceProblem(new.image, current.freeSpace, new.image.isIn(foldersOnTheWay(downloads.pending.value)))
-            ?: license?.takeIf { it.id in current.licensesToAccept && acceptedLicense != it }?.let { "the ${it.title} isn't accepted." }
+    private fun refusal(new: NewAvd, acceptedLicenses: Set<License>, current: Catalog): String? {
+        val sdk = current.sdk ?: return "No Android SDK found."
+        val tools = current.tools.forImage(new.image)
+        val downloads = new.image.download != null || tools?.isEmpty() != true
+        // Nothing is written in the SDK for an emulator that downloads nothing.
+        folderRefusal(current.installFolder, downloads)?.let { return it }
+        if (!supported && tools?.isEmpty() != true) return NOT_SUPPORTED
+        // Its version is in, or goes to, a folder of the SDK the dialog showed.
+        if (sdk.sdkRoot?.let(new.image.dir::startsWith) != true) return "the SDK folder changed."
+        needsNewerEmulator(new.image, current.emulatorVersion, current.tools)?.let { return "Needs emulator ${it.label}." }
+        if (tools == null) return NO_LIST
+        return spaceProblem(new.image, current.freeSpace, new.image.isIn(foldersOnTheWay(this.downloads.pending.value)), tools)
+            ?: licenseRefusal(listOfNotNull(new.image.download) + tools, acceptedLicenses, current)
     }
+
+    /** Why nothing can be installed in [folder], or null. A read-only one does when nothing is [downloaded]. */
+    private fun folderRefusal(folder: InstallFolder?, downloaded: Boolean = true): String? = when (folder) {
+        is InstallFolder.Ready -> null
+        is InstallFolder.NotAnSdk -> "${folder.root} isn't an Android SDK."
+        is InstallFolder.ReadOnly -> "Scrcpy Vwr can't write to ${folder.root}.".takeIf { downloaded }
+        InstallFolder.None, null -> "No folder for the Android SDK."
+    }
+
+    /** The first license of [packages] that still has to be accepted and isn't in [accepted]. */
+    private fun licenseRefusal(packages: List<RemotePackage>, accepted: Set<License>, current: Catalog): String? =
+        packages.map { it.license }.firstOrNull { license ->
+            license.id in current.licensesToAccept &&
+                accepted.none { it.id == license.id && licenseHash(it.text) == licenseHash(license.text) }
+        }?.let { "the ${it.title} isn't accepted." }
 
     /** Runs and reports like [wipe]. The launcher checks again that nothing else uses the image. */
     private fun delete(avdId: String, withImage: Boolean) {
         val current = catalog.value
-        val sdk = (current.sdk as? SdkLookup.Found)?.sdk ?: return
+        val root = current.sdk?.sdkRoot ?: return
         val avd = current.avds.firstOrNull { it.id == avdId } ?: return
+        // It must not start once the tools are there.
+        downloads.cancelInstall(avdId)
         // One that stopped being deletable while the dialog was open is passed on too: the launcher keeps it and says why.
         val image = if (withImage) {
             (current.deletableImages[avdId] ?: current.images.firstOrNull { it.sysdir == avd.sysdir })
@@ -450,7 +547,7 @@ class EmulatorsViewModel(
         } else {
             null
         }
-        val result = launcher.launchDelete(avd, image, sdk.root, avdHome(env, home))
+        val result = launcher.launchDelete(avd, image, root, avdHome(env, home))
         viewModelScope.launch {
             if (result.await().isSuccess) {
                 // A new AVD can get the same folder, and an image can come back. Stopped first, or a measurement still
@@ -467,8 +564,10 @@ class EmulatorsViewModel(
     }
 
     /** Deleting a failed one needs no words: there was nothing left to cancel. */
-    private fun cancel(key: Long) {
-        val was = downloads.cancel(key) ?: return
+    private fun cancel(key: Long) = announceCanceled(downloads.cancel(key))
+
+    private fun announceCanceled(was: PendingState?) {
+        if (was == null) return
         if (was !is PendingState.Failed) launcher.announce("Download canceled")
     }
 
@@ -479,31 +578,44 @@ class EmulatorsViewModel(
     private fun isNeeded(image: SystemImage, pending: List<PendingEmulator>): Boolean =
         pending.any { it.new.image.sysdir == image.sysdir }
 
+    /** Only looks: a folder that isn't there, or isn't an SDK, just has nothing in it. */
     private fun readCatalog(remote: List<RemotePackage>?): Catalog {
         val sdk = findSdk(settings.settings.value.androidSdkPath, env, home, os)
-        if (sdk !is SdkLookup.Found) return Catalog(sdk, withRemote = remote != null)
-        val root = sdk.sdk.root
-        downloads.deleteLeftovers(root)
+        val folder = installFolder(sdk)
+        val root = sdk.sdkRoot
+        if (root != null && Files.isDirectory(root)) downloads.deleteLeftovers(root)
         val avdHome = avdHome(env, home)
         val listed = readAvdsOrNull(avdHome)
         val avds = listed.orEmpty()
         val abis = hostAbis()
-        val images = installedImages(root, abis)
+        val images = root?.let { installedImages(it, abis) }.orEmpty()
         val deletable = avds.mapNotNull { avd ->
             images.firstOrNull { it.sysdir == avd.sysdir }
                 // The launcher would refuse any other folder, such as one behind a link.
-                ?.takeIf { imageFolder(it.dir, root) != null }
+                ?.takeIf { imageFolder(it.dir, root!!) != null }
                 ?.takeIf { imageUse(avd, avdHome) == ImageUse.OnlyThis }
                 ?.let { avd.id to it }
         }
-        val offered = offeredImages(remote.orEmpty(), images, root, abis)
-        val unaccepted = offered.mapNotNull { it.download?.license }.distinct().filterNot { isAccepted(it, root) }
+        // Nothing is installed in a folder with other things in it, so nothing is offered for it.
+        val offered = root?.takeUnless { folder is InstallFolder.NotAnSdk }
+            ?.let { offeredImages(remote.orEmpty(), images, it, abis) }.orEmpty()
+        fun missing(minimum: Revision?) = root?.let { missingTools(it, remote.orEmpty(), minimum, os) }
+        val tools = EmulatorTools(
+            needed = missing(null),
+            byMinimum = offered.mapNotNull { it.download?.minEmulator }.distinct().associateWith(::missing),
+            emulatorInstalled = sdk is SdkLookup.Found,
+        )
+        val toolPackages = tools.needed.orEmpty() + tools.byMinimum.values.flatMap { it.orEmpty() }
+        val unaccepted = (offered.mapNotNull { it.download } + toolPackages).map { it.license }.distinct()
+            .filterNot { license -> root != null && isAccepted(license, root) }
         return Catalog(
             sdk, avds, images, deletable.toMap(),
             offers = (images + offered).sortedWith(compareByDescending<SystemImage> { it.api }.thenBy { it.sysdir }),
-            freeSpace = listOfNotNull(freeOn(root), freeOn(avdHome)).minOrNull(),
-            emulatorVersion = sdk.sdk.emulatorVersion?.let(::parseRevision),
+            freeSpace = listOfNotNull(root?.let(::freeOn), freeOn(avdHome)).minOrNull(),
+            emulatorVersion = (sdk as? SdkLookup.Found)?.sdk?.emulatorVersion?.let(::parseRevision),
             licensesToAccept = unaccepted.associateBy { it.id },
+            installFolder = folder,
+            tools = tools,
             withRemote = remote != null,
             complete = listed != null,
         )
@@ -532,7 +644,7 @@ class EmulatorsViewModel(
             catalog.value = next
             if (next.complete) created.filter { new -> next.avds.none { it.id == new.avdId } }.forEach { downloads.settled(it.key) }
             // After the catalog is out, so that whatever is added from here on is for its SDK.
-            downloads.keepOnly((next.sdk as? SdkLookup.Found)?.sdk?.root).forEach {
+            downloads.keepOnly(next.sdk?.sdkRoot).forEach {
                 launcher.announce("Canceled ${it.new.name}: the SDK folder changed.")
             }
             measurePending = false

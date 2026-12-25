@@ -93,8 +93,12 @@ class DownloadCompositionTest {
     fun `a step of a download composes its own row and nothing else`() = onEdt {
         val sdk = tmp.resolve("sdk")
         val emulator = Files.createDirectories(sdk.resolve("emulator"))
-        Files.createFile(emulator.resolve("emulator"))
+        Files.writeString(emulator.resolve("emulator"), "bin")
         Files.writeString(emulator.resolve("source.properties"), "Pkg.Revision=37.3.9\n")
+        // With a tool missing, and no list to get it from, nothing could be created.
+        val platformTools = Files.createDirectories(sdk.resolve("platform-tools"))
+        Files.writeString(platformTools.resolve("adb"), "bin")
+        Files.writeString(platformTools.resolve("source.properties"), "Pkg.Revision=37.0.3\n")
         val avds = Files.createDirectories(tmp.resolve("avd"))
         avd(avds, "Alpha")
         avd(avds, "Zulu")

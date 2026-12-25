@@ -226,6 +226,54 @@ class NewEmulatorFormTest {
         assertEquals("Needs about 4 GB free. This computer has 3.0 GB.", createProblem(form, 3 * GB, downloading = true))
     }
 
+    private fun tool(path: String, size: Long) = RemotePackage(
+        path, Revision(37), path, License("android-sdk-license", "Terms"), "https://dl.google.com/$path.zip", size, "", null, "",
+    )
+
+    private val bothTools = listOf(tool("platform-tools", GB / 4), tool("emulator", GB / 2))
+
+    private fun formWith(image: SystemImage, tools: EmulatorTools) = newEmulatorForm(listOf(image), emptySet(), tools = tools)
+
+    @Test
+    fun `missing tools take four times their zips`() {
+        val form = formWith(play(37).download(size = 2 * GB), EmulatorTools(bothTools, emulatorInstalled = false))
+        // 6 GB for the image, 3 GB for the tools and 4 GB.
+        assertNull(createProblem(form, 13 * GB))
+        assertEquals("Needs about 13 GB free. This computer has 12.0 GB.", createProblem(form, 12 * GB))
+    }
+
+    @Test
+    fun `the footer says what is downloaded with the version`() {
+        fun note(image: SystemImage, tools: EmulatorTools) = footerNote(formWith(image, tools), 100 * GB)?.text
+        val offer = play(37).download(size = 2 * GB)
+        val missing = EmulatorTools(bothTools, emulatorInstalled = false)
+        assertEquals("Downloads 2.8 GB from Google first: Android Emulator and Android 17.", note(offer, missing))
+        assertEquals("Downloads 768.0 MB from Google first: Android Emulator.", note(play(34), missing))
+        assertEquals(
+            "Downloads 2.5 GB from Google first, with an update of Android Emulator.",
+            note(offer, EmulatorTools(bothTools.drop(1))),
+        )
+        assertEquals("Downloads 2.0 GB from Google first.", note(offer, EmulatorTools()))
+        assertEquals("Ready in a few seconds. Nothing to download.", note(play(34), EmulatorTools()))
+    }
+
+    @Test
+    fun `without the list of downloads a missing tool keeps Create off`() {
+        val form = formWith(play(34), EmulatorTools(needed = null, emulatorInstalled = false))
+        val note = footerNote(form, 100 * GB)
+        assertEquals(FooterNote("Couldn't load the list of downloads. Check your connection.", problem = true), note)
+        assertNull(footerNote(form, 100 * GB, loading = true), "not while it loads")
+    }
+
+    @Test
+    fun `a version Google's emulator covers can be picked`() {
+        val wanted = Revision(36, 5)
+        val offer = play(37).download(minEmulator = wanted)
+        val tools = EmulatorTools(byMinimum = mapOf(wanted to bothTools.drop(1)))
+        assertNull(needsNewerEmulator(offer, installed, tools))
+        assertEquals(offer, newEmulatorForm(listOf(offer, play(34)), emptySet(), installed, tools).image)
+    }
+
     @Test
     fun `space that can't be read doesn't block`() {
         assertNull(createProblem(newEmulatorForm(listOf(play(37).download()), emptySet()), null))

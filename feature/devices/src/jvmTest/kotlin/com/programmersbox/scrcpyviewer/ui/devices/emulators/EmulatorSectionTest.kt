@@ -626,14 +626,14 @@ class EmulatorSectionTest {
             frames(30)
             val create = events.filterIsInstance<EmulatorEvent.Create>().single()
             assertEquals(offer, create.new.image)
-            assertEquals(sdkLicense, create.acceptedLicense)
+            assertEquals(setOf(sdkLicense), create.acceptedLicenses)
         }
         withSection(open) {
             click("New emulator")
             frames(60)
             click("Create")
             frames(30)
-            assertNull(events.filterIsInstance<EmulatorEvent.Create>().single().acceptedLicense, "none was asked for")
+            assertEquals(emptySet(), events.filterIsInstance<EmulatorEvent.Create>().single().acceptedLicenses, "none was asked for")
         }
     }
 

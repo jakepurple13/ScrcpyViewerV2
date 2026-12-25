@@ -24,7 +24,7 @@ private val sdkFolders = setOf(
 private val desktopFiles = setOf(".DS_Store", "desktop.ini", "Thumbs.db")
 
 /** Where emulator downloads can go. A wrong folder is named as the user chose it. */
-internal sealed interface InstallFolder {
+sealed interface InstallFolder {
     /** An SDK, an empty folder, or one still to be made. */
     data class Ready(val root: Path) : InstallFolder
 
@@ -37,13 +37,17 @@ internal sealed interface InstallFolder {
     data object None : InstallFolder
 }
 
+/** The SDK's folder, or the one an install would make. Null when there is none. */
+internal val SdkLookup.sdkRoot: Path?
+    get() = when (this) {
+        is SdkLookup.Found -> sdk.root
+        is SdkLookup.NoEmulator -> root
+        is SdkLookup.NotFound -> root
+    }
+
 /** Looks only: nothing is written before the user asks for a download. */
 internal fun installFolder(sdk: SdkLookup): InstallFolder {
-    val root = when (sdk) {
-        is SdkLookup.Found -> sdk.sdk.root
-        is SdkLookup.NoEmulator -> sdk.root
-        is SdkLookup.NotFound -> sdk.root ?: return InstallFolder.None
-    }
+    val root = sdk.sdkRoot ?: return InstallFolder.None
     // A broken link is there too, and nothing can be made through it.
     val nearest = generateSequence(root.toAbsolutePath()) { it.parent }.firstOrNull(::exists)
     if (nearest == null || !Files.isDirectory(nearest)) return InstallFolder.ReadOnly(root)

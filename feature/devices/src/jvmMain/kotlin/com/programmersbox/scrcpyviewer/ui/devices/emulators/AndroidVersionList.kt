@@ -118,7 +118,7 @@ private fun Versions(
                 // A list on its way out may still be clicked, on an image that is no longer a choice.
                 val focus = remember { FocusRequester() }
                 VersionRow(
-                    image, needed = needsNewerEmulator(image, form.emulator), selected = image == form.image,
+                    image, needed = needsNewerEmulator(image, form.emulator, form.tools), selected = image == form.image,
                     onClick = { if (image in choices) onPick(image) }, motion,
                     Modifier.focusRequester(focus).onFocusChanged {
                         if (it.isFocused) {
@@ -139,7 +139,7 @@ private fun Versions(
             if (versions.folded) {
                 InlineButton(
                     onClick = {
-                        revealed = choices.firstOrNull { it !in shown && needsNewerEmulator(it, form.emulator) == null }
+                        revealed = choices.firstOrNull { it !in shown && needsNewerEmulator(it, form.emulator, form.tools) == null }
                         onOlder()
                     },
                 ) { Text("Older versions") }

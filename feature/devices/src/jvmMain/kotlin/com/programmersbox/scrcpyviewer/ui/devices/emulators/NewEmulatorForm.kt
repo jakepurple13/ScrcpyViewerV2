@@ -5,6 +5,7 @@ import com.programmersbox.scrcpyviewer.emulator.DeviceProfile
 import com.programmersbox.scrcpyviewer.emulator.SystemImage
 import com.programmersbox.scrcpyviewer.emulator.deviceProfiles
 import com.programmersbox.scrcpyviewer.emulator.formatSize
+import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
 import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.emulator.packages.spaceNeeded
 import com.programmersbox.scrcpyviewer.emulator.phoneTags
@@ -15,8 +16,8 @@ import com.programmersbox.scrcpyviewer.emulator.watchTags
 /**
  * What the New emulator dialog holds. [name] follows the device and version until [nameEdited]. [image] is null when no
  * Android version fits the other choices. [playStore] keeps its value on a watch or TV, for the way back to a phone.
- * [emulator] is the installed emulator's version, and [picked] is set once the user changed anything, or accepted the
- * version's license.
+ * [emulator] is the installed emulator's version, [tools] what has to be downloaded with a version, and [picked] is set
+ * once the user changed anything, or accepted the version's license.
  */
 data class NewEmulatorForm(
     val kind: AvdKind,
@@ -29,7 +30,26 @@ data class NewEmulatorForm(
     val memoryMb: Int,
     val emulator: Revision? = null,
     val picked: Boolean = false,
+    val tools: EmulatorTools = EmulatorTools(),
 )
+
+/**
+ * The tools to download before an emulator can run. Read with the catalog, as that looks at files. [needed] is for
+ * starting one, and [byMinimum] by the emulator version a downloadable Android version asks for. A null list: something
+ * is missing or too old, and Google's list isn't loaded or has none that would do.
+ */
+data class EmulatorTools(
+    val needed: List<RemotePackage>? = emptyList(),
+    val byMinimum: Map<Revision, List<RemotePackage>?> = emptyMap(),
+    /** The SDK has an emulator. Without one, any version asks for a newer one than there is. */
+    val emulatorInstalled: Boolean = true,
+) {
+    /** What creating with [image] downloads besides the image itself; null when it can't be used. */
+    fun forImage(image: SystemImage): List<RemotePackage>? {
+        val minimum = image.download?.minEmulator
+        return if (minimum != null && minimum in byMinimum) byMinimum[minimum] else needed
+    }
+}
 
 /** From this API level the emulator raises 2 GB to 4 GB by itself. */
 private const val FIRST_4_GB_API = 37
@@ -41,13 +61,18 @@ internal val AvdKind.hasPlayStoreChoice: Boolean get() = this == AvdKind.Phone |
  * The form as it opens: the newest version for the first device of the first kind that has one, or a phone when none has.
  * [names] are the names emulators already have.
  */
-internal fun newEmulatorForm(images: List<SystemImage>, names: Set<String>, emulator: Revision? = null): NewEmulatorForm {
-    val forms = AvdKind.entries.map { blankForm(it, images, emulator) }
+internal fun newEmulatorForm(
+    images: List<SystemImage>,
+    names: Set<String>,
+    emulator: Revision? = null,
+    tools: EmulatorTools = EmulatorTools(),
+): NewEmulatorForm {
+    val forms = AvdKind.entries.map { blankForm(it, images, emulator, tools) }
     return (forms.firstOrNull { form -> form.choices(images).any(form::canUse) } ?: forms.first()).refit(images, names)
 }
 
-private fun blankForm(kind: AvdKind, images: List<SystemImage>, emulator: Revision?): NewEmulatorForm {
-    fun usable(tags: List<String>) = images.any { it.tag in tags && needsNewerEmulator(it, emulator) == null }
+private fun blankForm(kind: AvdKind, images: List<SystemImage>, emulator: Revision?, tools: EmulatorTools): NewEmulatorForm {
+    fun usable(tags: List<String>) = images.any { it.tag in tags && needsNewerEmulator(it, emulator, tools) == null }
     return NewEmulatorForm(
         kind = kind,
         device = firstDevice(kind),
@@ -59,21 +84,33 @@ private fun blankForm(kind: AvdKind, images: List<SystemImage>, emulator: Revisi
         storageGb = 6,
         memoryMb = 2048,
         emulator = emulator,
+        tools = tools,
     )
 }
 
-/** The emulator version [image] needs when [installed] is older. Null when it can be used, or nothing is known. */
-internal fun needsNewerEmulator(image: SystemImage, installed: Revision?): Revision? {
+/**
+ * The emulator version [image] needs when [installed] is older, or there is none, and [tools] can't bring one. Null when
+ * it can be used, or nothing is known.
+ */
+internal fun needsNewerEmulator(image: SystemImage, installed: Revision?, tools: EmulatorTools = EmulatorTools()): Revision? {
     val needed = image.download?.minEmulator ?: return null
-    return needed.takeIf { installed != null && installed < needed }
+    if (tools.byMinimum[needed] != null) return null
+    return needed.takeIf { !tools.emulatorInstalled || (installed != null && installed < needed) }
 }
 
 /**
  * An installed version still needs room for the files the emulator makes when it runs, and so does one that is
- * [downloading] for another emulator.
+ * [downloading] for another emulator. [tools] are downloaded with it.
  */
-internal fun spaceProblem(image: SystemImage, freeSpace: Long?, downloading: Boolean = false): String? {
-    val needed = spaceNeeded(image.download?.size?.takeUnless { downloading } ?: 0)
+internal fun spaceProblem(
+    image: SystemImage,
+    freeSpace: Long?,
+    downloading: Boolean = false,
+    tools: List<RemotePackage> = emptyList(),
+): String? = shortOfSpace(spaceNeeded(listOfNotNull(image.download.takeUnless { downloading }) + tools), freeSpace)
+
+/** Why [needed] bytes don't fit in [freeSpace], or null when they do or that isn't known. */
+internal fun shortOfSpace(needed: Long, freeSpace: Long?): String? {
     if (freeSpace == null || freeSpace >= needed) return null
     val gb = 1024L * 1024 * 1024
     return "Needs about ${(needed + gb - 1) / gb} GB free. This computer has ${formatSize(roundedDown(freeSpace))}."
@@ -81,7 +118,7 @@ internal fun spaceProblem(image: SystemImage, freeSpace: Long?, downloading: Boo
 
 /** Why there is no room to create what [form] holds, or null. */
 internal fun createProblem(form: NewEmulatorForm, freeSpace: Long?, downloading: Boolean = false): String? =
-    form.image?.let { spaceProblem(it, freeSpace, downloading) }
+    form.image?.let { spaceProblem(it, freeSpace, downloading, form.tools.forImage(it).orEmpty()) }
 
 /** [bytes] as [formatSize] shows them without rounding up, so that too little never reads as enough. */
 private fun roundedDown(bytes: Long): Long {
@@ -91,18 +128,23 @@ private fun roundedDown(bytes: Long): Long {
     return (bytes * 10 / unit * unit + 9) / 10
 }
 
-private fun NewEmulatorForm.canUse(image: SystemImage): Boolean = needsNewerEmulator(image, emulator) == null
+private fun NewEmulatorForm.canUse(image: SystemImage): Boolean = needsNewerEmulator(image, emulator, tools) == null
 
 /**
- * The form after the versions, names or emulator changed under the open dialog. An untouched one opens anew, so it moves
+ * The form after the versions, names, emulator or tools changed under the open dialog. An untouched one opens anew, so it moves
  * to the newest version; one the user changed keeps its version. A name the user typed or just cleared stays.
  */
 internal fun NewEmulatorForm.refreshed(
     images: List<SystemImage>,
     names: Set<String>,
     emulator: Revision? = this.emulator,
+    tools: EmulatorTools = this.tools,
 ): NewEmulatorForm {
-    val next = if (picked) copy(emulator = emulator).refit(images, names) else newEmulatorForm(images, names, emulator)
+    val next = if (picked) {
+        copy(emulator = emulator, tools = tools).refit(images, names)
+    } else {
+        newEmulatorForm(images, names, emulator, tools)
+    }
     return if (name.isBlank()) next.copy(name = name) else next
 }
 

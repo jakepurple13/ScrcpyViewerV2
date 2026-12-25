@@ -86,14 +86,15 @@ private val STORAGE_CHOICES = listOf(6, 16, 32)
 
 /** The form while the dialog is open. */
 private class NewEmulatorState(private var known: Known) {
-    var form by mutableStateOf(newEmulatorForm(known.images, known.names, known.emulator))
+    var form by mutableStateOf(newEmulatorForm(known.images, known.names, known.emulator, known.tools))
     var allVersions by mutableStateOf(false)
 
     /** Keeps the choices that are still possible when the catalog changes under the open dialog. */
     fun update(next: Known) {
-        val same = next.images == known.images && next.names == known.names && next.emulator == known.emulator
+        val same = next.images == known.images && next.names == known.names && next.emulator == known.emulator &&
+            next.tools == known.tools
         known = next
-        if (!same) form = form.refreshed(next.images, next.names, next.emulator)
+        if (!same) form = form.refreshed(next.images, next.names, next.emulator, next.tools)
     }
 }
 
@@ -106,6 +107,7 @@ private data class Known(
     val freeSpace: Long?,
     val licensesToAccept: Map<String, License>,
     val downloading: Set<Path>,
+    val tools: EmulatorTools,
 )
 
 /**
@@ -114,7 +116,8 @@ private data class Known(
  * emulator's version. All may change while it is open. Create is off until a license in [licensesToAccept] (by its id)
  * that the chosen version comes with is accepted; a caller that doesn't know which are gets all of them asked.
  * [downloading] are the folders ([SystemImage.dir]) of the versions that another new emulator is downloading.
- * [onCreate] also gets the license that was accepted here, if one was asked for. [onLoad] loads the versions to
+ * [tools] are what has to be downloaded with a version; their licenses are asked for too.
+ * [onCreate] also gets the licenses that were accepted here, if any were asked for. [onLoad] loads the versions to
  * download again after it failed.
  *
  * Only the middle scrolls: the title and the footer stay in view. Each opening starts fresh.
@@ -124,7 +127,7 @@ fun NewEmulatorDialog(
     visible: Boolean,
     images: List<SystemImage>,
     names: Set<String>,
-    onCreate: (NewAvd, License?) -> Unit,
+    onCreate: (NewAvd, Set<License>) -> Unit,
     onDismiss: () -> Unit,
     motion: Boolean = !LocalReduceMotion.current,
     emulator: Revision? = null,
@@ -133,24 +136,32 @@ fun NewEmulatorDialog(
     licensesToAccept: Map<String, License> = images.mapNotNull { it.download?.license }.associateBy { it.id },
     downloading: Set<Path> = emptySet(),
     onLoad: () -> Unit = {},
+    tools: EmulatorTools = EmulatorTools(),
 ) {
     // While it closes after Create, the new emulator's own name must not turn up as taken.
-    val known = heldWhileLeaving(visible, Known(images, names, emulator, remote, freeSpace, licensesToAccept, downloading))
+    val known = heldWhileLeaving(visible, Known(images, names, emulator, remote, freeSpace, licensesToAccept, downloading, tools))
     EmulatorDialog(visible, onDismiss, Modifier.dialogWidth(460.dp), motion) { close ->
         val state = remember { NewEmulatorState(known) }
         state.update(known)
         val form = state.form
         val nameError = form.nameError(known.names)
-        val license = form.image?.download?.license?.takeIf { it.id in known.licensesToAccept }
+        val toolList = form.image?.let(form.tools::forImage)
+        val licenses = (listOfNotNull(form.image?.download) + toolList.orEmpty())
+            .map { it.license }.filter { it.id in known.licensesToAccept }
+        // One box for now: it covers those with the same text.
+        val license = licenses.firstOrNull()
         // A tick is for the text it was put under: another license, or a new text of the same one, clears it.
         val asked = heldWhileLeaving(license != null, license)
         var accepted by remember(asked) { mutableStateOf(false) }
-        val note = footerNote(form, known.freeSpace, known.downloading)
-        val image = form.image.takeIf { nameError == null && note?.problem != true && (license == null || accepted) }
+        val note = footerNote(form, known.freeSpace, known.downloading, loading = known.remote == RemoteState.Loading)
+        val image = form.image.takeIf {
+            nameError == null && toolList != null && note?.problem != true && (license == null || accepted)
+        }
         var reading by remember { mutableStateOf(false) }
         val create = {
             if (image != null) {
-                close { onCreate(NewAvd(form.name.trim(), form.device, image, form.storageGb, form.memoryMb), license) }
+                val ticked = licenses.filterTo(mutableSetOf()) { it.id == license?.id && it.text == license.text }
+                close { onCreate(NewAvd(form.name.trim(), form.device, image, form.storageGb, form.memoryMb), ticked) }
             }
         }
         // Focus starts on the title, which shows nothing: Esc works at once and Tab goes on to the first field.

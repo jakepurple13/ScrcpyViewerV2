@@ -93,9 +93,10 @@ fun EmulatorSection(
         licensesToAccept = state.licensesToAccept,
         downloading = downloading,
         onLoad = { onEvent(EmulatorEvent.LoadVersions) },
-        onCreate = { new, acceptedLicense ->
+        tools = state.tools,
+        onCreate = { new, acceptedLicenses ->
             creating = false
-            onEvent(EmulatorEvent.Create(new, acceptedLicense))
+            onEvent(EmulatorEvent.Create(new, acceptedLicenses))
             // The new row shows up in here.
             if (!expanded) onEvent(EmulatorEvent.SetExpanded(true))
         },

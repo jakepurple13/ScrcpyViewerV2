@@ -383,8 +383,11 @@ class PackageInstaller internal constructor(
     }
 }
 
-/** 3 times the zip (itself, and twice that unpacked), and 4 GB for the files the emulator makes when it runs. */
-internal fun spaceNeeded(downloadBytes: Long): Long = 3 * downloadBytes + 4L * 1024 * 1024 * 1024
+/** What [packages] take while they are installed: 3 times an image's zip (itself, and twice that unpacked), 4 times a tool's. */
+internal fun installSpace(packages: List<RemotePackage>): Long = packages.sumOf { (if (it.isTool) 4 else 3) * it.size }
+
+/** [installSpace], and 4 GB for the files a new emulator makes when it runs. */
+internal fun spaceNeeded(packages: List<RemotePackage>): Long = installSpace(packages) + 4L * 1024 * 1024 * 1024
 
 /** Refuses any [target] but the folder [pkg]'s path names: the SDK holds much that isn't ours. */
 private fun ownKind(pkg: RemotePackage, sdkRoot: Path, target: Path, os: OpenPlatform): PackageKind {

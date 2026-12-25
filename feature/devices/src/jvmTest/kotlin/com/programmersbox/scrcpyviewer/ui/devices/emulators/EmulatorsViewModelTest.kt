@@ -6,6 +6,9 @@ import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.adb.ProcessResult
 import com.programmersbox.scrcpyviewer.emulator.Avd
+import com.programmersbox.scrcpyviewer.emulator.packages.PLATFORM_TOOLS
+import com.programmersbox.scrcpyviewer.emulator.packages.EMULATOR
+import com.programmersbox.scrcpyviewer.emulator.InstallFolder
 import com.programmersbox.scrcpyviewer.emulator.packages.accept
 import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
@@ -95,6 +98,9 @@ class EmulatorsViewModelTest {
     private val license = License("android-sdk-license", "Terms")
     private var freeBytes = 100 * GB
 
+    /** Set to hold the queue's tool downloads. */
+    private var toolGate: CompletableDeferred<Unit>? = null
+
     init {
         Files.createDirectories(home)
     }
@@ -104,8 +110,13 @@ class EmulatorsViewModelTest {
         installPackage = { pkg, _, target, _, onStep ->
             installs.add(target)
             onStep(InstallStep.Downloading(1, pkg.size))
-            installGate.await()
-            putImage(target)
+            if (pkg.path == EMULATOR || pkg.path == PLATFORM_TOOLS) {
+                toolGate?.await()
+                putTool(target, pkg.path, pkg.revision.label)
+            } else {
+                installGate.await()
+                putImage(target)
+            }
         },
         cleanSdk = { cleaned.add(it) },
         createAvd = { new, avdHome -> launcher.create(new, avdHome, failureNotice = false).also { createGate?.await() } },
@@ -113,8 +124,33 @@ class EmulatorsViewModelTest {
         whileNoneStarts = launcher::whileNoneStarts,
         isRunning = { false },
         processAlive = launcher.processAlive,
+        os = OpenPlatform.Linux,
         io = EmptyCoroutineContext,
     )
+
+    /** The files a tool needs to count as there. */
+    private fun putTool(dir: Path, tool: String, revision: String) {
+        Files.createDirectories(dir)
+        Files.writeString(dir.resolve(if (tool == EMULATOR) "emulator" else "adb"), "bin")
+        Files.writeString(dir.resolve("source.properties"), "Pkg.Revision=$revision\n")
+    }
+
+    private fun tool(path: String, revision: Revision = Revision(37, 3, 10), size: Long = GB / 4) =
+        RemotePackage(path, revision, path, license, "https://dl.google.com/$path.zip", size, "", null, "<remotePackage/>")
+
+    private val platformTools = tool(PLATFORM_TOOLS)
+    private val emulatorTool = tool(EMULATOR)
+    private val bothTools = listOf(platformTools, emulatorTool)
+
+    /** Google's lists: the tools and the images of [apis]. */
+    private fun lists(vararg apis: Int): suspend () -> Result<List<RemotePackage>> =
+        { Result.success(bothTools + apis.map { remote(it) }) }
+
+    private val defaultRoot = home.resolve("Android").resolve("Sdk")
+
+    private fun EmulatorsViewModel.load() {
+        onEvent(EmulatorEvent.LoadVersions)
+    }
 
     private fun putImage(dir: Path) {
         Files.createDirectories(dir)
@@ -183,12 +219,8 @@ class EmulatorsViewModelTest {
     }
 
     private fun sdk(withEmulator: Boolean = true) {
-        Files.createDirectories(sdkRoot)
-        if (withEmulator) {
-            val dir = Files.createDirectories(sdkRoot.resolve("emulator"))
-            Files.createFile(dir.resolve("emulator"))
-            Files.writeString(dir.resolve("source.properties"), "Pkg.Revision=37.3.9\n")
-        }
+        putTool(sdkRoot.resolve("platform-tools"), PLATFORM_TOOLS, "37.0.3")
+        if (withEmulator) putTool(sdkRoot.resolve("emulator"), EMULATOR, "37.3.9")
         env["ANDROID_HOME"] = sdkRoot.toString()
     }
 
@@ -241,10 +273,12 @@ class EmulatorsViewModelTest {
         downloads: EmulatorDownloads = downloads(launcher),
         versions: suspend () -> Result<List<RemotePackage>> = { Result.success(emptyList()) },
         freeSpace: (Path) -> Long = { freeBytes },
+        os: OpenPlatform = OpenPlatform.Linux,
+        arch: String = "amd64",
     ) = EmulatorsViewModel(
         launcher, settings, EmulatorEnvironment(env::get, home, sizeOf), downloads, remoteImages, scope,
-        os = OpenPlatform.Linux, io = io, reveal = reveal, fingerprintOf = fingerprintOf, loadVersions = versions,
-        freeSpace = freeSpace,
+        os = os, io = io, reveal = reveal, fingerprintOf = fingerprintOf, loadVersions = versions,
+        freeSpace = freeSpace, arch = arch,
     ).also {
         it.onEvent(EmulatorEvent.Reload)
         runCurrent()
@@ -265,7 +299,7 @@ class EmulatorsViewModelTest {
         avd("Pixel_9_API_36", "Pixel 9")
         val vm = viewModel()
         assertEquals(SdkLookup.NoEmulator(sdkRoot), vm.state.value.sdk)
-        assertTrue(vm.state.value.rows.isEmpty())
+        assertEquals(listOf("Pixel 9"), vm.state.value.rows.map { it.avd.name })
     }
 
     @Test
@@ -1003,10 +1037,10 @@ class EmulatorsViewModelTest {
         runCurrent()
         assertEquals(mapOf(license.id to license), vm.state.value.licensesToAccept)
         vm.onEvent(EmulatorEvent.Create(newAvd(download(37))))
-        vm.onEvent(EmulatorEvent.Create(newAvd(download(37)), License(license.id, "An older text")))
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37)), setOf(License(license.id, "An older text"))))
         runCurrent()
         assertEquals(emptyList(), vm.state.value.pending)
-        vm.onEvent(EmulatorEvent.Create(newAvd(download(37)), license))
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37)), setOf(license)))
         runCurrent()
         assertEquals(listOf("Pixel 9"), vm.state.value.pending.map { it.new.name })
     }
@@ -1328,10 +1362,329 @@ class EmulatorsViewModelTest {
                 "Couldn't create Pixel 9: Needs emulator 99.1.",
                 "Couldn't create Pixel 9: the Android SDK License isn't accepted.",
                 "Couldn't create Pixel 9: Needs about 4 GB free. This computer has 3.0 GB.",
-                "Couldn't create Pixel 9: Android Emulator isn't installed.",
+                // Its version is in the SDK that was left.
+                "Couldn't create Pixel 9: the SDK folder changed.",
             ),
             notices.map { it.text },
         )
+    }
+
+    @Test
+    fun `with no SDK versions are offered, and Create downloads both tools into the default folder`() = runTest {
+        env["ANDROID_AVD_HOME"] = avdHome.toString()
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val downloads = downloads(launcher)
+        val vm = viewModel(launcher, downloads = downloads, versions = lists(37))
+        vm.load()
+        runCurrent()
+        val state = vm.state.value
+        assertIs<SdkLookup.NotFound>(state.sdk)
+        assertEquals(InstallFolder.Ready(defaultRoot), state.installFolder)
+        assertTrue(state.supported)
+        val offer = state.offers.single()
+        assertEquals(defaultRoot, offer.dir.parent.parent.parent.parent)
+        assertEquals(bothTools, state.toolsNeeded)
+        assertEquals(bothTools, state.toolsFor(offer))
+        assertEquals(mapOf(license.id to license), state.licensesToAccept)
+        assertFalse(Files.exists(defaultRoot), "reading creates nothing")
+
+        vm.onEvent(EmulatorEvent.Create(newAvd(offer), setOf(license)))
+        runCurrent()
+        assertEquals(listOf(defaultRoot.resolve("platform-tools"), defaultRoot.resolve("emulator"), offer.dir), installs)
+
+        // The tools are in, so there is an SDK now: the download is for it.
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        assertIs<SdkLookup.Found>(vm.state.value.sdk)
+        assertEquals(listOf("Pixel 9"), vm.state.value.pending.map { it.new.name })
+        installGate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("Pixel 9"), vm.state.value.rows.map { it.avd.name })
+        assertEquals(emptyList(), vm.state.value.toolsNeeded)
+        assertEquals(listOf("Pixel 9 was created."), notices.map { it.text })
+    }
+
+    @Test
+    fun `another folder cancels a first install`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher, versions = lists(37))
+        vm.load()
+        runCurrent()
+        vm.onEvent(EmulatorEvent.Create(newAvd(vm.state.value.offers.single()), setOf(license)))
+        runCurrent()
+        vm.onEvent(EmulatorEvent.SdkChosen(otherSdk(withEmulator = false).toString()))
+        runCurrent()
+        assertEquals(emptyList(), vm.state.value.pending)
+        assertEquals(canceledFor("Pixel 9"), notices)
+    }
+
+    @Test
+    fun `an SDK without an emulator lists its AVDs, and they can be deleted`() = runTest {
+        sdk(withEmulator = false)
+        avd("Pixel_9", "Pixel 9")
+        val vm = viewModel()
+        assertIs<SdkLookup.NoEmulator>(vm.state.value.sdk)
+        assertEquals(listOf("Pixel 9"), vm.state.value.rows.map { it.avd.name })
+        assertNull(vm.state.value.toolsNeeded, "missing, and no list to get it from")
+        vm.onEvent(EmulatorEvent.Delete("Pixel_9", withImage = false))
+        runCurrent()
+        assertEquals(emptyList(), vm.state.value.rows)
+    }
+
+    @Test
+    fun `a version needs a newer emulator only when Google's is too old as well`() = runTest {
+        sdk()
+        val launcher = launcher()
+        val notices = notices(launcher)
+        var google = Revision(37, 3, 10)
+        val wanted = Revision(37, 4)
+        val vm = viewModel(launcher, versions = {
+            Result.success(listOf(platformTools, tool(EMULATOR, google), remote(37, minEmulator = wanted)))
+        })
+        vm.load()
+        runCurrent()
+        val offer = vm.state.value.offers.single()
+        assertNull(vm.state.value.toolsFor(offer))
+        assertEquals(wanted, needsNewerEmulator(offer, vm.state.value.emulatorVersion, vm.state.value.tools))
+        vm.onEvent(EmulatorEvent.Create(newAvd(offer), setOf(license)))
+        runCurrent()
+        assertEquals(listOf("Couldn't create Pixel 9: Needs emulator 37.4."), notices.map { it.text })
+
+        google = Revision(37, 4)
+        vm.load()
+        runCurrent()
+        assertEquals(listOf(tool(EMULATOR, google)), vm.state.value.toolsFor(offer))
+        assertNull(needsNewerEmulator(offer, vm.state.value.emulatorVersion, vm.state.value.tools))
+        assertEquals(emptyList(), vm.state.value.toolsNeeded, "it still starts what is there")
+    }
+
+    @Test
+    fun `with no emulator, a version Google's is too old for says so`() = runTest {
+        val wanted = Revision(99)
+        val vm = viewModel(versions = { Result.success(bothTools + remote(37, minEmulator = wanted)) })
+        vm.load()
+        runCurrent()
+        val offer = vm.state.value.offers.single()
+        assertNull(vm.state.value.toolsFor(offer))
+        assertEquals(wanted, needsNewerEmulator(offer, vm.state.value.emulatorVersion, vm.state.value.tools))
+    }
+
+    @Test
+    fun `an installed version can't be created when the tools can't be listed`() = runTest {
+        sdk(withEmulator = false)
+        val here = installImage(34)
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher, versions = { Result.failure(IOException("offline")) })
+        vm.load()
+        runCurrent()
+        assertNull(vm.state.value.toolsFor(here))
+        vm.onEvent(EmulatorEvent.Create(newAvd(here)))
+        runCurrent()
+        assertEquals(
+            listOf("Couldn't create Pixel 9: couldn't load the list of downloads. Check your connection."),
+            notices.map { it.text },
+        )
+        assertEquals(emptyList(), vm.state.value.pending)
+    }
+
+    @Test
+    fun `an installed version still downloads the missing emulator, once its license is accepted`() = runTest {
+        sdk(withEmulator = false)
+        val here = installImage(34)
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher, versions = lists())
+        vm.load()
+        runCurrent()
+        vm.onEvent(EmulatorEvent.Create(newAvd(here)))
+        runCurrent()
+        assertEquals(listOf("Couldn't create Pixel 9: the Android SDK License isn't accepted."), notices.map { it.text })
+        vm.onEvent(EmulatorEvent.Create(newAvd(here), setOf(license)))
+        runCurrent()
+        assertEquals(listOf(sdkRoot.resolve("emulator")), installs)
+        assertEquals(listOf("Pixel 9"), vm.state.value.rows.map { it.avd.name })
+    }
+
+    @Test
+    fun `Create is refused for a folder that can't be installed into`() = runTest {
+        val documents = Files.createDirectories(tmp.resolve("Documents"))
+        Files.createDirectories(documents.resolve("taxes"))
+        env["ANDROID_HOME"] = documents.toString()
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher, versions = lists(37))
+        vm.load()
+        runCurrent()
+        assertEquals(InstallFolder.NotAnSdk(documents), vm.state.value.installFolder)
+        assertEquals(emptyList(), vm.state.value.offers)
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37)), setOf(license)))
+        runCurrent()
+
+        // Windows without LOCALAPPDATA has no default folder.
+        env.remove("ANDROID_HOME")
+        val none = viewModel(launcher, os = OpenPlatform.Windows, versions = lists(37))
+        none.load()
+        runCurrent()
+        assertEquals(InstallFolder.None, none.state.value.installFolder)
+        assertNull(none.state.value.toolsNeeded)
+        none.onEvent(EmulatorEvent.Create(newAvd(download(37)), setOf(license)))
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                "Couldn't create Pixel 9: $documents isn't an Android SDK.",
+                "Couldn't create Pixel 9: No folder for the Android SDK.",
+            ),
+            notices.map { it.text },
+        )
+        assertEquals(emptyList(), installs)
+        assertEquals(listOf("taxes"), documents.toFile().list()!!.toList())
+    }
+
+    @Test
+    fun `Create is refused for a read-only folder`() = runTest {
+        sdk(withEmulator = false)
+        // Where the OS can't take the right away, there is nothing to test.
+        if (!sdkRoot.toFile().setWritable(false) || Files.isWritable(sdkRoot)) return@runTest
+        try {
+            val launcher = launcher()
+            val notices = notices(launcher)
+            val vm = viewModel(launcher, versions = lists(37))
+            vm.load()
+            runCurrent()
+            assertEquals(InstallFolder.ReadOnly(sdkRoot), vm.state.value.installFolder)
+            vm.onEvent(EmulatorEvent.Create(newAvd(vm.state.value.offers.single()), setOf(license)))
+            runCurrent()
+            assertEquals(listOf("Couldn't create Pixel 9: Scrcpy Vwr can't write to $sdkRoot."), notices.map { it.text })
+        } finally {
+            sdkRoot.toFile().setWritable(true)
+        }
+    }
+
+    @Test
+    fun `a computer without an emulator from Google says so`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher, arch = "aarch64", versions = { Result.success(listOf(platformTools, remote(37))) })
+        vm.load()
+        runCurrent()
+        assertFalse(vm.state.value.supported)
+        vm.onEvent(EmulatorEvent.Create(newAvd(vm.state.value.offers.single()), setOf(license)))
+        runCurrent()
+        assertEquals(listOf("Couldn't create Pixel 9: Google has no Android Emulator for this computer."), notices.map { it.text })
+    }
+
+    @Test
+    fun `Start with tools missing does nothing, and InstallAndStart downloads them and starts`() = runTest {
+        sdk(withEmulator = false)
+        avd("Pixel_9", "Pixel 9")
+        toolGate = CompletableDeferred()
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher, versions = lists())
+        vm.load()
+        runCurrent()
+        assertEquals(listOf(emulatorTool), vm.state.value.toolsNeeded)
+        vm.onEvent(EmulatorEvent.Start("Pixel_9"))
+        vm.onEvent(EmulatorEvent.ColdBoot("Pixel_9"))
+        vm.onEvent(EmulatorEvent.Retry("Pixel_9"))
+        runCurrent()
+        assertEquals(emptyList(), starter.commands)
+        assertEquals(emptyList(), installs)
+
+        vm.onEvent(EmulatorEvent.InstallAndStart("Pixel_9", cold = true, acceptedLicenses = emptySet()))
+        runCurrent()
+        assertEquals(listOf("Couldn't start Pixel 9: the Android SDK License isn't accepted."), notices.map { it.text })
+        vm.onEvent(EmulatorEvent.InstallAndStart("Pixel_9", cold = true, setOf(license)))
+        runCurrent()
+        assertEquals(PendingState.Downloading(1, GB / 4), vm.state.value.installing["Pixel_9"])
+
+        toolGate!!.complete(Unit)
+        runCurrent()
+        assertTrue("-no-snapshot-load" in starter.commands.single())
+        assertEquals(emptyMap(), vm.state.value.installing)
+        assertEquals(emptyList(), vm.state.value.toolsNeeded, "read again")
+        assertIs<SdkLookup.Found>(vm.state.value.sdk)
+    }
+
+    @Test
+    fun `InstallAndStart needs the lists and four times the zips`() = runTest {
+        sdk(withEmulator = false)
+        avd("Pixel_9", "Pixel 9")
+        val launcher = launcher()
+        val notices = notices(launcher)
+        var answer = Result.failure<List<RemotePackage>>(IOException("offline"))
+        val vm = viewModel(launcher, versions = { answer })
+        val start = EmulatorEvent.InstallAndStart("Pixel_9", cold = false, setOf(license))
+        vm.load()
+        runCurrent()
+        vm.onEvent(start)
+        answer = Result.success(bothTools)
+        freeBytes = GB - 1
+        vm.load()
+        runCurrent()
+        vm.onEvent(start)
+        runCurrent()
+        assertEquals(
+            listOf(
+                "Couldn't start Pixel 9: couldn't load the list of downloads. Check your connection.",
+                "Couldn't start Pixel 9: Needs about 1 GB free. This computer has 1023.9 MB.",
+            ),
+            notices.map { it.text },
+        )
+        // No 4 GB on top: the emulator is there already.
+        freeBytes = GB
+        vm.load()
+        runCurrent()
+        vm.onEvent(start)
+        runCurrent()
+        assertEquals(listOf(sdkRoot.resolve("emulator")), installs)
+    }
+
+    @Test
+    fun `InstallAndStart with nothing missing starts`() = runTest {
+        sdk()
+        avd("Pixel_9", "Pixel 9")
+        val vm = viewModel()
+        vm.onEvent(EmulatorEvent.InstallAndStart("Pixel_9", cold = false, emptySet()))
+        runCurrent()
+        assertEquals(1, starter.commands.size)
+        assertEquals(emptyList(), installs)
+    }
+
+    @Test
+    fun `an install for a start can be retried and canceled, and deleting the AVD cancels it`() = runTest {
+        sdk(withEmulator = false)
+        avd("Pixel_9", "Pixel 9")
+        toolGate = CompletableDeferred<Unit>().also { it.completeExceptionally(IOException("broken")) }
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher, versions = lists())
+        vm.load()
+        runCurrent()
+        val start = EmulatorEvent.InstallAndStart("Pixel_9", cold = false, setOf(license))
+        vm.onEvent(start)
+        runCurrent()
+        assertIs<PendingState.Failed>(vm.state.value.installing["Pixel_9"])
+        toolGate = CompletableDeferred()
+        vm.onEvent(EmulatorEvent.RetryInstall("Pixel_9"))
+        runCurrent()
+        assertIs<PendingState.Downloading>(vm.state.value.installing["Pixel_9"])
+        vm.onEvent(EmulatorEvent.CancelInstall("Pixel_9"))
+        runCurrent()
+        assertEquals(emptyMap(), vm.state.value.installing)
+        assertEquals(listOf("Download canceled"), notices.map { it.text })
+
+        vm.onEvent(start)
+        runCurrent()
+        vm.onEvent(EmulatorEvent.Delete("Pixel_9", withImage = false))
+        runCurrent()
+        assertEquals(emptyMap(), vm.state.value.installing)
+        assertEquals(emptyList(), vm.state.value.rows)
+        assertEquals(emptyList(), starter.commands)
     }
 
     @Test
