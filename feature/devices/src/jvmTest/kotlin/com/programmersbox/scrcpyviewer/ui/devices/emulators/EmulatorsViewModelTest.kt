@@ -5,20 +5,30 @@ import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.adb.ProcessResult
+import com.programmersbox.scrcpyviewer.emulator.Avd
 import com.programmersbox.scrcpyviewer.emulator.AvdState
 import com.programmersbox.scrcpyviewer.emulator.BootStage
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
 import com.programmersbox.scrcpyviewer.emulator.EmulatorNotice
 import com.programmersbox.scrcpyviewer.emulator.EmulatorProcess
+import com.programmersbox.scrcpyviewer.emulator.NewAvd
 import com.programmersbox.scrcpyviewer.emulator.ProcessStarter
 import com.programmersbox.scrcpyviewer.emulator.SdkLookup
+import com.programmersbox.scrcpyviewer.emulator.SystemImage
+import com.programmersbox.scrcpyviewer.emulator.avdFingerprint
+import com.programmersbox.scrcpyviewer.emulator.deleteAvdFiles
+import com.programmersbox.scrcpyviewer.emulator.deviceProfiles
+import com.programmersbox.scrcpyviewer.emulator.hostAbi
+import com.programmersbox.scrcpyviewer.emulator.installedImages
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorRequests
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,6 +91,18 @@ class EmulatorsViewModelTest {
         }
     }
 
+    /** A slow disk: work waits for [release]. */
+    private class HeldDispatcher : CoroutineDispatcher() {
+        private val waiting = ArrayDeque<Runnable>()
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            waiting += block
+        }
+
+        fun release() {
+            while (waiting.isNotEmpty()) waiting.removeFirst().run()
+        }
+    }
+
     private inner class FakeAdb : AdbClient(adbPath = { error("no real adb in tests") }) {
         val avdNames = mutableMapOf<String, String>()
         var kills = true
@@ -109,11 +131,22 @@ class EmulatorsViewModelTest {
         env["ANDROID_HOME"] = sdkRoot.toString()
     }
 
-    private fun avd(id: String, name: String, api: Int = 36) {
+    /** Installs an Android version this computer can run, and returns it as the app reads it. */
+    private fun installImage(api: Int): SystemImage {
+        val abi = hostAbi()
+        val dir = Files.createDirectories(sdkRoot.resolve("system-images").resolve("android-$api").resolve("google_apis").resolve(abi))
+        Files.writeString(dir.resolve("system.img"), "img")
+        Files.writeString(dir.resolve("source.properties"), "SystemImage.TagId=google_apis\n")
+        return installedImages(sdkRoot, abi).first { it.api.major == api }
+    }
+
+    private fun newAvd(image: SystemImage, name: String = "Pixel 9") = NewAvd(name, deviceProfiles.first(), image)
+
+    private fun avd(id: String, name: String, api: Int = 36, abi: String = "arm64-v8a") {
         val dir = Files.createDirectories(avdHome.resolve("$id.avd"))
         Files.writeString(
             dir.resolve("config.ini"),
-            "avd.ini.displayname=$name\nimage.sysdir.1=system-images/android-$api/google_apis/arm64-v8a/\ntag.id=google_apis\n",
+            "avd.ini.displayname=$name\nimage.sysdir.1=system-images/android-$api/google_apis/$abi/\ntag.id=google_apis\n",
         )
         Files.writeString(avdHome.resolve("$id.ini"), "path=$dir\n")
         env["ANDROID_AVD_HOME"] = avdHome.toString()
@@ -121,21 +154,32 @@ class EmulatorsViewModelTest {
 
     private fun emulator(serial: String) = Device(serial, DeviceState.Device, "device", null, null, 1, false, DeviceInfo("sdk_gphone64_arm64", "16", 36))
 
-    private fun TestScope.launcher(wipeData: suspend (Path) -> Unit = { error("no wipe expected") }) = EmulatorLauncher(
+    private fun TestScope.launcher(
+        wipeData: suspend (Path) -> Unit = { error("no wipe expected") },
+        deleteAvd: suspend (Avd, List<Path>) -> Unit = { avd, keep -> deleteAvdFiles(avd, keep) },
+        ioContext: CoroutineContext = EmptyCoroutineContext,
+    ) = EmulatorLauncher(
         adb = adb, devices = devices, settings = settings, mirrors = MirrorRequests(requested),
         logDir = tmp.resolve("logs"), scope = backgroundScope, starter = starter,
         clock = { testScheduler.currentTime }, isPortFree = { true }, uiContext = EmptyCoroutineContext,
-        wipeData = wipeData,
+        wipeData = wipeData, deleteAvd = deleteAvd, sizeOf = { 1L shl 30 }, ioContext = ioContext,
     )
+
+    private fun TestScope.notices(launcher: EmulatorLauncher): List<EmulatorNotice> {
+        val list = mutableListOf<EmulatorNotice>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { launcher.notices.toList(list) }
+        return list
+    }
 
     private fun TestScope.viewModel(
         launcher: EmulatorLauncher = launcher(),
         io: CoroutineContext = UnconfinedTestDispatcher(testScheduler),
         sizeOf: (Path) -> Long? = { measured += it.fileName.toString(); 8_804_682_956L },
         reveal: (Path) -> Unit = { error("no reveal expected") },
+        fingerprintOf: (Path) -> Any? = ::avdFingerprint,
     ) = EmulatorsViewModel(
         launcher, settings, EmulatorEnvironment(env::get, home, sizeOf), backgroundScope, os = OpenPlatform.Linux, io = io,
-        reveal = reveal,
+        reveal = reveal, fingerprintOf = fingerprintOf,
     ).also {
         it.onEvent(EmulatorEvent.Reload)
         runCurrent()
@@ -479,5 +523,188 @@ class EmulatorsViewModelTest {
         vm.onEvent(EmulatorEvent.Wipe("Pixel_9_API_36"))
         runCurrent()
         assertEquals(listOf("Couldn't wipe Pixel 9: it's running."), notices.map { it.text })
+    }
+
+    @Test
+    fun `create lists the new avd and offers Start`() = runTest {
+        sdk()
+        avd("Zebra", "Zebra")
+        val image = installImage(34)
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        vm.onEvent(EmulatorEvent.Create(newAvd(image)))
+        runCurrent()
+        assertEquals(listOf("Pixel 9", "Zebra"), vm.state.value.rows.map { it.avd.name })
+        assertEquals(listOf(EmulatorNotice("Pixel 9 is ready", startAvdId = "Pixel_9")), notices)
+        assertEquals(mapOf("Pixel_9" to image), vm.state.value.deletableImages)
+    }
+
+    @Test
+    fun `a new avd can start before the catalog is read again`() = runTest {
+        sdk()
+        val image = installImage(34)
+        env["ANDROID_AVD_HOME"] = avdHome.toString()
+        val disk = HeldDispatcher()
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher, io = disk)
+        disk.release()
+        runCurrent()
+        assertIs<SdkLookup.Found>(vm.state.value.sdk)
+
+        vm.onEvent(EmulatorEvent.Create(newAvd(image)))
+        runCurrent()
+        vm.onEvent(EmulatorEvent.Start(notices.single().startAvdId!!))
+        runCurrent()
+        assertEquals(listOf("-avd", "Pixel_9"), starter.commands.single().subList(1, 3))
+    }
+
+    @Test
+    fun `a new avd is listed once when a read found it before the create ended`() = runTest {
+        sdk()
+        val image = installImage(34)
+        env["ANDROID_AVD_HOME"] = avdHome.toString()
+        val disk = HeldDispatcher()
+        val vm = viewModel(launcher(ioContext = disk))
+        val seen = mutableListOf<List<String>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { s -> seen += s.rows.map { it.avd.id } } }
+        vm.onEvent(EmulatorEvent.Create(newAvd(image)))
+        runCurrent()
+        // Queued before the create's result is, so it runs first and reads the files that are there by then.
+        vm.onEvent(EmulatorEvent.Reload)
+        disk.release()
+        runCurrent()
+        assertEquals(setOf(emptyList(), listOf("Pixel_9")), seen.toSet())
+    }
+
+    @Test
+    fun `a failed create says why`() = runTest {
+        sdk()
+        val image = installImage(34)
+        // A file where the AVD folder should be.
+        Files.writeString(avdHome, "")
+        env["ANDROID_AVD_HOME"] = avdHome.toString()
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        vm.onEvent(EmulatorEvent.Create(newAvd(image)))
+        runCurrent()
+        assertEquals(listOf(EmulatorNotice("Couldn't create Pixel 9: avd: already exists.")), notices)
+        assertTrue(vm.state.value.rows.isEmpty())
+    }
+
+    @Test
+    fun `delete removes the row and measures nothing it need not`() = runTest {
+        sdk()
+        avd("Pixel_9", "Pixel 9")
+        avd("Tablet", "Tablet")
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        measured.clear()
+        vm.onEvent(EmulatorEvent.Delete("Pixel_9", withImage = false))
+        runCurrent()
+        assertEquals(listOf("Tablet"), vm.state.value.rows.map { it.avd.id })
+        assertEquals(emptyList(), measured)
+        assertEquals(listOf("Deleted Pixel 9. Freed 1.0 GB."), notices.map { it.text })
+        assertFalse(Files.exists(avdHome.resolve("Pixel_9.avd")))
+    }
+
+    @Test
+    fun `a refused delete keeps the row`() = runTest {
+        sdk()
+        avd("Pixel_9", "Pixel 9")
+        adb.avdNames["emulator-5554"] = "Pixel_9"
+        devices.value = listOf(emulator("emulator-5554"))
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        vm.onEvent(EmulatorEvent.Delete("Pixel_9", withImage = false))
+        runCurrent()
+        assertEquals(8_804_682_956L, vm.row("Pixel_9").size)
+        assertEquals(listOf("Couldn't delete Pixel 9: it's running."), notices.map { it.text })
+    }
+
+    @Test
+    fun `a row being deleted is marked`() = runTest {
+        sdk()
+        avd("Pixel_9", "Pixel 9")
+        val hold = CompletableDeferred<Unit>()
+        val vm = viewModel(launcher(deleteAvd = { _, _ -> hold.await() }))
+        assertFalse(vm.row("Pixel_9").deleting)
+        vm.onEvent(EmulatorEvent.Delete("Pixel_9", withImage = false))
+        runCurrent()
+        assertTrue(vm.row("Pixel_9").deleting)
+        hold.complete(Unit)
+    }
+
+    @Test
+    fun `a new avd with a deleted one's id is measured again`() = runTest {
+        sdk()
+        avd("Pixel_9", "Pixel 9", api = 30)
+        val image = installImage(34)
+        // Every folder looks the same: only forgetting the deleted one gets the new one measured.
+        var size: Long? = 5L
+        val vm = viewModel(fingerprintOf = { "same" }, sizeOf = { measured += it.fileName.toString(); size })
+        assertEquals(5L, vm.row("Pixel_9").size)
+        size = null
+        vm.onEvent(EmulatorEvent.Delete("Pixel_9", withImage = false))
+        runCurrent()
+        measured.clear()
+        vm.onEvent(EmulatorEvent.Create(newAvd(image)))
+        runCurrent()
+        assertEquals(null, vm.row("Pixel_9").size, "not the deleted one's")
+        assertEquals(listOf("Pixel_9.avd"), measured)
+    }
+
+    @Test
+    fun `delete with its image removes both`() = runTest {
+        sdk()
+        val image = installImage(34)
+        val kept = installImage(35)
+        avd("Pixel_9", "Pixel 9", api = 34, abi = hostAbi())
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        assertEquals(listOf(kept, image), vm.state.value.images)
+        vm.onEvent(EmulatorEvent.Delete("Pixel_9", withImage = true))
+        runCurrent()
+        assertEquals(listOf(kept), vm.state.value.images)
+        assertFalse(Files.exists(image.dir))
+        assertEquals(listOf("Deleted Pixel 9. Freed 2.0 GB."), notices.map { it.text })
+    }
+
+    @Test
+    fun `deletableImages leaves out shared and unknown ones`() = runTest {
+        sdk()
+        val android14 = installImage(34)
+        installImage(36)
+        avd("Alone", "Alone", api = 34, abi = hostAbi())
+        avd("Shared_1", "Shared 1", abi = hostAbi())
+        avd("Shared_2", "Shared 2", abi = hostAbi())
+        avd("Not_installed", "Not installed", api = 30, abi = hostAbi())
+        val vm = viewModel()
+        assertEquals(mapOf("Alone" to android14), vm.state.value.deletableImages)
+
+        // An AVD whose config can't be read could be on any Android version.
+        Files.writeString(avdHome.resolve("Broken.ini"), "path=${tmp.resolve("nowhere")}\n")
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        assertEquals(emptyMap(), vm.state.value.deletableImages)
+    }
+
+    @Test
+    fun `image sizes come after the list, and unchanged images are not measured again`() = runTest {
+        sdk()
+        val image = installImage(34)
+        avd("Pixel_9", "Pixel 9")
+        val vm = viewModel(sizeOf = { measured += it.fileName.toString(); if (it == image.dir) 3L else null })
+        assertEquals(mapOf(image.sysdir to 3L), vm.state.value.imageSizes)
+        assertEquals(listOf("Pixel_9.avd", hostAbi()), measured)
+        measured.clear()
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        assertFalse(hostAbi() in measured)
     }
 }

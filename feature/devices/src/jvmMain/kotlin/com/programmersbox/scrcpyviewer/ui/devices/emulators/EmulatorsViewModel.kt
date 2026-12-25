@@ -5,11 +5,18 @@ import androidx.lifecycle.viewModelScope
 import com.programmersbox.scrcpyviewer.emulator.Avd
 import com.programmersbox.scrcpyviewer.emulator.AvdState
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
+import com.programmersbox.scrcpyviewer.emulator.ImageUse
+import com.programmersbox.scrcpyviewer.emulator.NewAvd
 import com.programmersbox.scrcpyviewer.emulator.SdkLookup
+import com.programmersbox.scrcpyviewer.emulator.SystemImage
 import com.programmersbox.scrcpyviewer.emulator.avdFingerprint
 import com.programmersbox.scrcpyviewer.emulator.avdHome
+import com.programmersbox.scrcpyviewer.emulator.avdOrder
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.findSdk
+import com.programmersbox.scrcpyviewer.emulator.hostAbi
+import com.programmersbox.scrcpyviewer.emulator.imageUse
+import com.programmersbox.scrcpyviewer.emulator.installedImages
 import com.programmersbox.scrcpyviewer.emulator.readAvds
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
@@ -45,6 +52,8 @@ data class EmulatorRow(
     val wiping: Boolean = false,
     /** An emulator process of ours for it has not exited yet (the row may already read Stopped): no wipe until then. */
     val exiting: Boolean = false,
+    /** Its files are being deleted: it cannot start, be wiped or be deleted again. */
+    val deleting: Boolean = false,
 )
 
 data class EmulatorsUiState(
@@ -57,6 +66,12 @@ data class EmulatorsUiState(
     val hiddenSerials: Set<String> = emptySet(),
     /** The user's home folder, shown as `~` in the SDK line. */
     val home: Path? = null,
+    /** The Android versions installed in the SDK that run on this computer, newest first. */
+    val images: List<SystemImage> = emptyList(),
+    /** By [SystemImage.sysdir], the size on disk of each image measured so far. */
+    val imageSizes: Map<String, Long> = emptyMap(),
+    /** By AVD id, its image when no other AVD uses it: deleting the AVD can take that along. */
+    val deletableImages: Map<String, SystemImage> = emptyMap(),
 ) {
     /**
      * By serial, the display name of each catalog AVD with an emulator on it (ours, or one started elsewhere once
@@ -88,18 +103,37 @@ sealed interface EmulatorEvent {
 
     /** Wipe data, once confirmed in the dialog. */
     data class Wipe(val avdId: String) : EmulatorEvent
+
+    /** Creates an emulator, as chosen in the New emulator dialog. */
+    data class Create(val new: NewAvd) : EmulatorEvent
+
+    /** Delete emulator, once confirmed in the dialog. [withImage] also deletes the Android version only it used. */
+    data class Delete(val avdId: String, val withImage: Boolean) : EmulatorEvent
     data class SetExpanded(val expanded: Boolean) : EmulatorEvent
     data class SdkChosen(val path: String) : EmulatorEvent
     data object Reload : EmulatorEvent
 }
 
-private data class Catalog(val sdk: SdkLookup?, val avds: List<Avd>)
+private data class Catalog(
+    val sdk: SdkLookup? = null,
+    val avds: List<Avd> = emptyList(),
+    val images: List<SystemImage> = emptyList(),
+    val deletableImages: Map<String, SystemImage> = emptyMap(),
+)
+
+private data class LauncherState(
+    val avds: Map<String, AvdState>,
+    val wiping: Set<String>,
+    val alive: Set<String>,
+    val deleting: Set<String>,
+)
 
 /**
- * The Devices screen's Emulators section: the SDK and AVD catalog (read off the main thread), each AVD's launcher state,
- * and its saved preferences. The catalog is read when the screen opens (it sends [EmulatorEvent.Reload]), after a new
- * SDK folder is chosen, and after a start or stop. AVD folder sizes (`du`, up to 30 s each) are measured in the
- * background on those reads except after a start: a running emulator's size need not refresh, and a Stop measures again.
+ * The Devices screen's Emulators section: the catalog (the SDK, its AVDs and Android versions, read off the main
+ * thread), each AVD's launcher state, and its saved preferences. The catalog is read when the screen opens (it sends
+ * [EmulatorEvent.Reload]), after a new SDK folder is chosen, and after a start, stop, wipe, create or delete. The sizes
+ * of AVDs and images (`du`, up to 30 s each) are measured in the background on those reads except after a start: a
+ * running emulator's size need not refresh, and a Stop measures again.
  * A folder whose fingerprint is unchanged since it was measured keeps its size without running `du` again.
  */
 @KoinViewModel
@@ -114,38 +148,45 @@ class EmulatorsViewModel(
     private val io: CoroutineContext = Dispatchers.IO,
     /** Shows an AVD folder in Finder / Explorer (its parent folder on Linux); tests record it instead. */
     private val reveal: (Path) -> Unit = { revealInFolder(it, os) },
-    /** A cheap check of whether an AVD folder changed since it was last measured (see [avdFingerprint]). */
+    /** A cheap check of whether a folder changed since it was last measured (see [avdFingerprint]). */
     private val fingerprintOf: (Path) -> Any? = ::avdFingerprint,
 ) : ViewModel(scope) {
     private val env = environment.env
     private val home = environment.home
     private val sizeOf = environment.sizeOf
-    private val catalog = MutableStateFlow(Catalog(null, emptyList()))
-    private val sizes = MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val catalog = MutableStateFlow(Catalog())
+
+    /** By folder, for AVDs and images. */
+    private val sizes = MutableStateFlow<Map<Path, Long>>(emptyMap())
     private var loadJob: Job? = null
     private var sizeJob: Job? = null
     private var measurePending = false
 
-    /** By AVD id, the folder's fingerprint when its size in [sizes] was measured: unchanged ones are not measured again. */
-    private val measuredAs = mutableMapOf<String, Any>()
+    /** A folder's fingerprint when its size in [sizes] was measured: unchanged ones are not measured again. */
+    private val measuredAs = mutableMapOf<Path, Any>()
 
     val state: StateFlow<EmulatorsUiState> = combine(
-        catalog, sizes, combine(launcher.states, launcher.wiping, launcher.processAlive, ::Triple), launcher.bootingSerials,
-        settings.settings,
-    ) { cat, sizes, (states, wiping, alive), booting, s ->
+        catalog, sizes,
+        combine(launcher.states, launcher.wiping, launcher.processAlive, launcher.deleting, ::LauncherState),
+        launcher.bootingSerials, settings.settings,
+    ) { cat, sizes, launched, booting, s ->
         EmulatorsUiState(
             sdk = cat.sdk,
             // Only catalog AVDs: the launcher's map may hold others (an emulator of a Gradle managed device).
             rows = cat.avds.map { avd ->
                 EmulatorRow(
-                    avd, states[avd.id] ?: AvdState.Stopped, sizes[avd.id], s.emulatorPrefs[avd.id] ?: EmulatorPrefs(),
-                    wiping = avd.id in wiping,
-                    exiting = avd.id in alive,
+                    avd, launched.avds[avd.id] ?: AvdState.Stopped, sizes[avd.dir], s.emulatorPrefs[avd.id] ?: EmulatorPrefs(),
+                    wiping = avd.id in launched.wiping,
+                    exiting = avd.id in launched.alive,
+                    deleting = avd.id in launched.deleting,
                 )
             },
             expanded = s.emulatorsExpanded,
             hiddenSerials = booting,
             home = home,
+            images = cat.images,
+            imageSizes = cat.images.mapNotNull { image -> sizes[image.dir]?.let { image.sysdir to it } }.toMap(),
+            deletableImages = cat.deletableImages,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, EmulatorsUiState(expanded = settings.settings.value.emulatorsExpanded, home = home))
 
@@ -157,7 +198,7 @@ class EmulatorsViewModel(
             launcher.states.collect { now ->
                 val stopped = before - now.keys
                 // A run changes the folder even if its fingerprint happens to look the same: always measure it again.
-                stopped.forEach(measuredAs::remove)
+                catalog.value.avds.filter { it.id in stopped }.forEach { measuredAs.remove(it.dir) }
                 if (stopped.isNotEmpty()) reload()
                 before = now.keys
             }
@@ -174,6 +215,8 @@ class EmulatorsViewModel(
             is EmulatorEvent.ToggleWindow -> updatePrefs(event.avdId) { it.copy(showWindow = !it.showWindow) }
             is EmulatorEvent.Reveal -> catalog.value.avds.firstOrNull { it.id == event.avdId }?.let { reveal(it.dir) }
             is EmulatorEvent.Wipe -> wipe(event.avdId)
+            is EmulatorEvent.Create -> create(event.new)
+            is EmulatorEvent.Delete -> delete(event.avdId, event.withImage)
             is EmulatorEvent.SetExpanded -> settings.update { it.copy(emulatorsExpanded = event.expanded) }
             is EmulatorEvent.SdkChosen -> {
                 // Saved even when it is not an SDK: the section then says what it found there.
@@ -202,9 +245,41 @@ class EmulatorsViewModel(
         val result = launcher.launchWipe(avd)
         viewModelScope.launch {
             if (result.await().isSuccess) {
-                measuredAs.remove(avdId)
+                measuredAs.remove(avd.dir)
                 reload()
             }
+        }
+    }
+
+    /** Runs and reports like [wipe]. */
+    private fun create(new: NewAvd) {
+        val result = launcher.launchCreate(new, avdHome(env, home))
+        viewModelScope.launch {
+            val avd = result.await().getOrNull() ?: return@launch
+            // Listed before the catalog is read again: the notice's Start looks it up here. A read that ended just now
+            // can have it already.
+            catalog.update { c -> c.copy(avds = (c.avds.filter { it.id != avd.id } + avd).sortedWith(avdOrder)) }
+            reload()
+        }
+    }
+
+    /** Runs and reports like [wipe]. The launcher checks again that nothing else uses the image. */
+    private fun delete(avdId: String, withImage: Boolean) {
+        val current = catalog.value
+        val sdk = (current.sdk as? SdkLookup.Found)?.sdk ?: return
+        val avd = current.avds.firstOrNull { it.id == avdId } ?: return
+        val image = if (withImage) current.deletableImages[avdId] else null
+        val result = launcher.launchDelete(avd, image, sdk.root, avdHome(env, home))
+        viewModelScope.launch {
+            if (result.await().isSuccess) {
+                // A new AVD can get the same folder. Stopped first, or a measurement still running could put the size back.
+                sizeJob?.cancel()
+                sizes.update { known -> known.filterKeys { it != avd.dir } }
+                measuredAs.remove(avd.dir)
+                catalog.update { it.copy(avds = it.avds - avd) }
+            }
+            // Also after a failure: it may have deleted some of the files, or found the AVD gone.
+            reload()
         }
     }
 
@@ -212,8 +287,22 @@ class EmulatorsViewModel(
         s.copy(emulatorPrefs = s.emulatorPrefs + (avdId to change(s.emulatorPrefs[avdId] ?: EmulatorPrefs())))
     }
 
+    private fun readCatalog(): Catalog {
+        val sdk = findSdk(settings.settings.value.androidSdkPath, env, home, os)
+        if (sdk !is SdkLookup.Found) return Catalog(sdk)
+        val avdHome = avdHome(env, home)
+        val avds = readAvds(avdHome)
+        val images = installedImages(sdk.sdk.root, hostAbi())
+        val deletable = avds.mapNotNull { avd ->
+            images.firstOrNull { it.sysdir == avd.sysdir }
+                ?.takeIf { imageUse(avd, avdHome) == ImageUse.OnlyThis }
+                ?.let { avd.id to it }
+        }
+        return Catalog(sdk, avds, images, deletable.toMap())
+    }
+
     /**
-     * Reads the SDK and the AVD list off the main thread, then measures each AVD folder unless [measure] is false (the
+     * Reads the catalog off the main thread, then measures each AVD and image folder unless [measure] is false (the
      * sizes already known stay, and a measuring read still in progress carries on); a newer read replaces it.
      */
     private fun reload(measure: Boolean = true) {
@@ -222,23 +311,20 @@ class EmulatorsViewModel(
         val measuring = measure || measurePending
         measurePending = measuring
         loadJob = viewModelScope.launch {
-            val next = withContext(io) {
-                val sdk = findSdk(settings.settings.value.androidSdkPath, env, home, os)
-                Catalog(sdk, if (sdk is SdkLookup.Found) readAvds(avdHome(env, home)) else emptyList())
-            }
+            val next = withContext(io) { readCatalog() }
             catalog.value = next
             measurePending = false
             if (!measuring) return@launch
             sizeJob?.cancel()
             sizeJob = viewModelScope.launch {
-                for (avd in next.avds) {
+                for (dir in next.avds.map { it.dir } + next.images.map { it.dir }) {
                     // Each visit to the Devices tab reads the catalog again: only measure folders that changed.
-                    val print = withContext(io) { fingerprintOf(avd.dir) }
-                    if (print != null && measuredAs[avd.id] == print && avd.id in sizes.value) continue
+                    val print = withContext(io) { fingerprintOf(dir) }
+                    if (print != null && measuredAs[dir] == print && dir in sizes.value) continue
                     // Interruptible, so a newer read cancelling this one also stops the running `du`.
-                    val size = runInterruptible(io) { sizeOf(avd.dir) } ?: continue
-                    sizes.update { it + (avd.id to size) }
-                    if (print != null) measuredAs[avd.id] = print else measuredAs.remove(avd.id)
+                    val size = runInterruptible(io) { sizeOf(dir) } ?: continue
+                    sizes.update { it + (dir to size) }
+                    if (print != null) measuredAs[dir] = print else measuredAs.remove(dir)
                 }
             }
         }

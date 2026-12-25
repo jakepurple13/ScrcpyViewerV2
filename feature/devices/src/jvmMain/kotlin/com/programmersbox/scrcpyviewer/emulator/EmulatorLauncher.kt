@@ -28,11 +28,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
+import java.nio.file.NoSuchFileException
 import java.nio.file.FileVisitResult
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
@@ -77,8 +82,16 @@ sealed interface AvdState {
     data class Failed(val reason: String, val cold: Boolean) : AvdState
 }
 
-/** A snackbar from the launcher. [logFile] backs a "Show log" action; [mirrorSerial] is set when a mirror was requested. */
-data class EmulatorNotice(val text: String, val logFile: Path? = null, val mirrorSerial: String? = null)
+/**
+ * A snackbar from the launcher. [logFile] backs a "Show log" action, [startAvdId] a "Start" action for that new AVD;
+ * [mirrorSerial] is set when a mirror was requested.
+ */
+data class EmulatorNotice(
+    val text: String,
+    val logFile: Path? = null,
+    val mirrorSerial: String? = null,
+    val startAvdId: String? = null,
+)
 
 internal const val BOOT_TIMEOUT_MS = 4 * 60_000L
 internal const val STOP_WAIT_MS = 20_000L
@@ -124,7 +137,7 @@ class EmulatorLauncher(
     private val deleteImage: (SystemImage, Path, List<Path>) -> Unit = { image, sdkRoot, keep -> deleteSystemImage(image, sdkRoot, keep) },
     /** A folder's size on disk in bytes, or null: what [delete] says it freed. */
     private val sizeOf: (Path) -> Long? = { avdSize(it) },
-    /** Where [delete] measures and deletes. Tests stay on their own thread. */
+    /** Where [create] writes, and [delete] measures and deletes. Tests stay on their own thread. */
     private val ioContext: CoroutineContext = Dispatchers.IO,
 ) {
     private class Session(
@@ -151,6 +164,9 @@ class EmulatorLauncher(
     // Changed under [lock].
     private val _wiping = MutableStateFlow<Set<String>>(emptySet())
     private val _deleting = MutableStateFlow<Set<String>>(emptySet())
+
+    /** One create at a time, so two can't pick the same id, and none while an image is deleted: it could be the one it uses. */
+    private val createLock = Mutex()
 
     // All guarded by [lock].
     private val sessions = HashMap<String, Session>()
@@ -282,6 +298,34 @@ class EmulatorLauncher(
 
     private suspend fun runWipe(avd: Avd): Result<Unit> = whileUnused(avd, _wiping) { wipeData(avd.dir) }
 
+    /** Writes the files of a new AVD into [avdHome], and says how it went in a notice that offers to start it. */
+    internal suspend fun create(new: NewAvd, avdHome: Path): Result<Avd> {
+        val result = try {
+            Result.success(createLock.withLock { withContext(ioContext) { createFiles(new, avdHome) } })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+        val notice = result.fold(
+            onSuccess = { EmulatorNotice("${it.name} is ready", startAvdId = it.id) },
+            onFailure = { EmulatorNotice("Couldn't create ${new.name}: ${failureText(it)}") },
+        )
+        _notices.tryEmit(notice)
+        return result
+    }
+
+    /** [create] in the launcher's app-wide scope, like [launchWipe]. */
+    internal fun launchCreate(new: NewAvd, avdHome: Path): Deferred<Result<Avd>> = scope.async { create(new, avdHome) }
+
+    private fun createFiles(new: NewAvd, avdHome: Path): Avd {
+        // Deleted since it was chosen. A delete takes this file first, so a half-deleted image counts as gone too.
+        if (!Files.isRegularFile(new.image.dir.resolve("source.properties"))) {
+            throw AvdRefused("${new.image.title} is no longer on this computer")
+        }
+        return createAvd(new, avdHome)
+    }
+
     /**
      * Deletes [avd]'s files and saved [EmulatorPrefs], then [image] when one is given, and says how it went in a notice.
      * Refused in the same cases as [wipe]. The image is only deleted after the AVD, and only when no other AVD in
@@ -320,7 +364,7 @@ class EmulatorLauncher(
             if (stateOf(avd.id) is AvdState.Failed) set(avd.id, AvdState.Stopped)
         }
 
-        val imageStays = image?.let { deleteUnusedImage(avd, it, sdkRoot, avdHome) }
+        val imageStays = image?.let { createLock.withLock { deleteUnusedImage(avd, it, sdkRoot, avdHome) } }
         if (imageStays != null) return Deleted(avdBytes ?: 0, "Deleted ${avd.name}. $imageStays")
         val sizes = if (image == null) listOf(avdBytes) else listOf(avdBytes, imageBytes)
         val freed = sizes.sumOf { it ?: 0 }
@@ -667,18 +711,26 @@ internal fun heldAvdLock(root: Path, alive: (Long) -> Boolean = ::pidAlive): Str
     return null
 }
 
-/** A wipe or delete refused before anything was deleted; the message completes "Couldn't wipe <name>: …". */
+/** A create, wipe or delete refused before it changed anything; the message completes "Couldn't wipe <name>: …". */
 internal class AvdRefused(message: String) : Exception(message)
 
-/** The end of "Couldn't wipe <name>: …" or "Couldn't delete <name>: …" for [e], with a full stop. */
+/** The end of "Couldn't create <name>: …", and the same for wipe and delete, for [e], with a full stop. */
 private fun failureText(e: Throwable): String {
     val text = when (e) {
         is AvdRefused -> e.message.orEmpty()
-        is FileSystemException -> listOfNotNull(e.file?.let { runCatching { Path.of(it).fileName?.toString() }.getOrNull() ?: it }, e.reason)
+        is FileSystemException -> listOfNotNull(e.file?.let { runCatching { Path.of(it).fileName?.toString() }.getOrNull() ?: it }, e.reason ?: plainReason(e))
             .joinToString(": ")
         else -> e.message.orEmpty()
     }
     return text.ifBlank { e::class.simpleName.orEmpty() }.removeSuffix(".") + "."
+}
+
+/** For the exceptions that carry only a path: a file name alone doesn't say what went wrong. */
+private fun plainReason(e: FileSystemException): String? = when (e) {
+    is AccessDeniedException -> "access denied"
+    is FileAlreadyExistsException -> "already exists"
+    is NoSuchFileException -> "not found"
+    else -> null
 }
 
 /**

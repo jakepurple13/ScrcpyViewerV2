@@ -26,6 +26,7 @@ import java.util.concurrent.Executors
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -125,6 +126,7 @@ class EmulatorLauncherTest {
         wipeData: (suspend (Path) -> Unit)? = null,
         deleteAvd: suspend (Avd, List<Path>) -> Unit = { avd, keep -> deleteAvdFiles(avd, keep) },
         deleteImage: (SystemImage, Path, List<Path>) -> Unit = { image, root, keep -> deleteSystemImage(image, root, keep) },
+        ioContext: CoroutineContext = EmptyCoroutineContext,
     ) = EmulatorLauncher(
         adb = adb,
         devices = devices,
@@ -142,7 +144,7 @@ class EmulatorLauncherTest {
         deleteAvd = deleteAvd,
         deleteImage = deleteImage,
         sizeOf = { sizeOf(it) },
-        ioContext = EmptyCoroutineContext,
+        ioContext = ioContext,
     ).also { runCurrent() }
 
     private fun TestScope.notices(launcher: EmulatorLauncher): List<EmulatorNotice> {
@@ -1170,6 +1172,28 @@ class EmulatorLauncherTest {
         // A new emulator can get the same id, and would show the old failure.
         assertTrue(launcher.deletePixel().isSuccess)
         assertEquals(AvdState.Stopped, launcher.stateOf(pixel.id))
+    }
+
+    @Test
+    fun `creates of the same name at once each get their own files`() = runTest {
+        installAndroid14()
+        val home = dir.resolve("new-avds")
+        val launcher = launcher(ioContext = Dispatchers.IO)
+        val new = NewAvd("Pixel 9", deviceProfiles.first(), android14)
+        val results = withContext(Dispatchers.Default) { List(8) { launcher.launchCreate(new, home) }.awaitAll() }
+        assertEquals(8, results.map { it.getOrThrow().id }.toSet().size)
+        assertEquals(8, readAvds(home).size)
+    }
+
+    @Test
+    fun `create refuses an android version that is gone`() = runTest {
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val home = dir.resolve("new-avds")
+        // Never installed, as after a delete that took it while the dialog was open.
+        assertTrue(launcher.create(NewAvd("Pixel 9", deviceProfiles.first(), android14), home).isFailure)
+        assertEquals(listOf("Couldn't create Pixel 9: Android 14 is no longer on this computer."), notices.map { it.text })
+        assertFalse(Files.exists(home))
     }
 
     @Test
