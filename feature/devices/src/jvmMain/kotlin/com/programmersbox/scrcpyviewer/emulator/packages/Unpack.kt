@@ -8,6 +8,9 @@ import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermission.GROUP_EXECUTE
+import java.nio.file.attribute.PosixFilePermission.OTHERS_EXECUTE
+import java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE
 import java.util.zip.ZipEntry
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
@@ -18,11 +21,13 @@ private val deviceName = Regex("""(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(\..*)?""
 /**
  * Unpacks [zip] into the new folder [into] and returns the single top folder. A [ZipException] when the zip is broken,
  * names a file outside that folder, or doesn't hold what its directory lists. Names are all checked before anything is
- * written. Every file is on disk for good when this returns. [ensureActive] is called often, and stops the work by throwing.
+ * written. A file the zip marks as a program can be executed. Every file is on disk for good when this returns.
+ * [ensureActive] is called often, and stops the work by throwing.
  */
 internal fun unpack(zip: Path, into: Path, disk: Disk = Disk(), ensureActive: () -> Unit): Path = ZipFile(zip.toFile()).use { file ->
     val entries = file.entries().toList()
     val top = entries.map(::topFolder).distinct().singleOrNull() ?: throw ZipException("Not one top folder")
+    val programs = executables(zip)
     Files.createDirectories(into)
     for (entry in entries) {
         ensureActive()
@@ -32,7 +37,8 @@ internal fun unpack(zip: Path, into: Path, disk: Disk = Disk(), ensureActive: ()
                 Files.createDirectories(target)
             } else {
                 Files.createDirectories(target.parent)
-                file.getInputStream(entry).use { writeEntry(entry, it, target, disk, ensureActive) }
+                val program = entry.name in programs
+                file.getInputStream(entry).use { writeEntry(entry, it, target, program, disk, ensureActive) }
             }
         } catch (e: FileAlreadyExistsException) {
             throw ZipException("Listed twice: ${entry.name}").initCause(e)
@@ -64,7 +70,14 @@ private fun topFolder(entry: ZipEntry): String {
     return parts.first()
 }
 
-private fun writeEntry(entry: ZipEntry, input: InputStream, target: Path, disk: Disk, ensureActive: () -> Unit) {
+private fun writeEntry(
+    entry: ZipEntry,
+    input: InputStream,
+    target: Path,
+    program: Boolean,
+    disk: Disk,
+    ensureActive: () -> Unit,
+) {
     var total = 0L
     FileChannel.open(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { out ->
         val buffer = ByteArray(64 * 1024)
@@ -76,7 +89,15 @@ private fun writeEntry(entry: ZipEntry, input: InputStream, target: Path, disk: 
             if (total > entry.size) break
             disk.write(target, out, ByteBuffer.wrap(buffer, 0, n))
         }
+        if (program) makeExecutable(target)
         disk.force(target, out)
     }
     if (total != entry.size) throw ZipException("Not the size listed: ${entry.name}")
+}
+
+/** Only the execute bits are taken from a zip: never setuid, and nothing that lets others write. */
+private fun makeExecutable(file: Path) {
+    if ("posix" !in file.fileSystem.supportedFileAttributeViews()) return
+    val execute = setOf(OWNER_EXECUTE, GROUP_EXECUTE, OTHERS_EXECUTE)
+    Files.setPosixFilePermissions(file, Files.getPosixFilePermissions(file) + execute)
 }

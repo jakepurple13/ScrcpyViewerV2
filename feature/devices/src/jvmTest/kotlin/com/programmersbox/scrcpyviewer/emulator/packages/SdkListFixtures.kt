@@ -8,6 +8,11 @@ internal fun sdkList(name: String): ByteArray =
 
 internal fun sdkListUrl(name: String): String = "https://dl.google.com/android/repository/sys-img/$name/"
 
+/** A trimmed copy of the list with Google's tools in it. */
+internal const val TOOLS_LIST = "repository2-3"
+
+internal const val TOOLS_LIST_URL = "https://dl.google.com/android/repository/"
+
 /** A list of our own, for the cases Google's don't have today. */
 internal fun packageList(vararg packages: String): ByteArray = """<?xml version="1.0" encoding="utf-8"?>
 <sys-img:sdk-sys-img xmlns:sys-img="http://schemas.android.com/sdk/android/repo/sys-img2/04" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
