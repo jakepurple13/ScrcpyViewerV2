@@ -335,7 +335,7 @@ internal data class Subtitle(val text: String, val mono: Boolean = false, val er
 internal fun subtitle(row: EmulatorRow): Subtitle = if (row.wiping) Subtitle("Wiping data…") else when (val s = row.state) {
     AvdState.Stopped -> Subtitle(
         listOfNotNull(
-            row.avd.api?.let { "API $it" },
+            row.avd.apiLabel?.let { "API $it" },
             row.avd.androidVersion?.let { "Android $it" },
             row.size?.let(::formatSize),
         ).joinToString(" · "),
