@@ -142,6 +142,6 @@ class UnusedVersionsNoticeTest {
         click("Review")
         framesUntilStill(150)
         need("Android versions")
-        need("Delete Android 14")
+        need("Delete Android 14 Play Store")
     }
 }

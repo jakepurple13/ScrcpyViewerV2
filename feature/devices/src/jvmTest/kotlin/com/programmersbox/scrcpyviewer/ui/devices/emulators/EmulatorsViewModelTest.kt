@@ -1264,6 +1264,30 @@ class EmulatorsViewModelTest {
     }
 
     @Test
+    fun `a version that only an emulator in another avd home uses is not unused`() = runTest {
+        sdk()
+        val image = installImage(34)
+        avd("Studio", "Studio", api = 34, abi = hostAbi)
+        // As in Android Studio, with the app's own emulators elsewhere.
+        env["ANDROID_USER_HOME"] = Files.createDirectories(tmp.resolve("studio")).toString()
+        Files.move(avdHome, tmp.resolve("studio").resolve("avd"))
+        Files.writeString(tmp.resolve("studio").resolve("avd").resolve("Studio.ini"), "path=${tmp.resolve("studio").resolve("avd").resolve("Studio.avd")}\n")
+        avd("Pixel", "Pixel", api = 34, abi = hostAbi)
+        val vm = viewModel()
+        assertEquals(listOf("Pixel"), vm.state.value.rows.map { it.avd.name })
+        assertEquals(listOf("Pixel", "Studio"), vm.state.value.versions.single().users)
+        assertEquals(emptyMap(), vm.state.value.deletableImages)
+        avd("Pixel", "Pixel")
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        assertEquals(listOf("Studio"), vm.state.value.versions.single().users)
+        assertEquals(emptyList(), vm.unused)
+        vm.deleteVersions(image)
+        runCurrent()
+        assertTrue(Files.exists(image.dir.resolve("system.img")))
+    }
+
+    @Test
     fun `a gradle managed device counts as a user`() = runTest {
         sdk()
         installImage(34)

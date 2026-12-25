@@ -363,6 +363,33 @@ class AppChangeGateTest {
     }
 
     @Test
+    fun allowThenAskAgainEndsTheGrantButNotTheOpenQuestion() = runTest {
+        val r = rig()
+        val flow = MutableStateFlow(r.settings)
+        fun run(level: ChangeLevel) {
+            r.level(AgentSwitch.EmulatorsRun, level)
+            flow.value = r.settings
+        }
+        val job = followAgentSettings(flow, r.gate)
+        r.run()
+        r.answer(AgentAnswer.Allowed)
+        val codex = r.run("codex")
+        run(ChangeLevel.Allow)
+        runCurrent()
+        assertFalse(codex.isCompleted, "its question stays")
+        assertEquals(Gate.Allowed, r.run().await())
+        r.answer(AgentAnswer.Allowed)
+        assertEquals(Gate.Allowed, codex.await())
+        run(ChangeLevel.Ask)
+        for (tool in listOf("claude-code", "codex")) {
+            r.run(tool)
+            assertNotNull(r.shown, "$tool is asked about again")
+            r.answer(AgentAnswer.Dismissed)
+        }
+        job.cancel()
+    }
+
+    @Test
     fun oneToolHasOneQuestionAndOthersGetTheirTurn() = runTest {
         val r = rig()
         repeat(3) { r.create(name = "$it") }

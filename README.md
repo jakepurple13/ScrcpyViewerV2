@@ -48,6 +48,8 @@ so you do not need to install scrcpy, adb or FFmpeg.
   While no emulator uses an Android version, a line under the list says how much space it takes. Its **Review** button
   opens **Android versions**: every installed version with its size and the emulators that use it. An unused one can be
   deleted there with its bin button, or all unused ones with **Delete N unused**. The line goes when none is left.
+  To tell what is used, the app looks for emulators in the standard folder and in the folders that Android's environment
+  variables name, such as `ANDROID_AVD_HOME` and `ANDROID_USER_HOME`.
   Nothing has to be installed first. An Android SDK that is already on your computer is used: the app finds it through
   `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the standard folder or a folder you choose. Without one, or when it lacks the
   Android Emulator, **Create** or **Start** offers to download what is missing into it, or into the standard folder, where

@@ -147,6 +147,9 @@ private val SystemImage.variant: String?
         else -> null
     }
 
+/** Its title with the [variant], as the row shows them: two versions can have the same title. */
+private val SystemImage.fullName: String get() = listOfNotNull(title, variant).joinToString(" ")
+
 @Composable
 private fun VersionItem(row: VersionRow, asking: Boolean, onAsk: () -> Unit, onKeep: () -> Unit, onDelete: () -> Unit, motion: Boolean) {
     val image = row.version.image
@@ -228,7 +231,7 @@ private fun TrailingControls(row: VersionRow, asking: Boolean, onAsk: () -> Unit
                         )
                     }
                     if (row.unused) {
-                        IconAction("Delete ${row.version.image.title}", Icons.Filled.Delete, 32.dp, 18.dp, enabled = true, motion, onAsk)
+                        IconAction("Delete ${row.version.image.fullName}", Icons.Filled.Delete, 32.dp, 18.dp, enabled = true, motion, onAsk)
                     }
                 }
                 Trailing.Asking -> {

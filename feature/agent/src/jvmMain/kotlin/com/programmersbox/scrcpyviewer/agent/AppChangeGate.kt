@@ -102,7 +102,8 @@ internal class AppChangeGate(
         AgentAnswer.Closed -> Gate.Refused(if (live(call)) PermissionGate.NO_ANSWER else PermissionGate.RELEASED)
         // These questions offer no Always allow: it is an Allow for this once.
         AgentAnswer.Allowed, AgentAnswer.AlwaysAllowed -> if (live(call)) {
-            if (grant && answer == AgentAnswer.Allowed) grants += call.key
+            // Set to Allow while the question was open, it needs no grant.
+            if (grant && answer == AgentAnswer.Allowed && settings().level(call.key.switch) == ChangeLevel.Ask) grants += call.key
             Gate.Allowed
         } else {
             Gate.Refused(PermissionGate.RELEASED)
@@ -121,7 +122,12 @@ internal class AppChangeGate(
 
     fun accessOff() = release { true }
 
-    fun settingsChanged(now: AgentSettings) = release { !now.enabled || !now.isOn(it.switch) }
+    /** A switch on Allow needs no grants, so they end too: back on Ask, the user wants to be asked. */
+    fun settingsChanged(now: AgentSettings) = synchronized(lock) {
+        release { !now.enabled || !now.isOn(it.switch) }
+        grants.removeIf { now.level(it.switch) == ChangeLevel.Allow }
+        Unit
+    }
 }
 
 /**

@@ -55,8 +55,11 @@ internal class EmulatorCatalogReader(
     private val env = environment.env
     private val home = environment.home
 
-    /** Where the AVDs are. */
-    val avdHome: Path get() = avdHome(env, home)
+    /** Every folder that AVDs can be in, [avdHome] first. */
+    val avdHomes: List<Path> get() = avdHomes(env, home)
+
+    /** Where the app's AVDs are. */
+    val avdHome: Path get() = avdHomes.first()
 
     /**
      * Only looks: a folder that isn't there, or isn't an SDK, just has nothing in it. [remote] are Google's lists, or null
@@ -67,7 +70,8 @@ internal class EmulatorCatalogReader(
         val folder = installFolder(sdk, os)
         val root = sdk.sdkRoot
         if (root != null && Files.isDirectory(root)) downloads.deleteLeftovers(root)
-        val avdHome = avdHome
+        val avdHomes = avdHomes
+        val avdHome = avdHomes.first()
         val listed = readAvdsOrNull(avdHome)
         val avds = listed.orEmpty()
         val images = root?.let { installedImages(it, abis) }.orEmpty()
@@ -75,11 +79,11 @@ internal class EmulatorCatalogReader(
             images.firstOrNull { it.sysdir == avd.sysdir }
                 // The launcher would refuse any other folder, such as one behind a link.
                 ?.takeIf { imageFolder(it.dir, root!!) != null }
-                ?.takeIf { imageUse(avd, avdHome) == ImageUse.OnlyThis }
+                ?.takeIf { imageUse(avd, it, avdHomes) == ImageUse.OnlyThis }
                 ?.let { avd.id to it }
         }
         // After the AVDs, so that one made in between is only missing as a row.
-        val users = images.associateWith { imageUsers(it, avdHome) }
+        val users = images.associateWith { imageUsers(it, avdHomes) }
         // Nothing is installed in a folder with other things in it or one that can't be written, so nothing is offered.
         val offered = root?.takeIf { folder is InstallFolder.Ready }
             ?.let { offeredImages(remote.orEmpty(), images, it, abis) }.orEmpty()

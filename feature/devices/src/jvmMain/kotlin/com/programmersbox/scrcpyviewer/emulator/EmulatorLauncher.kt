@@ -564,7 +564,7 @@ class EmulatorLauncher(
     /**
      * Deletes [avd]'s files and saved [EmulatorPrefs], then [image] when one is given, and says how it went in a notice.
      * Refused in the same cases as [wipe]. The image is only deleted after the AVD, and only when no other AVD in
-     * [avdHome] uses it by then, nor a new one that isn't there yet ([isNeeded]): one may have been made since the user was
+     * [avdHomes] uses it by then, nor a new one that isn't there yet ([isNeeded]): one may have been made since the user was
      * asked. An image that stays does not fail the delete. Returns the bytes freed, where a size that can't be measured
      * counts as 0.
      */
@@ -572,11 +572,11 @@ class EmulatorLauncher(
         avd: Avd,
         image: SystemImage?,
         sdkRoot: Path,
-        avdHome: Path,
+        avdHomes: List<Path>,
         isNeeded: (SystemImage) -> Boolean = { false },
     ): Result<Long> {
         val result = whileUnused(avd, _deleting) {
-            withContext(ioContext) { deleteFiles(avd, image, sdkRoot, avdHome, isNeeded) }
+            withContext(ioContext) { deleteFiles(avd, image, sdkRoot, avdHomes, isNeeded) }
         }
         val text = result.fold(
             onSuccess = { it.notice },
@@ -591,20 +591,20 @@ class EmulatorLauncher(
         avd: Avd,
         image: SystemImage?,
         sdkRoot: Path,
-        avdHome: Path,
+        avdHomes: List<Path>,
         isNeeded: (SystemImage) -> Boolean = { false },
-    ): Deferred<Result<Long>> = scope.async { delete(avd, image, sdkRoot, avdHome, isNeeded) }
+    ): Deferred<Result<Long>> = scope.async { delete(avd, image, sdkRoot, avdHomes, isNeeded) }
 
     /**
      * Deletes those of [images] that no emulator uses, in the launcher's app-wide scope like [launchWipe], and says how it
-     * went in one notice. Right before each goes, every AVD in [avdHome] is read again, and [isNeeded] is asked about the new
+     * went in one notice. Right before each goes, every AVD in [avdHomes] is read again, and [isNeeded] is asked about the new
      * emulators that aren't there yet: either can have come since the user was asked. Leaves out what is being deleted
      * already. Returns the ones deleted.
      */
     internal fun launchDeleteImages(
         images: List<SystemImage>,
         sdkRoot: Path,
-        avdHome: Path,
+        avdHomes: List<Path>,
         isNeeded: (SystemImage) -> Boolean,
     ): Deferred<List<SystemImage>> {
         val claimed = synchronized(lock) {
@@ -613,7 +613,7 @@ class EmulatorLauncher(
         }
         return scope.async {
             try {
-                deleteImages(claimed, sdkRoot, avdHome, isNeeded)
+                deleteImages(claimed, sdkRoot, avdHomes, isNeeded)
             } finally {
                 synchronized(lock) { _deletingImages.value -= claimed.map { it.dir }.toSet() }
             }
@@ -623,7 +623,7 @@ class EmulatorLauncher(
     private suspend fun deleteImages(
         images: List<SystemImage>,
         sdkRoot: Path,
-        avdHome: Path,
+        avdHomes: List<Path>,
         isNeeded: (SystemImage) -> Boolean,
     ): List<SystemImage> {
         if (images.isEmpty()) return emptyList()
@@ -632,7 +632,7 @@ class EmulatorLauncher(
                 // Before the lock, as it can take long.
                 val size = imageFolder(image.dir, sdkRoot)?.let(sizeOf)
                 createLock.withLock {
-                    deleteIfUnused(image, size, avdHome, isNeeded) { deleteImage(it, sdkRoot, listOf(avdHome)) }
+                    deleteIfUnused(image, size, avdHomes, isNeeded) { deleteImage(it, sdkRoot, avdHomes) }
                 }
             }
         }
@@ -647,11 +647,11 @@ class EmulatorLauncher(
     internal suspend fun awaitDeletes() = createLock.withLock {}
 
     /** Why [delete] would refuse [avd] now, or null. Adb isn't asked what the emulators started elsewhere run. */
-    internal fun deleteRefusal(avd: Avd, sdkRoot: Path, avdHome: Path): Throwable? =
+    internal fun deleteRefusal(avd: Avd, sdkRoot: Path, avdHomes: List<Path>): Throwable? =
         synchronized(lock) { claimedReason(avd.id, _deleting) ?: busyReason(avd.id) }?.let(::AvdRefused)
-            ?: runCatching { checkedAvdFolder(avd, keptFolders(sdkRoot, avdHome)) }.exceptionOrNull()
+            ?: runCatching { checkedAvdFolder(avd, keptFolders(sdkRoot, avdHomes)) }.exceptionOrNull()
 
-    private fun keptFolders(sdkRoot: Path, avdHome: Path) = listOf(avdHome, sdkRoot, sdkRoot.resolve("system-images"))
+    private fun keptFolders(sdkRoot: Path, avdHomes: List<Path>) = avdHomes + listOf(sdkRoot, sdkRoot.resolve("system-images"))
 
     private class Deleted(val freed: Long, val notice: String)
 
@@ -659,10 +659,10 @@ class EmulatorLauncher(
         avd: Avd,
         image: SystemImage?,
         sdkRoot: Path,
-        avdHome: Path,
+        avdHomes: List<Path>,
         isNeeded: (SystemImage) -> Boolean,
     ): Deleted {
-        val keep = keptFolders(sdkRoot, avdHome)
+        val keep = keptFolders(sdkRoot, avdHomes)
         // Checked before measuring, since a corrupt path can be the whole disk. Measuring can take long enough for an
         // emulator to start elsewhere, so [deleteAvd] checks everything again, its locks included.
         val folder = checkedAvdFolder(avd, keep)
@@ -671,7 +671,7 @@ class EmulatorLauncher(
         val imageStays = createLock.withLock {
             deleteAvd(avd, keep)
             forget(avd.id)
-            image?.let { deleteUnusedImage(avd, it, sdkRoot, avdHome, isNeeded(it)) }
+            image?.let { deleteUnusedImage(avd, it, sdkRoot, avdHomes, isNeeded(it)) }
         }
         if (imageStays != null) return Deleted(avdBytes ?: 0, "Deleted ${avd.name}. $imageStays")
         val sizes = if (image == null) listOf(avdBytes) else listOf(avdBytes, imageBytes)
@@ -679,12 +679,11 @@ class EmulatorLauncher(
     }
 
     /** Deletes [image] unless it is [needed], or an AVD other than the deleted [avd] may use it. Returns why it stays, or null. */
-    private fun deleteUnusedImage(avd: Avd, image: SystemImage, sdkRoot: Path, avdHome: Path, needed: Boolean): String? =
-        // Asked about the image that would go, whatever the AVD said it used.
-        when (if (needed) ImageUse.Shared else imageUse(avd.copy(sysdir = image.sysdir), avdHome)) {
+    private fun deleteUnusedImage(avd: Avd, image: SystemImage, sdkRoot: Path, avdHomes: List<Path>, needed: Boolean): String? =
+        when (if (needed) ImageUse.Shared else imageUse(avd, image, avdHomes)) {
             ImageUse.Shared -> "${image.title} was kept: another emulator uses it."
             ImageUse.Unknown -> "${image.title} was kept: couldn't tell if another emulator uses it."
-            ImageUse.OnlyThis -> runCatching { deleteImage(image, sdkRoot, listOf(avdHome)) }
+            ImageUse.OnlyThis -> runCatching { deleteImage(image, sdkRoot, avdHomes) }
                 .exceptionOrNull()?.let { deleteFailure(image, it) }
         }
 

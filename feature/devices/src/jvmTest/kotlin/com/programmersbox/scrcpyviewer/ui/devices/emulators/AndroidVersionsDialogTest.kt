@@ -105,31 +105,43 @@ class AndroidVersionsDialogTest {
     fun `only an unused version has a bin`() {
         val unknown = testVersion(32)
         dialog(Given(listOf(used, old14, unknown), unused = listOf(old14))) {
-            has("Delete Android 14")
-            assertNull(node("Delete Android 16"))
+            has("Delete Android 14 Play Store")
+            assertNull(node("Delete Android 16 Play Store"))
             // No users and not unused: it can't be told, so it says nothing.
-            assertNull(node("Delete Android 12L"))
+            assertNull(node("Delete Android 12L Play Store"))
             assertEquals(1, nodes().count { it.says("Not used") })
         }
     }
 
     @Test
+    fun `the bins of two versions with one title say which is which`() {
+        val play = testVersion(35)
+        val google = testVersion(35, tag = "google_apis")
+        dialog(Given(listOf(play, google))) {
+            has("Delete Android 15 Play Store")
+            press("Delete Android 15 Google APIs")
+            press("Delete")
+            assertEquals(listOf(setOf(google.image.sysdir)), deleted)
+        }
+    }
+
+    @Test
     fun `the bin asks in the row, one row at a time, and Keep puts it back`() = dialog {
-        press("Delete Android 14")
+        press("Delete Android 14 Play Store")
         need("Keep")
-        assertNull(node("Delete Android 14"))
-        press("Delete Android 13")
+        assertNull(node("Delete Android 14 Play Store"))
+        press("Delete Android 13 Google APIs")
         assertEquals(1, nodes().count { it.says("Keep") })
-        has("Delete Android 14")
+        has("Delete Android 14 Play Store")
         press("Keep")
         assertNull(node("Keep"))
-        has("Delete Android 13")
+        has("Delete Android 13 Google APIs")
         assertEquals(emptyList(), deleted)
     }
 
     @Test
     fun `Delete in the row sends that version, and the dialog stays`() = dialog {
-        press("Delete Android 14")
+        press("Delete Android 14 Play Store")
         press("Delete")
         assertEquals(listOf(setOf(old14.image.sysdir)), deleted)
         assertEquals(0, dismissed)
@@ -152,7 +164,7 @@ class AndroidVersionsDialogTest {
     @Test
     fun `focus starts on Close, a question puts it on Keep, and Esc closes`() = dialog {
         assertTrue(assertNotNull(focused()).says("Close"))
-        press("Delete Android 14")
+        press("Delete Android 14 Play Store")
         assertTrue(assertNotNull(focused()).says("Keep"))
         key(Key.Escape)
         assertEquals(1, dismissed)
@@ -167,7 +179,7 @@ class AndroidVersionsDialogTest {
 
     @Test
     fun `a second click on the bin does not delete`() = dialog(motion = true) {
-        val at = need("Delete Android 14").boundsInRoot.center
+        val at = need("Delete Android 14 Play Store").boundsInRoot.center
         click(at)
         click(at)
         framesUntilStill(150)
@@ -176,14 +188,14 @@ class AndroidVersionsDialogTest {
 
     @Test
     fun `a question goes away once the version is used, and does not come back`() = dialog {
-        press("Delete Android 14")
+        press("Delete Android 14 Play Store")
         set(Given(listOf(used, old14, old13), unused = listOf(old13)))
         framesUntilStill(150)
         assertNull(node("Keep"))
         set(Given(listOf(used, old14, old13)))
         framesUntilStill(150)
         assertNull(node("Keep"))
-        has("Delete Android 14")
+        has("Delete Android 14 Play Store")
     }
 
     @Test
@@ -191,7 +203,7 @@ class AndroidVersionsDialogTest {
         dialog(Given(listOf(used, old14), unused = emptyList(), deleting = setOf(old14.image.sysdir))) {
             need("Deleting…")
             need("Progress")
-            assertNull(node("Delete Android 14"))
+            assertNull(node("Delete Android 14 Play Store"))
             assertNull(node("Keep"))
             assertNull(node("Not used"))
         }
@@ -266,8 +278,8 @@ class AndroidVersionsDialogTest {
                 assertTrue(b.left >= 0 && b.right <= width && b.top >= 0 && b.bottom <= 480, "$label at $width: $b")
                 assertTrue(b.width >= node.size.width, "$label is cut off at $width: $b, ${node.size}")
             }
-            listOf("Close", "Delete 2 unused, 6.8 GB", "9.9 GB in all", "Delete Android 14").forEach(::inside)
-            press("Delete Android 14")
+            listOf("Close", "Delete 2 unused, 6.8 GB", "9.9 GB in all", "Delete Android 14 Play Store").forEach(::inside)
+            press("Delete Android 14 Play Store")
             listOf("Keep", "Delete", "Android 14 Play Store").forEach(::inside)
             for (text in listOf("Android 14 Play Store", "9.9 GB in all", "Not used")) {
                 assertTrue(need(text).size.width >= 40, "$text is squeezed at $width")

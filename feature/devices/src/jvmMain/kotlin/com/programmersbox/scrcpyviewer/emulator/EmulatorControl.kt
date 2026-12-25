@@ -306,7 +306,7 @@ class EmulatorControl(
 
     /** Why [delete] would refuse [emulator] now, or null, as far as that shows without trying. For before the user is asked. */
     suspend fun deleteRefusal(emulator: EmulatorInfo): String? = (
-        withDeletable(emulator.id.orEmpty(), emulator) { avd, root -> withContext(io) { launcher.deleteRefusal(avd, root, reader.avdHome) } }
+        withDeletable(emulator.id.orEmpty(), emulator) { avd, root -> withContext(io) { launcher.deleteRefusal(avd, root, reader.avdHomes) } }
             as? Outcome.Refused
         )?.reason
 
@@ -369,7 +369,7 @@ class EmulatorControl(
     internal fun launchDelete(avd: Avd, image: SystemImage?, sdkRoot: Path): Deferred<Result<Long>> {
         // It must not start once the tools are there.
         downloads.cancelInstall(avd.id)
-        val result = launcher.launchDelete(avd, image, sdkRoot, reader.avdHome, ::isAwaited)
+        val result = launcher.launchDelete(avd, image, sdkRoot, reader.avdHomes, ::isAwaited)
         return scope.async {
             try {
                 result.await()
@@ -381,7 +381,7 @@ class EmulatorControl(
 
     /** Deletes those of [images] that are still unused: [EmulatorLauncher.launchDeleteImages]. */
     internal fun launchDeleteImages(images: List<SystemImage>, sdkRoot: Path): Deferred<List<SystemImage>> =
-        launcher.launchDeleteImages(images, sdkRoot, reader.avdHome, ::isAwaited)
+        launcher.launchDeleteImages(images, sdkRoot, reader.avdHomes, ::isAwaited)
 
     /** A new emulator needs [image] and has no AVD yet that says so, also when it failed: it can be retried. */
     internal fun isAwaited(image: SystemImage): Boolean =

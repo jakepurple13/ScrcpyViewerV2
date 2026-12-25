@@ -239,7 +239,7 @@ class AvdDeleteTest {
         for (bytes in desktopInis) {
             val folder = avd("Pixel")
             Files.write(home.resolve("desktop.ini"), bytes)
-            assertEquals(ImageUse.OnlyThis, imageUse(read("Pixel"), home))
+            assertEquals(ImageUse.OnlyThis, imageUse(read("Pixel"), android34, listOf(home)))
             deleteAvdFiles(read("Pixel"))
             assertFalse(exists(folder))
             assertTrue(exists(home.resolve("desktop.ini")))
@@ -333,16 +333,18 @@ class AvdDeleteTest {
 
     // Who uses an image
 
+    private val android34 by lazy { image("android-34") }
+
     @Test
     fun `image use is only this for a sole user`() {
         avd("Pixel")
         avd("Tablet", sysdir = "system-images/android-35/google_apis/arm64-v8a/")
-        assertEquals(ImageUse.OnlyThis, imageUse(read("Pixel"), home))
+        assertEquals(ImageUse.OnlyThis, imageUse(read("Pixel"), android34, listOf(home)))
         // What Gradle keeps beside its devices is not an AVD.
         val managed = Files.createDirectories(home.resolve("gradle-managed"))
         Files.writeString(managed.resolve("dev34_Pixel_6.lock"), "")
         Files.writeString(managed.resolve("active_gradle_devices"), "x")
-        assertEquals(ImageUse.OnlyThis, imageUse(read("Pixel"), home))
+        assertEquals(ImageUse.OnlyThis, imageUse(read("Pixel"), android34, listOf(home)))
     }
 
     @Test
@@ -360,11 +362,11 @@ class AvdDeleteTest {
             )
         ) {
             avd("Tablet", sysdir)
-            assertEquals(ImageUse.Shared, imageUse(pixel, home), sysdir)
+            assertEquals(ImageUse.Shared, imageUse(pixel, android34, listOf(home)), sysdir)
         }
         // The emulator looks for its images in this one too.
         avd("Tablet", "system-images/android-35/google_apis/arm64-v8a/\nimage.sysdir.2=$sysdir34")
-        assertEquals(ImageUse.Shared, imageUse(pixel, home))
+        assertEquals(ImageUse.Shared, imageUse(pixel, android34, listOf(home)))
     }
 
     @Test
@@ -372,14 +374,14 @@ class AvdDeleteTest {
         avd("Pixel")
         val tablet = avd("Tablet")
         Files.writeString(home.resolve("Tablet.ini"), "\uFEFFpath=$tablet\n")
-        assertEquals(ImageUse.Shared, imageUse(read("Pixel"), home))
+        assertEquals(ImageUse.Shared, imageUse(read("Pixel"), android34, listOf(home)))
     }
 
     @Test
     fun `image use counts gradle managed devices`() {
         avd("Pixel")
         avd("dev34_Pixel_6", home = Files.createDirectories(home.resolve("gradle-managed")))
-        assertEquals(ImageUse.Shared, imageUse(read("Pixel"), home))
+        assertEquals(ImageUse.Shared, imageUse(read("Pixel"), android34, listOf(home)))
     }
 
     @Test
@@ -389,11 +391,11 @@ class AvdDeleteTest {
         val managed = Files.createDirectories(home.resolve("gradle-managed"))
         for (where in listOf(home, managed)) {
             fun unknown(why: String) {
-                assertEquals(ImageUse.Unknown, imageUse(pixel, home), "$why in ${where.name}")
+                assertEquals(ImageUse.Unknown, imageUse(pixel, android34, listOf(home)), "$why in ${where.name}")
             }
 
             val other = avd("Other", "system-images/android-35/google_apis/arm64-v8a/", where)
-            assertEquals(ImageUse.OnlyThis, imageUse(pixel, home))
+            assertEquals(ImageUse.OnlyThis, imageUse(pixel, android34, listOf(home)))
             Files.write(other.resolve("config.ini"), byteArrayOf(0x61, 0xFF.toByte(), 0xFE.toByte()))
             unknown("a config.ini that is not text")
             Files.writeString(other.resolve("config.ini"), "avd.ini.displayname=Other\n")
@@ -410,9 +412,8 @@ class AvdDeleteTest {
             unknown("an .ini that can't be read")
             Files.delete(where.resolve("Other.ini"))
         }
-        assertEquals(ImageUse.OnlyThis, imageUse(pixel, home))
-        assertEquals(ImageUse.Unknown, imageUse(pixel.copy(sysdir = null), home))
-        assertEquals(ImageUse.Unknown, imageUse(pixel, root.resolve("no such home")))
+        assertEquals(ImageUse.OnlyThis, imageUse(pixel, android34, listOf(home)))
+        assertEquals(ImageUse.Unknown, imageUse(pixel, android34, listOf(root.resolve("no such home"))))
     }
 
     @Test
@@ -425,14 +426,14 @@ class AvdDeleteTest {
         // A second one with the same name, and one without any.
         Files.writeString(avd("b2").resolve("config.ini"), "avd.ini.displayname=b\nimage.sysdir.1=$sysdir34\n")
         Files.writeString(avd("a_id").resolve("config.ini"), "image.sysdir.1=$sysdir34\n")
-        assertEquals(listOf("a_id", "b", "C", "other"), imageUsers(image, home))
-        assertEquals(emptyList(), imageUsers(image("android-36"), home))
+        assertEquals(listOf("a_id", "b", "C", "other"), imageUsers(image, listOf(home)))
+        assertEquals(emptyList(), imageUsers(image("android-36"), listOf(home)))
     }
 
     @Test
     fun `image users count gradle managed devices`() {
         avd("dev34_Pixel_6", home = Files.createDirectories(home.resolve("gradle-managed")))
-        assertEquals(listOf("dev34_Pixel_6"), imageUsers(image("android-34"), home))
+        assertEquals(listOf("dev34_Pixel_6"), imageUsers(image("android-34"), listOf(home)))
     }
 
     @Test
@@ -442,11 +443,91 @@ class AvdDeleteTest {
         val managed = Files.createDirectories(home.resolve("gradle-managed"))
         for (where in listOf(home, managed)) {
             ini("Broken", root.resolve("nowhere"), where)
-            assertEquals(null, imageUsers(image, home), where.name)
+            assertEquals(null, imageUsers(image, listOf(home)), where.name)
             Files.delete(where.resolve("Broken.ini"))
         }
-        assertEquals(listOf("Pixel"), imageUsers(image, home))
-        assertEquals(null, imageUsers(image, root.resolve("no such home")))
+        assertEquals(listOf("Pixel"), imageUsers(image, listOf(home)))
+        assertEquals(null, imageUsers(image, listOf(root.resolve("no such home"))))
+    }
+
+    @Test
+    fun `an avd in another home counts, and a home that isn't there changes nothing`() {
+        val other = Files.createDirectories(root.resolve("studio").resolve("avd"))
+        val homes = listOf(home, root.resolve("no such home"), other)
+        avd("Pixel")
+        assertEquals(ImageUse.OnlyThis, imageUse(read("Pixel"), android34, homes))
+        assertEquals(listOf("Pixel"), imageUsers(android34, homes))
+        avd("Studio", home = other)
+        assertEquals(ImageUse.Shared, imageUse(read("Pixel"), android34, homes))
+        assertEquals(listOf("Pixel", "Studio"), imageUsers(android34, homes))
+        // The app's own is the first.
+        assertEquals(null, imageUsers(android34, listOf(root.resolve("no such home"), home)))
+    }
+
+    @Test
+    fun `another home that can't be read leaves it unknown`() {
+        avd("Pixel")
+        // Fails to be listed on every OS.
+        val file = Files.writeString(root.resolve("a file"), "")
+        assertEquals(ImageUse.Unknown, imageUse(read("Pixel"), android34, listOf(home, file)))
+        assertEquals(null, imageUsers(android34, listOf(home, file)))
+        val other = Files.createDirectories(root.resolve("studio"))
+        ini("Broken", root.resolve("nowhere"), other)
+        assertEquals(null, imageUsers(android34, listOf(home, other)))
+        // As one on a disk that isn't there now.
+        val gone = root.resolve("gone")
+        if (symlink(gone, root.resolve("unplugged"))) assertEquals(null, imageUsers(android34, listOf(home, gone)))
+    }
+
+    @Test
+    fun `a home reached twice counts once`() {
+        avd("Pixel")
+        val again = home.resolve("..").resolve(home.name)
+        assertEquals(ImageUse.OnlyThis, imageUse(read("Pixel"), android34, listOf(home, again)))
+        val linked = root.resolve("linked")
+        if (!symlink(linked, home)) return
+        assertEquals(ImageUse.OnlyThis, imageUse(read("Pixel"), android34, listOf(home, linked)))
+        assertEquals(listOf("Pixel"), imageUsers(android34, listOf(linked, home)))
+    }
+
+    @Test
+    fun `a sysdir that isn't a version's folder could be any`() {
+        val images = sdk.resolve("system-images")
+        for (
+            sysdir in listOf(
+                "platforms/android-34/images/", "android-34/google_apis/arm64-v8a/", "system-images/android-34/", "$images",
+                "system-images/android-34/google_apis/arm64-v8a/data/", "/elsewhere/images/",
+            )
+        ) {
+            avd("Pixel", sysdir)
+            assertEquals(null, imageUsers(android34, listOf(home)), sysdir)
+        }
+    }
+
+    @Test
+    fun `a sysdir that reaches a version through a link uses it`() {
+        val android35 = image("android-35")
+        val images = sdk.resolve("system-images")
+        val outside = root.resolve("Images")
+        if (!symlink(outside, images)) return
+        assertTrue(symlink(images.resolve("android-90"), images.resolve("android-34")))
+        assertTrue(symlink(android34.dir.resolveSibling("linked"), android34.dir))
+        assertTrue(symlink(root.resolve("direct"), android34.dir))
+        for (
+            sysdir in listOf(
+                "$outside/android-34/google_apis/arm64-v8a/", "system-images/android-90/google_apis/arm64-v8a/",
+                "system-images\\android-34\\google_apis\\linked\\", "${root.resolve("direct")}",
+            )
+        ) {
+            avd("Pixel", sysdir)
+            assertEquals(listOf("Pixel"), imageUsers(android34, listOf(home)), sysdir)
+            avd("Tablet", sysdir34)
+            assertEquals(ImageUse.Shared, imageUse(read("Tablet"), android34, listOf(home)), sysdir)
+            Files.delete(home.resolve("Tablet.ini"))
+        }
+        // One that names a version by link uses no other.
+        avd("Pixel", "system-images/android-90/google_apis/arm64-v8a/")
+        assertEquals(emptyList(), imageUsers(android35, listOf(home)))
     }
 
     // The Android version

@@ -17,13 +17,13 @@ internal sealed interface VersionDelete {
 }
 
 /**
- * Calls [delete] on [image] unless an AVD in [avdHome] may use it, or a new emulator waits for it ([isNeeded]). Callers
+ * Calls [delete] on [image] unless an AVD in one of [avdHomes] may use it, or a new emulator waits for it ([isNeeded]). Callers
  * keep AVDs from being created meanwhile. [size] is what it takes.
  */
 internal fun deleteIfUnused(
     image: SystemImage,
     size: Long?,
-    avdHome: Path,
+    avdHomes: List<Path>,
     isNeeded: (SystemImage) -> Boolean,
     delete: (SystemImage) -> Unit,
 ): VersionDelete {
@@ -31,7 +31,7 @@ internal fun deleteIfUnused(
         return VersionDelete.Failed(image, deleteFailure(image, AvdRefused("it's already gone")))
     }
     if (isNeeded(image)) return VersionDelete.Kept(image, known = true)
-    val users = imageUsers(image, avdHome) ?: return VersionDelete.Kept(image, known = false)
+    val users = imageUsers(image, avdHomes) ?: return VersionDelete.Kept(image, known = false)
     if (users.isNotEmpty()) return VersionDelete.Kept(image, known = true)
     return runCatching { delete(image) }.fold(
         onSuccess = { VersionDelete.Deleted(image, size) },
@@ -45,10 +45,10 @@ internal fun deleteFailure(image: SystemImage, e: Throwable): String =
     // No longer listed as installed, so the app can't delete the rest: the user needs to know where it is.
     else "${image.title} wasn't fully removed: ${failureText(e)} What's left is in ${image.dir}."
 
-/** " Freed 3.1 GB.", to follow what was deleted. Empty when one of [sizes] isn't known. */
+/** " Freed 3.1 GB.", to follow what was deleted. Empty when one of [sizes] isn't known, or all are next to nothing. */
 internal fun freedText(sizes: List<Long?>): String {
-    val freed = sizes.sumOf { it ?: 0 }
-    return if (null in sizes || freed == 0L) "" else " Freed ${formatSize(freed)}."
+    val freed = formatSize(sizes.sumOf { it ?: 0 })
+    return if (null in sizes || freed == "0.0 MB") "" else " Freed $freed."
 }
 
 /** One notice for all of [results]. */
