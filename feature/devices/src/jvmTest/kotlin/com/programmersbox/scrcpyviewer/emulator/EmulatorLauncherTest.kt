@@ -39,6 +39,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -727,8 +728,14 @@ class EmulatorLauncherTest {
                         }
                     }
                 }.joinAll()
-                update.cancel()
-                withTimeout(10_000) { launcher.processAlive.first { it.isEmpty() } }
+                update.cancelAndJoin()
+                withTimeout(10_000) {
+                    // On a slow computer an update or a stop can end every check above before it gets a process.
+                    launcher.start(pixel, sdk)
+                    launcher.processAlive.first { pixel.id in it }
+                    launcher.stop(pixel.id)
+                    launcher.processAlive.first { it.isEmpty() }
+                }
             }
         } finally {
             scope.cancel()
