@@ -1,0 +1,371 @@
+package com.programmersbox.scrcpyviewer.emulator
+
+import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import kotlin.io.path.name
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class AvdDeleteTest {
+    private val root: Path = Files.createTempDirectory("avd-delete")
+    private val home: Path = Files.createDirectories(root.resolve("avd"))
+    private val sdk: Path = Files.createDirectories(root.resolve("sdk"))
+    private val sysdir34 = "system-images/android-34/google_apis/arm64-v8a/"
+
+    /** An AVD that has booted, in [home] unless [folder] says otherwise. */
+    private fun avd(id: String, sysdir: String = sysdir34, home: Path = this.home, folder: Path = home.resolve("$id.avd")): Path {
+        Files.createDirectories(folder.resolve("snapshots").resolve("default_boot"))
+        Files.writeString(folder.resolve("snapshots").resolve("default_boot").resolve("ram.bin"), "ram $id")
+        Files.writeString(folder.resolve("config.ini"), "avd.ini.displayname=$id\nimage.sysdir.1=$sysdir\n")
+        Files.writeString(folder.resolve("userdata-qemu.img"), "data $id")
+        Files.writeString(folder.resolve(INSTANCE_LOCK), "")
+        ini(id, folder, home)
+        return folder
+    }
+
+    private fun ini(id: String, folder: Path, home: Path = this.home): Path =
+        Files.writeString(home.resolve("$id.ini"), "avd.ini.encoding=UTF-8\npath=$folder\ntarget=android-34\n")
+
+    private fun read(id: String): Avd = readAvds(home).first { it.id == id }
+
+    private fun exists(p: Path) = Files.exists(p, LinkOption.NOFOLLOW_LINKS)
+
+    /** Every path under [dir] with its content: equal snapshots mean nothing changed. */
+    private fun snapshot(dir: Path): Map<String, String> = Files.walk(dir).use { s ->
+        s.toList().associate { dir.relativize(it).toString() to if (Files.isRegularFile(it)) Files.readString(it) else "-" }
+    }
+
+    /** False where symbolic links need rights the test does not have (Windows without developer mode). */
+    private fun symlink(link: Path, target: Path): Boolean = try {
+        Files.createSymbolicLink(link, target)
+        true
+    } catch (_: UnsupportedOperationException) {
+        false
+    } catch (_: IOException) {
+        false
+    }
+
+    /** [block] is refused with [reason], and nothing under [root] changes. */
+    private fun refused(reason: String, block: () -> Unit) {
+        val before = snapshot(root)
+        val e = assertFailsWith<AvdRefused>(reason) { block() }
+        assertTrue(reason in e.message.orEmpty(), "\"${e.message}\" says \"$reason\"")
+        assertEquals(before, snapshot(root), "nothing deleted ($reason)")
+    }
+
+    private fun failingOn(name: String): (Path) -> Unit =
+        { if (it.name == name) throw IOException("$name is in use") else Files.delete(it) }
+
+    // The emulator's files
+
+    @Test
+    fun `delete removes the folder and the ini, and nothing else`() {
+        avd("Pixel")
+        val tablet = avd("Tablet")
+        val tabletBefore = snapshot(tablet)
+        val iniBefore = Files.readString(home.resolve("Tablet.ini"))
+        deleteAvdFiles(read("Pixel"))
+        assertEquals(setOf("Tablet.avd", "Tablet.ini"), Files.list(home).use { s -> s.map { it.name }.toList().toSet() })
+        assertEquals(tabletBefore, snapshot(tablet))
+        assertEquals(iniBefore, Files.readString(home.resolve("Tablet.ini")))
+    }
+
+    @Test
+    fun `delete refuses a folder without config ini`() {
+        val folder = avd("Pixel")
+        Files.delete(folder.resolve("config.ini"))
+        refused("its folder has no config.ini. Nothing was deleted") { deleteAvdFiles(read("Pixel")) }
+        // A folder by that name is not the file.
+        Files.createDirectory(folder.resolve("config.ini"))
+        refused("its folder has no config.ini") { deleteAvdFiles(read("Pixel")) }
+    }
+
+    @Test
+    fun `an empty folder left by a failed delete can be deleted`() {
+        val folder = Files.createDirectory(home.resolve("Pixel.avd"))
+        val ini = ini("Pixel", folder)
+        deleteAvdFiles(read("Pixel"))
+        assertFalse(exists(folder) || exists(ini))
+    }
+
+    @Test
+    fun `delete refuses while a lock is held`() {
+        val folder = avd("Pixel")
+        Files.writeString(folder.resolve(PID_LOCK), ProcessHandle.current().pid().toString())
+        refused("it's running ($PID_LOCK is held)") { deleteAvdFiles(read("Pixel")) }
+        Files.delete(folder.resolve(PID_LOCK))
+        FileChannel.open(folder.resolve(INSTANCE_LOCK), StandardOpenOption.WRITE).use { channel ->
+            channel.lock().use {
+                // Not a snapshot of the whole folder: Windows won't read a locked file.
+                val e = assertFailsWith<AvdRefused> { deleteAvdFiles(read("Pixel")) }
+                assertEquals("it's running ($INSTANCE_LOCK is held)", e.message)
+                assertTrue(exists(folder.resolve("userdata-qemu.img")) && exists(home.resolve("Pixel.ini")))
+            }
+        }
+        deleteAvdFiles(read("Pixel"))
+        assertFalse(exists(folder))
+    }
+
+    @Test
+    fun `a folder that is gone is already gone, and its ini stays`() {
+        val folder = avd("Pixel")
+        val pixel = read("Pixel")
+        folder.toFile().deleteRecursively()
+        // It may be on a drive that isn't plugged in.
+        refused("it's already gone") { deleteAvdFiles(pixel) }
+    }
+
+    @Test
+    fun `a link inside the avd is removed, its target kept`() {
+        val outside = Files.createDirectories(root.resolve("outside"))
+        Files.writeString(outside.resolve("precious.img"), "keep")
+        val folder = avd("Pixel")
+        if (!symlink(folder.resolve("sdcard.img"), outside.resolve("precious.img"))) return
+        assertTrue(symlink(folder.resolve("shared"), outside))
+        assertTrue(symlink(folder.resolve("snapshots").resolve("deep"), outside))
+        deleteAvdFiles(read("Pixel"))
+        assertFalse(exists(folder))
+        assertEquals("keep", Files.readString(outside.resolve("precious.img")))
+    }
+
+    @Test
+    fun `a linked avd folder loses its content and the link`() {
+        val real = Files.createDirectories(root.resolve("big-disk").resolve("Pixel"))
+        val link = home.resolve("Pixel.avd")
+        if (!symlink(link, real)) return
+        avd("Pixel", folder = link)
+        deleteAvdFiles(read("Pixel"))
+        assertFalse(exists(link) || exists(home.resolve("Pixel.ini")))
+        assertEquals(listOf(""), snapshot(real).keys.toList(), "the folder it pointed at stays, empty")
+    }
+
+    @Test
+    fun `config ini and the ini go last`() {
+        val folder = avd("Pixel")
+        val pixel = read("Pixel")
+        val order = mutableListOf<Path>()
+        assertFailsWith<IOException> { deleteAvdFiles(pixel, delete = failingOn("userdata-qemu.img")) }
+        assertEquals(listOf("Pixel"), readAvds(home).map { it.name })
+        deleteAvdFiles(read("Pixel"), delete = { order.add(it); Files.delete(it) })
+        assertEquals(listOf("config.ini", "Pixel.avd", "Pixel.ini"), order.takeLast(3).map { it.name })
+        assertFalse(exists(folder) || exists(home.resolve("Pixel.ini")))
+    }
+
+    @Test
+    fun `a delete that fails at any step can be run again`() {
+        for (step in listOf("ram.bin", "snapshots", "userdata-qemu.img", INSTANCE_LOCK, "config.ini", "Pixel.avd", "Pixel.ini")) {
+            val folder = avd("Pixel")
+            assertFailsWith<IOException>(step) { deleteAvdFiles(read("Pixel"), delete = failingOn(step)) }
+            assertEquals(listOf("Pixel"), readAvds(home).map { it.id }, "still listed after $step")
+            deleteAvdFiles(read("Pixel"))
+            assertFalse(exists(folder) || exists(home.resolve("Pixel.ini")), step)
+        }
+    }
+
+    @Test
+    fun `a corrupt ini never deletes a folder that holds more than the avd`() {
+        avd("Tablet")
+        Files.createDirectories(home.resolve("gradle-managed"))
+        val images = Files.createDirectories(sdk.resolve("system-images"))
+        val reason = "its .ini names a folder that holds more than this emulator. Nothing was deleted"
+        for (folder in listOf(home, home.resolve("gradle-managed"), root, sdk, images)) {
+            // Even with a config.ini, which is all that marks an AVD folder.
+            Files.writeString(folder.resolve("config.ini"), "hw.lcd.width=1\n")
+            ini("Pixel", folder)
+            refused(reason) { deleteAvdFiles(read("Pixel"), keep = listOf(sdk, images)) }
+            Files.delete(folder.resolve("config.ini"))
+        }
+        // An empty one is no exception.
+        ini("Pixel", images)
+        refused(reason) { deleteAvdFiles(read("Pixel"), keep = listOf(sdk, images)) }
+
+        val link = root.resolve("link-to-home")
+        if (!symlink(link, home)) return
+        Files.writeString(home.resolve("config.ini"), "")
+        ini("Pixel", link)
+        refused(reason) { deleteAvdFiles(read("Pixel")) }
+    }
+
+    @Test
+    fun `delete refuses a folder that holds another avd`() {
+        val folder = avd("Pixel")
+        ini("Copy", folder)
+        refused("another emulator uses its folder. Nothing was deleted") { deleteAvdFiles(read("Pixel")) }
+        Files.delete(home.resolve("Copy.ini"))
+        avd("Managed", home = Files.createDirectories(home.resolve("gradle-managed")), folder = folder.resolve("nested"))
+        refused("another emulator uses its folder") { deleteAvdFiles(read("Pixel")) }
+    }
+
+    // Who uses an image
+
+    @Test
+    fun `image use is only this for a sole user`() {
+        avd("Pixel")
+        avd("Tablet", sysdir = "system-images/android-35/google_apis/arm64-v8a/")
+        assertEquals(ImageUse.OnlyThis, imageUse(read("Pixel"), home))
+        // What Gradle keeps beside its devices is not an AVD.
+        val managed = Files.createDirectories(home.resolve("gradle-managed"))
+        Files.writeString(managed.resolve("dev34_Pixel_6.lock"), "")
+        Files.writeString(managed.resolve("active_gradle_devices"), "x")
+        assertEquals(ImageUse.OnlyThis, imageUse(read("Pixel"), home))
+    }
+
+    @Test
+    fun `image use is shared however the other avd writes it`() {
+        avd("Pixel")
+        val pixel = read("Pixel")
+        for (
+            sysdir in listOf(
+                sysdir34,
+                "system-images/android-34/google_apis/arm64-v8a",
+                "system-images\\android-34\\google_apis\\arm64-v8a\\",
+                "/system-images//android-34/google_apis/arm64-v8a/",
+                "System-Images/Android-34/google_apis/arm64-v8a/",
+                "$sdk/$sysdir34",
+            )
+        ) {
+            avd("Tablet", sysdir)
+            assertEquals(ImageUse.Shared, imageUse(pixel, home), sysdir)
+        }
+        // The emulator looks for its images in this one too.
+        avd("Tablet", "system-images/android-35/google_apis/arm64-v8a/\nimage.sysdir.2=$sysdir34")
+        assertEquals(ImageUse.Shared, imageUse(pixel, home))
+    }
+
+    @Test
+    fun `image use counts gradle managed devices`() {
+        avd("Pixel")
+        avd("dev34_Pixel_6", home = Files.createDirectories(home.resolve("gradle-managed")))
+        assertEquals(ImageUse.Shared, imageUse(read("Pixel"), home))
+    }
+
+    @Test
+    fun `image use is unknown when any avd cannot be read`() {
+        avd("Pixel")
+        val pixel = read("Pixel")
+        val managed = Files.createDirectories(home.resolve("gradle-managed"))
+        for (where in listOf(home, managed)) {
+            fun unknown(why: String) {
+                assertEquals(ImageUse.Unknown, imageUse(pixel, home), "$why in ${where.name}")
+            }
+
+            val other = avd("Other", "system-images/android-35/google_apis/arm64-v8a/", where)
+            assertEquals(ImageUse.OnlyThis, imageUse(pixel, home))
+            Files.write(other.resolve("config.ini"), byteArrayOf(0x61, 0xFF.toByte(), 0xFE.toByte()))
+            unknown("a config.ini that is not text")
+            Files.writeString(other.resolve("config.ini"), "avd.ini.displayname=Other\n")
+            unknown("no sysdir")
+            Files.writeString(other.resolve("config.ini"), "image.sysdir.1=system-images/x/../android-34/google_apis/arm64-v8a\n")
+            unknown("a sysdir with ..")
+            Files.delete(other.resolve("config.ini"))
+            unknown("no config.ini")
+            other.toFile().deleteRecursively()
+            unknown("no folder")
+            Files.writeString(where.resolve("Other.ini"), "target=android-34\n")
+            unknown("no path")
+            Files.delete(where.resolve("Other.ini"))
+        }
+        assertEquals(ImageUse.OnlyThis, imageUse(pixel, home))
+        assertEquals(ImageUse.Unknown, imageUse(pixel.copy(sysdir = null), home))
+        assertEquals(ImageUse.Unknown, imageUse(pixel, root.resolve("no such home")))
+    }
+
+    // The Android version
+
+    private fun image(folder: String, tag: String = "google_apis", sdk: Path = this.sdk): SystemImage {
+        val dir = Files.createDirectories(sdk.resolve("system-images").resolve(folder).resolve(tag).resolve("arm64-v8a"))
+        fill(dir)
+        return SystemImage(ApiLevel(34), tag, "Google APIs", "arm64-v8a", dir)
+    }
+
+    private fun fill(dir: Path) {
+        Files.createDirectories(dir.resolve("data"))
+        listOf("system.img", "source.properties", "package.xml", "data/x").forEach { Files.writeString(dir.resolve(it), it) }
+    }
+
+    @Test
+    fun `deleting an image takes the folders it leaves empty`() {
+        val images = sdk.resolve("system-images")
+        val a = image("android-34")
+        val b = image("android-34", tag = "google_apis_playstore")
+        val c = image("android-35")
+        deleteSystemImage(a, sdk)
+        assertFalse(exists(a.dir.parent), "the empty tag folder goes")
+        assertTrue(exists(b.dir.resolve("system.img")), "the other image of that version stays")
+        deleteSystemImage(b, sdk)
+        assertFalse(exists(images.resolve("android-34")))
+        deleteSystemImage(c, sdk)
+        assertEquals(listOf(""), snapshot(images).keys.toList(), "system-images itself stays")
+    }
+
+    @Test
+    fun `a half deleted image is no longer listed`() {
+        val image = image("android-34")
+        assertFailsWith<IOException> { deleteSystemImage(image, sdk, delete = failingOn("system.img")) }
+        assertTrue(exists(image.dir.resolve("system.img")))
+        assertFalse(exists(image.dir.resolve("package.xml")), "nor by Android Studio")
+        assertEquals(emptyList(), installedImages(sdk, "arm64-v8a"))
+    }
+
+    @Test
+    fun `only a system image folder can be deleted`() {
+        val good = image("android-34")
+        val images = sdk.resolve("system-images")
+        val elsewhere = image("android-34", sdk = root.resolve("other-sdk"))
+        val reason = "it isn't an Android version of this SDK"
+        fill(sdk)
+        val deeper = Files.createDirectories(good.dir.resolve("a"))
+        val beside = Files.createDirectories(sdk.resolve("platforms/android-34/google_apis/arm64-v8a"))
+        for (
+            dir in listOf(
+                elsewhere.dir, beside, sdk, root, images, images.resolve("android-34"), good.dir.parent, deeper,
+                images.resolve("android-34/google_apis/.."), images.resolve("../system-images/android-34/google_apis"),
+                images.resolve("android-34/../.."), images.resolve("android-34/google_apis/missing"),
+                Path.of("system-images/android-34/google_apis/arm64-v8a"),
+            )
+        ) {
+            refused(reason) { deleteSystemImage(good.copy(dir = dir), sdk) }
+        }
+        // Something that must stay is inside it.
+        refused(reason) { deleteSystemImage(good, sdk, keep = listOf(deeper)) }
+    }
+
+    @Test
+    fun `an image reached through a link is refused, a linked sdk is fine`() {
+        val real = image("android-34")
+        val images = sdk.resolve("system-images")
+        val reason = "it isn't an Android version of this SDK"
+        if (!symlink(images.resolve("android-35"), images.resolve("android-34"))) return
+        refused(reason) { deleteSystemImage(real.copy(dir = images.resolve("android-35/google_apis/arm64-v8a")), sdk) }
+        assertTrue(symlink(real.dir.resolveSibling("linked"), real.dir))
+        refused(reason) { deleteSystemImage(real.copy(dir = real.dir.resolveSibling("linked")), sdk) }
+        val sdk2 = Files.createDirectories(root.resolve("sdk2"))
+        assertTrue(symlink(sdk2.resolve("system-images"), images))
+        refused(reason) {
+            deleteSystemImage(real.copy(dir = sdk2.resolve("system-images/android-34/google_apis/arm64-v8a")), sdk2)
+        }
+
+        val linkedSdk = root.resolve("linked-sdk")
+        assertTrue(symlink(linkedSdk, sdk))
+        deleteSystemImage(installedImages(linkedSdk, "arm64-v8a").first { "android-34" in it.sysdir }, linkedSdk)
+        assertFalse(exists(real.dir))
+    }
+
+    @Test
+    fun `a link inside an image is removed, its target kept`() {
+        val image = image("android-34")
+        val outside = Files.createDirectories(root.resolve("outside"))
+        Files.writeString(outside.resolve("precious.img"), "keep")
+        if (!symlink(image.dir.resolve("linked"), outside)) return
+        deleteSystemImage(image, sdk)
+        assertFalse(exists(image.dir))
+        assertEquals("keep", Files.readString(outside.resolve("precious.img")))
+    }
+}

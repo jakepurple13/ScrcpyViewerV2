@@ -118,6 +118,12 @@ class EmulatorLauncher(
     private val wipeData: suspend (Path) -> Unit = { withContext(Dispatchers.IO) { wipeAvdData(it) } },
     /** Gets an `emulator_started` event for each start that ends Running or Failed; a Stopped one sends nothing. */
     private val telemetry: Telemetry = Telemetry.Noop,
+    /** Deletes an AVD's files for [delete], but no folder that holds one of the given paths. Tests can hold it midway. */
+    private val deleteAvd: suspend (Avd, List<Path>) -> Unit = { avd, keep -> deleteAvdFiles(avd, keep) },
+    /** A folder's size on disk in bytes, or null: what [delete] says it freed. */
+    private val sizeOf: (Path) -> Long? = { avdSize(it) },
+    /** Where [delete] measures and deletes. Tests stay on their own thread. */
+    private val ioContext: CoroutineContext = Dispatchers.IO,
 ) {
     private class Session(
         val avdId: String,
@@ -142,6 +148,7 @@ class EmulatorLauncher(
     private val _notices = MutableSharedFlow<EmulatorNotice>(extraBufferCapacity = 16)
     // Changed under [lock].
     private val _wiping = MutableStateFlow<Set<String>>(emptySet())
+    private val _deleting = MutableStateFlow<Set<String>>(emptySet())
 
     // All guarded by [lock].
     private val sessions = HashMap<String, Session>()
@@ -163,6 +170,9 @@ class EmulatorLauncher(
     /** AVD ids whose data is being wiped: they cannot start until it finishes. */
     val wiping: StateFlow<Set<String>> = _wiping.asStateFlow()
 
+    /** AVD ids being deleted: they cannot start or be wiped. */
+    val deleting: StateFlow<Set<String>> = _deleting.asStateFlow()
+
     /**
      * AVD ids with an emulator process we started that has not exited yet. Its row can read Stopped or Failed before
      * then (a Stop before adb listed it, a Stop while it saves its snapshot, a boot timeout): it cannot be wiped yet.
@@ -177,13 +187,17 @@ class EmulatorLauncher(
 
     /**
      * Starts [avd] unless it is already booting, running or stopping. [cold] adds `-no-snapshot-load`. Refused, with a
-     * notice, while its data is being wiped: it would boot on half-deleted images.
+     * notice, while it is being wiped or deleted: it would boot on half-deleted images.
      */
     internal fun start(avd: Avd, sdk: AndroidSdk, cold: Boolean = false): Unit = synchronized(lock) {
         val current = stateOf(avd.id)
         if (current !is AvdState.Stopped && current !is AvdState.Failed) return
         if (avd.id in _wiping.value) {
             _notices.tryEmit(EmulatorNotice("${avd.name} is still being wiped. Start it once that finishes."))
+            return
+        }
+        if (avd.id in _deleting.value) {
+            _notices.tryEmit(EmulatorNotice("${avd.name} is being deleted."))
             return
         }
         val taken = devices.value.map { it.serial }.toSet() + sessions.values.map { it.serial } + live.keys
@@ -252,7 +266,7 @@ class EmulatorLauncher(
         val result = runWipe(avd)
         val text = result.fold(
             onSuccess = { "Wiped ${avd.name}. Next start is a cold boot." },
-            onFailure = { "Couldn't wipe ${avd.name}: ${wipeFailure(it)}" },
+            onFailure = { "Couldn't wipe ${avd.name}: ${failureText(it)}" },
         )
         _notices.tryEmit(EmulatorNotice(text))
         return result
@@ -264,35 +278,99 @@ class EmulatorLauncher(
      */
     internal fun launchWipe(avd: Avd): Deferred<Result<Unit>> = scope.async { wipe(avd) }
 
-    private suspend fun runWipe(avd: Avd): Result<Unit> {
+    private suspend fun runWipe(avd: Avd): Result<Unit> = whileUnused(avd, _wiping) { wipeData(avd.dir) }
+
+    /**
+     * Deletes [avd]'s files and saved [EmulatorPrefs], then [image] when one is given, and says how it went in a notice.
+     * Refused in the same cases as [wipe]. The image is only deleted after the AVD, and only when no other AVD in
+     * [avdHome] uses it by then: one may have been made since the user was asked. An image that stays does not fail the
+     * delete. Returns the bytes freed, where a size that can't be measured counts as 0.
+     */
+    internal suspend fun delete(avd: Avd, image: SystemImage?, sdkRoot: Path, avdHome: Path): Result<Long> {
+        val result = whileUnused(avd, _deleting) {
+            withContext(ioContext) { deleteFiles(avd, image, sdkRoot, avdHome) }
+        }
+        val text = result.fold(
+            onSuccess = { it.notice },
+            onFailure = { "Couldn't delete ${avd.name}: ${failureText(it)}" },
+        )
+        _notices.tryEmit(EmulatorNotice(text))
+        return result.map { it.freed }
+    }
+
+    /** [delete] in the launcher's app-wide scope, like [launchWipe]. */
+    internal fun launchDelete(avd: Avd, image: SystemImage?, sdkRoot: Path, avdHome: Path): Deferred<Result<Long>> =
+        scope.async { delete(avd, image, sdkRoot, avdHome) }
+
+    private class Deleted(val freed: Long, val notice: String)
+
+    private suspend fun deleteFiles(avd: Avd, image: SystemImage?, sdkRoot: Path, avdHome: Path): Deleted {
+        // The real path: `du` measures a link as the link itself.
+        val avdBytes = runCatching { sizeOf(avd.dir.toRealPath()) }.getOrNull()
+        val imageBytes = image?.let { sizeOf(it.dir) }
+        deleteAvd(avd, listOf(avdHome, sdkRoot, sdkRoot.resolve("system-images")))
+        settings.update { it.copy(emulatorPrefs = it.emulatorPrefs - avd.id) }
+        synchronized(lock) {
+            // A new AVD can get the same id, and must not show this one's failed start.
+            if (stateOf(avd.id) is AvdState.Failed) set(avd.id, AvdState.Stopped)
+        }
+
+        val imageStays = image?.let { deleteImage(avd, it, sdkRoot, avdHome) }
+        if (imageStays != null) return Deleted(avdBytes ?: 0, "Deleted ${avd.name}. $imageStays")
+        val sizes = if (image == null) listOf(avdBytes) else listOf(avdBytes, imageBytes)
+        val freed = sizes.sumOf { it ?: 0 }
+        val freedText = if (null in sizes || freed == 0L) "" else " Freed ${formatSize(freed)}."
+        return Deleted(freed, "Deleted ${avd.name}.$freedText")
+    }
+
+    /** Deletes [image] unless an AVD other than the deleted [avd] may use it. Returns why it stays, or null. */
+    private fun deleteImage(avd: Avd, image: SystemImage, sdkRoot: Path, avdHome: Path): String? =
+        // Asked about the image that would go, whatever the AVD said it used.
+        when (imageUse(avd.copy(sysdir = image.sysdir), avdHome)) {
+            ImageUse.Shared -> "${image.title} was kept: another emulator uses it."
+            ImageUse.Unknown -> "${image.title} was kept: couldn't tell if another emulator uses it."
+            ImageUse.OnlyThis -> runCatching { deleteSystemImage(image, sdkRoot, keep = listOf(avdHome)) }
+                .exceptionOrNull()?.let { "Couldn't delete ${image.title}: ${failureText(it)}" }
+        }
+
+    /**
+     * Runs [action] on [avd]'s files with its id in [claims] ([_wiping] or [_deleting]), which keeps it from starting.
+     * Refused when it is claimed already, or runs on any emulator: see [wipe].
+     */
+    private suspend fun <T> whileUnused(avd: Avd, claims: MutableStateFlow<Set<String>>, action: suspend () -> T): Result<T> {
         val asked = synchronized(lock) {
-            if (avd.id in _wiping.value) return Result.failure(WipeRefused("it's already being wiped"))
-            busyReason(avd.id)?.let { return Result.failure(WipeRefused(it)) }
-            _wiping.value += avd.id
+            (claimedReason(avd.id, claims) ?: busyReason(avd.id))?.let { return Result.failure(AvdRefused(it)) }
+            claims.value += avd.id
             unmatchedEmulators()
         }
         try {
             for (serial in asked) {
-                val id = avdNameOf(serial) ?: return Result.failure(WipeRefused("couldn't tell which AVD $serial runs"))
-                if (id == avd.id) return Result.failure(WipeRefused("it's running"))
+                val id = avdNameOf(serial) ?: return Result.failure(AvdRefused("couldn't tell which AVD $serial runs"))
+                if (id == avd.id) return Result.failure(AvdRefused("it's running"))
             }
             // Checked again: an emulator may have started (or been matched to it) while the others answered.
             synchronized(lock) {
-                busyReason(avd.id)?.let { return Result.failure(WipeRefused(it)) }
-                if ((unmatchedEmulators() - asked).isNotEmpty()) return Result.failure(WipeRefused("an emulator is starting. Try again"))
+                busyReason(avd.id)?.let { return Result.failure(AvdRefused(it)) }
+                if ((unmatchedEmulators() - asked).isNotEmpty()) return Result.failure(AvdRefused("an emulator is starting. Try again"))
             }
-            wipeData(avd.dir)
-            return Result.success(Unit)
+            return Result.success(action())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             return Result.failure(e)
         } finally {
-            synchronized(lock) { _wiping.value -= avd.id }
+            synchronized(lock) { claims.value -= avd.id }
         }
     }
 
-    /** Why [avdId] cannot be wiped now, or null when it can. Callers hold [lock]. */
+    /** Why [avdId] can't be added to [claims]: it is being wiped or deleted. Callers hold [lock]. */
+    private fun claimedReason(avdId: String, claims: MutableStateFlow<Set<String>>): String? = when (avdId) {
+        in _wiping.value -> if (claims === _wiping) "it's already being wiped" else "it's still being wiped"
+        in _deleting.value -> if (claims === _deleting) "it's already being deleted" else "it's being deleted"
+        else -> null
+    }
+
+    /** Why [avdId] cannot be wiped or deleted now, or null when it can. Callers hold [lock]. */
     private fun busyReason(avdId: String): String? {
         val state = stateOf(avdId)
         return when {
@@ -580,13 +658,13 @@ internal fun heldAvdLock(root: Path, alive: (Long) -> Boolean = ::pidAlive): Str
     return null
 }
 
-/** A wipe refused before anything was deleted; the message completes "Couldn't wipe <name>: …". */
-internal class WipeRefused(message: String) : Exception(message)
+/** A wipe or delete refused before anything was deleted; the message completes "Couldn't wipe <name>: …". */
+internal class AvdRefused(message: String) : Exception(message)
 
-/** The end of "Couldn't wipe <name>: …" for [e], with a full stop. */
-private fun wipeFailure(e: Throwable): String {
+/** The end of "Couldn't wipe <name>: …" or "Couldn't delete <name>: …" for [e], with a full stop. */
+private fun failureText(e: Throwable): String {
     val text = when (e) {
-        is WipeRefused -> e.message.orEmpty()
+        is AvdRefused -> e.message.orEmpty()
         is FileSystemException -> listOfNotNull(e.file?.let { runCatching { Path.of(it).fileName?.toString() }.getOrNull() ?: it }, e.reason)
             .joinToString(": ")
         else -> e.message.orEmpty()
@@ -596,7 +674,7 @@ private fun wipeFailure(e: Throwable): String {
 
 /**
  * Deletes [WIPE_ENTRIES] inside [dir] (missing ones are fine) and nothing else. Every entry must resolve inside the
- * folder's real path, or nothing is deleted and this throws [WipeRefused]. A symbolic link (or Windows junction)
+ * folder's real path, or nothing is deleted and this throws [AvdRefused]. A symbolic link (or Windows junction)
  * among them is deleted itself, never what it points at; `snapshots` is deleted file by file without following links.
  */
 internal fun wipeAvdData(dir: Path) {
@@ -604,9 +682,9 @@ internal fun wipeAvdData(dir: Path) {
     val root = dir.toRealPath()
     // The catalog's `path=` can name any folder: only one with an AVD's config.ini is wiped.
     if (!Files.isRegularFile(root.resolve("config.ini"), LinkOption.NOFOLLOW_LINKS)) {
-        throw WipeRefused("its folder has no config.ini. Nothing was deleted")
+        throw AvdRefused("its folder has no config.ini. Nothing was deleted")
     }
-    heldAvdLock(root)?.let { throw WipeRefused("it's running ($it is held)") }
+    heldAvdLock(root)?.let { throw AvdRefused("it's running ($it is held)") }
     val entries = WIPE_ENTRIES.map { root.resolve(it) }.filter { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }
     // All checked before any is deleted: a wipe either refuses or deletes.
     for (entry in entries) {
@@ -616,36 +694,47 @@ internal fun wipeAvdData(dir: Path) {
             null
         }
         if (entry.parent != root || real == null || real == root || !real.startsWith(root)) {
-            throw WipeRefused("${entry.fileName} points outside its AVD folder. Nothing was deleted")
+            throw AvdRefused("${entry.fileName} points outside its AVD folder. Nothing was deleted")
         }
     }
-    for (entry in entries) {
-        val attrs = Files.readAttributes(entry, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        if (attrs.isDirectory && !attrs.isOther && !attrs.isSymbolicLink) deleteTree(entry) else Files.delete(entry)
-    }
+    entries.forEach { deleteEntry(it) }
 }
 
-/** Deletes [start] and everything in it. Links are never followed: a link (or junction) inside is deleted itself. */
-private fun deleteTree(start: Path) {
+/** True for a symbolic link or a Windows junction, which can read as a directory. */
+internal fun isLink(path: Path): Boolean {
+    val attrs = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+    return attrs.isSymbolicLink || attrs.isOther
+}
+
+/** Deletes [entry]: a folder with everything in it, a link (or junction) itself. */
+internal fun deleteEntry(entry: Path, delete: (Path) -> Unit = { Files.delete(it) }) {
+    if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS) && !isLink(entry)) deleteTree(entry, delete) else delete(entry)
+}
+
+/**
+ * Deletes [start] and everything in it, one file or empty folder at a time with [delete]. Links are never followed: a
+ * link (or junction) inside is deleted itself.
+ */
+internal fun deleteTree(start: Path, delete: (Path) -> Unit = { Files.delete(it) }) {
     // No FOLLOW_LINKS: a symbolic link is visited as a file, so deleting it removes only the link.
     Files.walkFileTree(start, object : SimpleFileVisitor<Path>() {
         override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
             // A Windows junction can read as a directory: delete the junction itself, never walk into it.
             if (dir != start && (attrs.isOther || attrs.isSymbolicLink)) {
-                Files.delete(dir)
+                delete(dir)
                 return FileVisitResult.SKIP_SUBTREE
             }
             return FileVisitResult.CONTINUE
         }
 
         override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-            Files.delete(file)
+            delete(file)
             return FileVisitResult.CONTINUE
         }
 
         override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
             if (exc != null) throw exc
-            Files.delete(dir)
+            delete(dir)
             return FileVisitResult.CONTINUE
         }
     })
