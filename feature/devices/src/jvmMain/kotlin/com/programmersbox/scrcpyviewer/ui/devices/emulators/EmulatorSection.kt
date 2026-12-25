@@ -76,8 +76,9 @@ fun EmulatorSection(
     val found = state.sdk is SdkLookup.Found
     var creating by remember { mutableStateOf(false) }
     val expanded = state.expanded
-    // Made anew with each state: the same names keep their set, so the open dialog can tell that nothing changed.
-    val names = remember { Held(state.takenNames) }.also { if (it.value != state.takenNames) it.value = state.takenNames }.value
+    // The same ones as long as they are equal, so the open dialog can tell that nothing changed.
+    val names = sameWhileEqual(state.takenNames)
+    val downloading = sameWhileEqual(state.downloading)
     val onNew = {
         creating = true
         onEvent(EmulatorEvent.LoadVersions)
@@ -90,6 +91,7 @@ fun EmulatorSection(
         remote = state.remote,
         freeSpace = state.freeSpace,
         licensesToAccept = state.licensesToAccept,
+        downloading = downloading,
         onLoad = { onEvent(EmulatorEvent.LoadVersions) },
         onCreate = { new, acceptedLicense ->
             creating = false

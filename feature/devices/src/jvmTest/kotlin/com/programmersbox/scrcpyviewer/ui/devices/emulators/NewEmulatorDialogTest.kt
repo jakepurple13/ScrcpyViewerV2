@@ -59,6 +59,7 @@ class NewEmulatorDialogTest {
     private var names by mutableStateOf(emptySet<String>())
     private var remote by mutableStateOf(RemoteState.Loaded)
     private var licenses by mutableStateOf(emptyMap<String, License>())
+    private var downloading by mutableStateOf(emptySet<Path>())
 
     /** The New emulator dialog, open over a plain surface; [block] drives it. */
     private fun newDialog(
@@ -72,8 +73,10 @@ class NewEmulatorDialogTest {
         licenses: List<License> = emptyList(),
         freeSpace: Long? = null,
         emulator: Revision? = null,
+        downloading: Set<Path> = emptySet(),
         block: SceneDriver.(Calls) -> Unit,
     ): Calls {
+        this.downloading = downloading
         this.images = images
         this.names = names
         this.remote = remote
@@ -82,6 +85,7 @@ class NewEmulatorDialogTest {
             NewEmulatorDialog(
                 visible, this.images, this.names,
                 emulator = emulator, remote = this.remote, freeSpace = freeSpace, licensesToAccept = this.licenses,
+                downloading = this.downloading,
                 onLoad = { calls.loads++ },
                 onCreate = { new, license -> calls.created += new; calls.accepted += license; visible = false },
                 onDismiss = { calls.dismissed++; visible = false },
@@ -229,7 +233,7 @@ class NewEmulatorDialogTest {
         newDialog {
             click("TV")
             frames(60)
-            assertNotNull(node("No Android TV version on this computer yet."))
+            assertNotNull(node("No Android TV version for this computer."))
             assertEquals(0, versions().size)
             assertTrue(need("Create").off)
             assertNull(node("Ready in a few seconds. Nothing to download."))
@@ -537,7 +541,7 @@ class NewEmulatorDialogTest {
 
     @Test
     fun `with no versions at all the loading and failure lines take the list's place`() = onEdt {
-        val none = "No Android version without the Play Store on this computer yet."
+        val none = "No Android version without the Play Store for this computer."
         newDialog(emptyList(), remote = RemoteState.NotLoaded) {
             assertNotNull(node(loading))
             assertNull(node(none))
@@ -683,6 +687,44 @@ class NewEmulatorDialogTest {
             assertFalse(need("Create").off)
         }
         assertEquals(emptyList(), calls.created)
+    }
+
+    @Test
+    fun `a version that is downloading for another emulator says so`() = onEdt {
+        val versions = listOf(testDownload(37), testDownload(36))
+        val shared = "Already downloading. Yours is created after it."
+        // Room for the emulator, not for another download.
+        newDialog(versions, freeSpace = 5L shl 30, licenses = listOf(sdkLicense), downloading = setOf(versions[0].dir)) {
+            assertNotNull(node(shared))
+            assertTrue(need("Android 17").says("Downloading"))
+            assertFalse(need("Android 17").says("2.2 GB"))
+            assertTrue(need("Android 16").says("2.2 GB"))
+            assertNotNull(box(), "its license is asked for like any other")
+            assertTrue(need("Create").off)
+            tick()
+            frames(40)
+            assertFalse(need("Create").off)
+            // The other one was canceled.
+            downloading = emptySet()
+            frames(60)
+            assertNull(node(shared))
+            assertTrue(need("Android 17").says("2.2 GB"))
+            assertTrue(need("Create").off)
+        }
+    }
+
+    @Test
+    fun `the size of a version fades to Downloading, with motion or not`() = onEdt {
+        val version = testDownload(37)
+        for (motion in listOf(true, false)) {
+            newDialog(listOf(version), motion = motion) {
+                downloading = setOf(version.dir)
+                frames(2)
+                need("Android 17").let { assertTrue(it.says("Downloading") && it.says("2.2 GB"), "motion $motion") }
+                frames(60)
+                need("Android 17").let { assertTrue(it.says("Downloading") && !it.says("2.2 GB"), "motion $motion") }
+            }
+        }
     }
 
     @Test

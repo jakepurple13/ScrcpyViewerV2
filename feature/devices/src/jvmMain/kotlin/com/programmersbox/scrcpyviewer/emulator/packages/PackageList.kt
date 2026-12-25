@@ -5,7 +5,6 @@ import com.programmersbox.scrcpyviewer.emulator.parseApiFolder
 import com.programmersbox.scrcpyviewer.emulator.tagRows
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import java.io.ByteArrayInputStream
-import java.io.StringReader
 import java.io.StringWriter
 import java.net.URI
 import java.nio.file.Path
@@ -17,7 +16,6 @@ import javax.xml.transform.TransformerFactory
 import javax.xml.transform.dom.DOMSource
 import javax.xml.transform.stream.StreamResult
 import org.w3c.dom.Element
-import org.xml.sax.InputSource
 import org.xml.sax.helpers.DefaultHandler
 
 data class Revision(val major: Int, val minor: Int = 0, val micro: Int = 0) : Comparable<Revision> {
@@ -30,7 +28,10 @@ data class Revision(val major: Int, val minor: Int = 0, val micro: Int = 0) : Co
 
 data class License(val id: String, val text: String)
 
-/** A system image Google offers. [details] is the package's own XML, for package.xml. */
+/**
+ * A system image Google offers. [details] is the package's own XML, for package.xml. [tagDisplay] is the name its tag
+ * will have once installed, such as "Wear OS 6", or null when the list doesn't say.
+ */
 data class RemotePackage(
     val path: String,
     val revision: Revision,
@@ -41,6 +42,7 @@ data class RemotePackage(
     val sha1: String,
     val minEmulator: Revision?,
     val details: String,
+    val tagDisplay: String? = null,
 )
 
 /** The oldest Android that scrcpy mirrors. */
@@ -101,6 +103,7 @@ private fun readPackage(
         sha1 = sha1,
         minEmulator = emulator?.child("min-revision")?.let(::readRevision),
         details = standaloneXml(element),
+        tagDisplay = element.child("type-details")?.child("tag")?.text("display"),
     )
 }
 
@@ -153,11 +156,8 @@ private fun rowOf(tag: String): List<String> = tagRows.firstOrNull { tag in it }
 
 private fun toImage(remote: RemotePackage, sdkRoot: Path): SystemImage? {
     val (api, tag, abi) = imagePath(remote.path) ?: return null
-    val details = documentBuilder().parse(InputSource(StringReader(remote.details))).documentElement
-    // The name the installed image will have, such as "Wear OS 6".
-    val tagDisplay = details.child("type-details")?.child("tag")?.text("display") ?: tag
     val dir = sdkRoot.resolve("system-images").resolve(api).resolve(tag).resolve(abi)
-    return SystemImage(parseApiFolder(api)!!, tag, tagDisplay, abi, dir, remote)
+    return SystemImage(parseApiFolder(api)!!, tag, remote.tagDisplay ?: tag, abi, dir, remote)
 }
 
 /** DTDs are refused, so a list can't make the parser read files or open addresses. */

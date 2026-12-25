@@ -51,6 +51,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
+import java.nio.file.Path
 
 /** How many Android versions are listed before "Older versions". */
 private const val NEWEST_VERSIONS = 3
@@ -81,9 +82,10 @@ internal fun VersionList(
     remote: RemoteState,
     onLoad: () -> Unit,
     motion: Boolean,
+    downloading: Set<Path> = emptySet(),
 ) {
     Column(Modifier.fillMaxWidth()) {
-        Versions(form, images, all, onOlder, onPick, sayNone = remote == RemoteState.Loaded, motion)
+        Versions(form, images, all, onOlder, onPick, sayNone = remote == RemoteState.Loaded, motion, downloading)
         RemoteLine(remote, below = form.choices(images).isNotEmpty(), onLoad, motion)
     }
 }
@@ -97,6 +99,7 @@ private fun Versions(
     onPick: (SystemImage) -> Unit,
     sayNone: Boolean,
     motion: Boolean,
+    downloading: Set<Path>,
 ) {
     val choices = form.choices(images)
     val shown = if (all) choices else choices.filterIndexed { i, image -> i < NEWEST_VERSIONS || image == form.image }
@@ -126,6 +129,7 @@ private fun Versions(
                             focused.api = null
                         }
                     },
+                    downloading = image.isIn(downloading),
                 )
                 LaunchedEffect(Unit) {
                     if (image == revealed || image.api == focused.api) runCatching { focus.requestFocus() }
@@ -144,11 +148,15 @@ private fun Versions(
     }
 }
 
+/** Whether it is one of the [downloading] folders. An installed one never is. */
+internal fun SystemImage.isIn(downloading: Set<Path>): Boolean = download != null && dir in downloading
+
+/** Said once the versions to download are known too, so there is none to wait for. */
 private fun noVersions(form: NewEmulatorForm): String = when (form.kind) {
-    AvdKind.Watch -> "No Wear OS version on this computer yet."
-    AvdKind.Tv -> "No Android TV version on this computer yet."
+    AvdKind.Watch -> "No Wear OS version for this computer."
+    AvdKind.Tv -> "No Android TV version for this computer."
     AvdKind.Phone, AvdKind.Tablet ->
-        "No Android version ${if (form.playStore) "with" else "without"} the Play Store on this computer yet."
+        "No Android version ${if (form.playStore) "with" else "without"} the Play Store for this computer."
 }
 
 /** That the versions to download are on their way, or that they couldn't be loaded, with Retry. */
@@ -182,7 +190,7 @@ private fun RemoteLine(remote: RemoteState, below: Boolean, onLoad: () -> Unit, 
     }
 }
 
-/** [needed] is the emulator version it can't be used without. It is off then. */
+/** [needed] is the emulator version it can't be used without. It is off then. [downloading] is for another emulator. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VersionRow(
@@ -192,6 +200,7 @@ private fun VersionRow(
     onClick: () -> Unit,
     motion: Boolean,
     modifier: Modifier = Modifier,
+    downloading: Boolean = false,
 ) {
     val on by animateFloatAsState(if (needed == null) 1f else MENU_ITEM_DISABLED_ALPHA, menuItemAlphaSpec(motion), label = "version on")
     val scheme = MaterialTheme.colorScheme
@@ -225,7 +234,13 @@ private fun VersionRow(
             }
         }
         if (needed != null) return@Row
-        val status = image.download?.let { formatSize(it.size) } ?: "On this computer"
-        Text(status, maxLines = 1, softWrap = false, style = MaterialTheme.typography.bodySmall, color = content.copy(alpha = 0.85f))
+        val status = when {
+            image.download == null -> "On this computer"
+            downloading -> "Downloading"
+            else -> formatSize(image.download.size)
+        }
+        AnimatedContent(status, transitionSpec = { bodyTransform(motion) }, contentAlignment = Alignment.CenterEnd, label = "version status") {
+            Text(it, maxLines = 1, softWrap = false, style = MaterialTheme.typography.bodySmall, color = content.copy(alpha = 0.85f))
+        }
     }
 }

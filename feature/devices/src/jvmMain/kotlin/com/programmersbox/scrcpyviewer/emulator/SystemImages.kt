@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.emulator
 
 import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
+import com.programmersbox.scrcpyviewer.emulator.packages.hasContent
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -68,7 +69,7 @@ private fun folders(dir: Path): List<Path> =
 
 /**
  * The images of [sdkRoot], newest first: for each version and tag, the first of [abis] it has. A half-downloaded folder
- * (a file missing) is skipped.
+ * (a file missing, or an empty system.img) is skipped.
  */
 internal fun installedImages(sdkRoot: Path, abis: List<String>): List<SystemImage> =
     folders(sdkRoot.resolve("system-images")).flatMap { apiDir ->
@@ -80,7 +81,7 @@ internal fun installedImages(sdkRoot: Path, abis: List<String>): List<SystemImag
 internal fun installedImage(image: SystemImage): SystemImage = readImage(image.api, image.dir, image.abi) ?: image
 
 private fun readImage(api: ApiLevel, dir: Path, abi: String): SystemImage? {
-    if (!Files.isRegularFile(dir.resolve("system.img"))) return null
+    if (!hasContent(dir.resolve("system.img"))) return null
     val properties = runCatching { parseIni(Files.readString(dir.resolve("source.properties"))) }.getOrNull()
         ?: return null
     val folderTag = dir.parent.fileName.toString()

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.programmersbox.scrcpyviewer.emulator.Avd
 import com.programmersbox.scrcpyviewer.emulator.packages.offeredImages
 import com.programmersbox.scrcpyviewer.emulator.packages.isAccepted
+import com.programmersbox.scrcpyviewer.emulator.packages.title
 import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
 import com.programmersbox.scrcpyviewer.emulator.packages.RemoteImages
@@ -27,7 +28,7 @@ import com.programmersbox.scrcpyviewer.emulator.hostAbis
 import com.programmersbox.scrcpyviewer.emulator.imageFolder
 import com.programmersbox.scrcpyviewer.emulator.imageUse
 import com.programmersbox.scrcpyviewer.emulator.installedImages
-import com.programmersbox.scrcpyviewer.emulator.readAvds
+import com.programmersbox.scrcpyviewer.emulator.readAvdsOrNull
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
@@ -100,6 +101,9 @@ data class EmulatorsUiState(
     /** By AVD id, the [PendingEmulator.key] it had, so that its row can stay the same one. */
     val rowKeys: Map<String, Long> = emptyMap(),
 ) {
+    /** The folders ([SystemImage.dir]) of the versions that a new emulator is getting. */
+    val downloading: Set<Path> by lazy { foldersOnTheWay(pending) }
+
     /** The names a new emulator can't have. */
     val takenNames: Set<String> by lazy { (rows.map { it.avd.name } + pending.map { it.new.name }).toSet() }
 
@@ -119,6 +123,10 @@ data class EmulatorsUiState(
         }.toMap()
     }
 }
+
+/** Of the versions that [pending] emulators are getting. A failed one gets nothing until it is retried. */
+private fun foldersOnTheWay(pending: List<PendingEmulator>): Set<Path> =
+    pending.filter { it.state !is PendingState.Failed && it.new.image.download != null }.mapTo(mutableSetOf()) { it.new.image.dir }
 
 sealed interface EmulatorEvent {
     data class Start(val avdId: String) : EmulatorEvent
@@ -165,6 +173,8 @@ private data class Catalog(
     val licensesToAccept: Map<String, License> = emptyMap(),
     /** [offers] were made with Google's lists. */
     val withRemote: Boolean = false,
+    /** [avds] are all there are: the folder they are in could be read. */
+    val complete: Boolean = false,
 )
 
 /** What comes from the catalog and from the new emulators, taken together so that a row never shows in both or neither. */
@@ -220,8 +230,9 @@ class EmulatorsViewModel(
     private var sizeJob: Job? = null
     private var measurePending = false
 
-    /** Google's lists, once loaded. */
+    /** Google's lists, once loaded. They stay in use while newer ones load, and when that fails. */
     private var packages: List<RemotePackage>? = null
+    private var versionsJob: Job? = null
 
     /** Stays [RemoteState.Loading] after a load: the state is Loaded once the catalog holds its versions. */
     private val loading = MutableStateFlow(RemoteState.NotLoaded)
@@ -348,19 +359,25 @@ class EmulatorsViewModel(
         reload(measure = false)
     }
 
-    /** Loads Google's lists, once, and reads again what may have changed since the dialog was last open. */
+    /**
+     * Asks for Google's lists, which are only loaded again when they are old, and reads again what may have changed since
+     * the dialog was last open.
+     */
     private fun load() {
-        if (packages == null && loading.value == RemoteState.Loading) return
+        val running = versionsJob?.isActive == true
+        if (running && packages == null) return
         reload(measure = false)
-        if (packages != null) return
-        loading.value = RemoteState.Loading
-        viewModelScope.launch {
+        if (running) return
+        if (packages == null) loading.value = RemoteState.Loading
+        versionsJob = viewModelScope.launch {
             loadVersions().fold(
                 onSuccess = {
-                    packages = it
-                    reload(measure = false)
+                    if (it != packages) {
+                        packages = it
+                        reload(measure = false)
+                    }
                 },
-                onFailure = { loading.value = RemoteState.Failed },
+                onFailure = { if (packages == null) loading.value = RemoteState.Failed },
             )
         }
     }
@@ -382,14 +399,11 @@ class EmulatorsViewModel(
 
     /**
      * Runs and reports like [wipe]. A version to download goes to the queue instead. The dialog's checks are made again,
-     * as what it showed can be out of date.
+     * as what it showed can be out of date. The dialog has closed by then, so a notice says why nothing happens.
      */
     private fun create(new: NewAvd, acceptedLicense: License?) {
         val current = catalog.value
-        if (needsNewerEmulator(new.image, current.emulatorVersion) != null) return
-        if (spaceProblem(new.image, current.freeSpace) != null) return
-        val license = new.image.download?.license
-        if (license != null && license.id in current.licensesToAccept && acceptedLicense != license) return
+        refusal(new, acceptedLicense, current)?.let { return launcher.announce("Couldn't create ${new.name}: $it") }
         if (new.image.download != null) {
             val sdk = (current.sdk as? SdkLookup.Found)?.sdk ?: return
             downloads.add(new, sdk.root, avdHome(env, home))
@@ -408,6 +422,19 @@ class EmulatorsViewModel(
             }
             reload()
         }
+    }
+
+    /** Why [new] can't be created with what [current] says, or null. */
+    private fun refusal(new: NewAvd, acceptedLicense: License?, current: Catalog): String? {
+        val license = new.image.download?.license
+        return when (val sdk = current.sdk) {
+            null, is SdkLookup.NotFound -> "No Android SDK found."
+            is SdkLookup.NoEmulator -> "Android Emulator isn't installed."
+            // Its version is in, or goes to, a folder of the SDK the dialog showed.
+            is SdkLookup.Found -> "the SDK folder changed.".takeUnless { new.image.dir.startsWith(sdk.sdk.root) }
+        } ?: needsNewerEmulator(new.image, current.emulatorVersion)?.let { "Needs emulator ${it.label}." }
+            ?: spaceProblem(new.image, current.freeSpace, new.image.isIn(foldersOnTheWay(downloads.pending.value)))
+            ?: license?.takeIf { it.id in current.licensesToAccept && acceptedLicense != it }?.let { "the ${it.title} isn't accepted." }
     }
 
     /** Runs and reports like [wipe]. The launcher checks again that nothing else uses the image. */
@@ -457,7 +484,8 @@ class EmulatorsViewModel(
         val root = sdk.sdk.root
         downloads.deleteLeftovers(root)
         val avdHome = avdHome(env, home)
-        val avds = readAvds(avdHome)
+        val listed = readAvdsOrNull(avdHome)
+        val avds = listed.orEmpty()
         val abis = hostAbis()
         val images = installedImages(root, abis)
         val deletable = avds.mapNotNull { avd ->
@@ -476,6 +504,7 @@ class EmulatorsViewModel(
             emulatorVersion = sdk.sdk.emulatorVersion?.let(::parseRevision),
             licensesToAccept = unaccepted.associateBy { it.id },
             withRemote = remote != null,
+            complete = listed != null,
         )
     }
 
@@ -495,9 +524,16 @@ class EmulatorsViewModel(
         val measuring = measure || measurePending
         measurePending = measuring
         val remote = packages
+        // Only of these can the read say that they are gone: one created meanwhile may come too late for it.
+        val created = downloads.pending.value.filter { it.avdId != null }
         loadJob = viewModelScope.launch {
             val next = withContext(io) { readCatalog(remote) }
             catalog.value = next
+            if (next.complete) created.filter { new -> next.avds.none { it.id == new.avdId } }.forEach { downloads.settled(it.key) }
+            // After the catalog is out, so that whatever is added from here on is for its SDK.
+            downloads.keepOnly((next.sdk as? SdkLookup.Found)?.sdk?.root).forEach {
+                launcher.announce("Canceled ${it.new.name}: the SDK folder changed.")
+            }
             measurePending = false
             if (!measuring) return@launch
             sizeJob?.cancel()

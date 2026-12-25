@@ -82,9 +82,13 @@ internal fun <T> byName(name: (T) -> String, id: (T) -> String): Comparator<T> =
     compareBy(String.CASE_INSENSITIVE_ORDER, name).thenBy(id)
 
 /** The AVDs of [avdHome], in [avdOrder]. An `.ini` whose `.avd` folder is gone is skipped. */
-internal fun readAvds(avdHome: Path): List<Avd> {
+internal fun readAvds(avdHome: Path): List<Avd> = readAvdsOrNull(avdHome).orEmpty()
+
+/** [readAvds], or null when [avdHome] is there but can't be read, which doesn't say that there are none. */
+internal fun readAvdsOrNull(avdHome: Path): List<Avd>? {
+    if (Files.notExists(avdHome)) return emptyList()
     val inis = runCatching { Files.list(avdHome).use { s -> s.filter { it.extension == "ini" }.toList() } }
-        .getOrDefault(emptyList())
+        .getOrNull() ?: return null
     return inis.mapNotNull { ini ->
         runCatching {
             val id = ini.nameWithoutExtension

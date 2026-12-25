@@ -323,6 +323,31 @@ check('a new emulator downloads its Android version first', async p => {
   await row.getByRole('button', { name: 'Start' }).waitFor({ timeout: 15000 });
 });
 
+check('phones and tablets share a downloaded version, and a deleted one downloads again', async p => {
+  const add = p.getByRole('button', { name: 'New emulator' }), dlg = p.locator('.dlg').first(), create = dlg.getByRole('button', { name: 'Create' });
+  await add.click();
+  await dlg.getByRole('checkbox').click();
+  await create.click();
+  const row = p.locator('.emu', { hasText: 'Pixel 9 Android 17' });
+  await row.getByText(/Downloading/).waitFor();
+  await add.click();
+  await dlg.getByRole('radio', { name: 'Tablet' }).click();
+  await dlg.getByText('Already downloading. Yours is created after it.').waitFor();
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  await row.getByRole('button', { name: 'Start' }).waitFor({ timeout: 15000 });
+  await add.click();
+  await dlg.getByRole('radio', { name: 'Tablet' }).click();
+  await dlg.getByText('Nothing to download.').waitFor();
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  await p.getByRole('button', { name: 'More for Pixel 9 Android 17' }).click();
+  await p.getByRole('menuitem', { name: 'Delete emulator…' }).click();
+  await dlg.getByRole('checkbox').click();
+  await dlg.getByRole('button', { name: 'Delete' }).click();
+  await until(p, () => !document.querySelector('.dlg'));
+  await add.click();
+  await dlg.getByText('Downloads 2.2 GB from Google first.').waitFor();
+});
+
 check('launch from Apps opens on the phone', async p => {
   await mirror(p);
   const s = await sheet(p, 'Apps');

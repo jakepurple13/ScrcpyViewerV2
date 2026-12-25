@@ -352,7 +352,7 @@ private fun isInstalled(target: Path, sdkRoot: Path): Boolean {
     return installedImages(sdkRoot, listOf(target.name)).any { it.dir.toAbsolutePath() == target.toAbsolutePath() }
 }
 
-private fun hasContent(file: Path): Boolean =
+internal fun hasContent(file: Path): Boolean =
     runCatching { Files.isRegularFile(file) && Files.size(file) > 0 }.getOrDefault(false)
 
 /** Throws when [path], or a folder between it and [sdkRoot], is a link or a file: writing there could land anywhere. */

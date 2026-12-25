@@ -42,7 +42,7 @@ data class PendingEmulator(val key: Long, val new: NewAvd, val state: PendingSta
  * so a download carries on while another screen shows. One version is installed at a time, for every emulator that needs
  * it, and the one added first goes first. Nothing here is kept after a quit.
  *
- * Every function returns at once and can be called from any thread.
+ * Every function but [keepOnly] returns at once, and all can be called from any thread.
  */
 class EmulatorDownloads internal constructor(
     private val scope: CoroutineScope,
@@ -76,6 +76,8 @@ class EmulatorDownloads internal constructor(
 
         /** The install it waits for, once that has started. */
         var install: Install? = null
+
+        fun listed() = PendingEmulator(key, new, state, avdId)
     }
 
     /** One install, for every [Entry] that points at it. */
@@ -149,20 +151,42 @@ class EmulatorDownloads internal constructor(
      * once it is being created.
      */
     fun cancel(key: Long): PendingState? {
-        val was: PendingState
-        val unneeded = synchronized(lock) {
-            val entry = entries.firstOrNull { it.key == key && it.state != PendingState.Creating } ?: return null
-            was = entry.state
-            entries -= entry
-            leaveInstall(entry).also { publish() }
-        }
-        unneeded?.cancel()
-        // It may have been the one the queue waited for.
-        changes.trySend(Unit)
-        return was
+        val entry = drop { it.key == key }.singleOrNull() ?: return null
+        return entry.state
     }
 
-    /** The catalog lists the AVD of a created one now, so its row no longer comes from here. */
+    /**
+     * Drops those for another SDK than the one at [sdkRoot], or all of them when that is null, except what is being
+     * created, and returns them. The same folder written in another way is not another SDK.
+     */
+    suspend fun keepOnly(sdkRoot: Path?): List<PendingEmulator> {
+        val roots = synchronized(lock) { entries.filter { it.state != PendingState.Creating }.mapTo(mutableSetOf()) { it.sdkRoot } }
+        val others = when {
+            sdkRoot == null -> roots
+            roots.all { it.absolute() == sdkRoot.absolute() } -> return emptyList()
+            else -> withContext(io) { roots.filterTo(mutableSetOf()) { it.real() != sdkRoot.real() } }
+        }
+        return drop { it.sdkRoot in others }.map { it.listed() }
+    }
+
+    /** Drops those that [which] is true for and that aren't being created, and stops an install nobody needs any more. */
+    private fun drop(which: (Entry) -> Boolean): List<Entry> {
+        val unneeded = mutableListOf<Job>()
+        val dropped = synchronized(lock) {
+            entries.filter { it.state != PendingState.Creating && which(it) }.also { gone ->
+                if (gone.isEmpty()) return emptyList()
+                entries -= gone.toSet()
+                gone.mapNotNullTo(unneeded, ::leaveInstall)
+                publish()
+            }
+        }
+        unneeded.forEach { it.cancel() }
+        // One of them may have been the one the queue waited for.
+        changes.trySend(Unit)
+        return dropped
+    }
+
+    /** The catalog lists the AVD of a created one now, or found that it is gone, so its row no longer comes from here. */
     fun settled(key: Long) {
         synchronized(lock) {
             if (entries.removeAll { it.key == key && it.avdId != null }) publish()
@@ -302,11 +326,14 @@ class EmulatorDownloads internal constructor(
 
     /** Callers hold [lock]. */
     private fun publish() {
-        _pending.value = entries.map { PendingEmulator(it.key, it.new, it.state, it.avdId) }
+        _pending.value = entries.map { it.listed() }
     }
 }
 
 private fun Path.absolute(): Path = toAbsolutePath().normalize()
+
+/** Without links, and in the case the disk has it in. One that is gone stays as it is written. */
+private fun Path.real(): Path = runCatching { toRealPath() }.getOrElse { absolute() }
 
 private fun installFailure(e: Throwable?, image: SystemImage): String = when ((e as? InstallException)?.problem) {
     InstallProblem.Offline -> "Download stopped. Check your connection."

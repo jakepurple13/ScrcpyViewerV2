@@ -76,6 +76,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
+import java.nio.file.Path
 import kotlinx.coroutines.flow.takeWhile
 
 /** Narrower than this, the four kinds of device show their icons only. */
@@ -104,6 +105,7 @@ private data class Known(
     val remote: RemoteState,
     val freeSpace: Long?,
     val licensesToAccept: Map<String, License>,
+    val downloading: Set<Path>,
 )
 
 /**
@@ -111,6 +113,7 @@ private data class Known(
  * versions, installed or to download, and [names] the names emulators already have; [emulator] is the installed
  * emulator's version. All may change while it is open. Create is off until a license in [licensesToAccept] (by its id)
  * that the chosen version comes with is accepted; a caller that doesn't know which are gets all of them asked.
+ * [downloading] are the folders ([SystemImage.dir]) of the versions that another new emulator is downloading.
  * [onCreate] also gets the license that was accepted here, if one was asked for. [onLoad] loads the versions to
  * download again after it failed.
  *
@@ -128,10 +131,11 @@ fun NewEmulatorDialog(
     remote: RemoteState = RemoteState.Loaded,
     freeSpace: Long? = null,
     licensesToAccept: Map<String, License> = images.mapNotNull { it.download?.license }.associateBy { it.id },
+    downloading: Set<Path> = emptySet(),
     onLoad: () -> Unit = {},
 ) {
     // While it closes after Create, the new emulator's own name must not turn up as taken.
-    val known = heldWhileLeaving(visible, Known(images, names, emulator, remote, freeSpace, licensesToAccept))
+    val known = heldWhileLeaving(visible, Known(images, names, emulator, remote, freeSpace, licensesToAccept, downloading))
     EmulatorDialog(visible, onDismiss, Modifier.dialogWidth(460.dp), motion) { close ->
         val state = remember { NewEmulatorState(known) }
         state.update(known)
@@ -141,7 +145,7 @@ fun NewEmulatorDialog(
         // A tick is for the text it was put under: another license, or a new text of the same one, clears it.
         val asked = heldWhileLeaving(license != null, license)
         var accepted by remember(asked) { mutableStateOf(false) }
-        val note = footerNote(form, known.freeSpace)
+        val note = footerNote(form, known.freeSpace, known.downloading)
         val image = form.image.takeIf { nameError == null && note?.problem != true && (license == null || accepted) }
         var reading by remember { mutableStateOf(false) }
         val create = {
@@ -216,7 +220,7 @@ private fun Fields(
         Labelled("Android version") {
             VersionList(
                 form, images, state.allVersions, onOlder = { state.allVersions = true },
-                onPick = { state.form = form.withImage(it, names) }, known.remote, onLoad, motion,
+                onPick = { state.form = form.withImage(it, names) }, known.remote, onLoad, motion, known.downloading,
             )
         }
         AnimatedVisibility(form.kind.hasPlayStoreChoice, enter = growEnter(motion), exit = shrinkExit(motion)) {

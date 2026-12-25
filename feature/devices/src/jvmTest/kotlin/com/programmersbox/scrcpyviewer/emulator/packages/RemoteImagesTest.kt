@@ -27,12 +27,14 @@ import kotlinx.coroutines.yield
 class RemoteImagesTest {
     private val asked = CopyOnWriteArrayList<HttpRequestData>()
 
+    private var now = 0L
+
     private fun images(answer: suspend MockRequestHandleScope.(name: String) -> HttpResponseData): RemoteImages {
         val engine = MockEngine { request ->
             asked += request
             answer(request.url.toString().substringAfter("/sys-img/").substringBefore('/'))
         }
-        return RemoteImages(HttpClient(engine), OpenPlatform.Mac)
+        return RemoteImages(HttpClient(engine), OpenPlatform.Mac) { now }
     }
 
     private fun MockRequestHandleScope.list(name: String) = respond(sdkList(name))
@@ -48,6 +50,25 @@ class RemoteImagesTest {
             asked.map { it.url.toString() }.sorted(),
         )
         assertTrue(asked.all { it.method == HttpMethod.Get })
+    }
+
+    @Test
+    fun `the lists are loaded again after a day`() = runBlocking {
+        val day = 24L * 60 * 60 * 1000
+        val images = images { list(it) }
+        now = 1000
+        images.load()
+        now += day - 1
+        images.load()
+        assertEquals(5, asked.size)
+        now += 1
+        assertTrue(images.load().isSuccess)
+        assertEquals(10, asked.size)
+        images.load()
+        assertEquals(10, asked.size, "a day from then")
+        now -= 1
+        images.load()
+        assertEquals(15, asked.size, "the clock was set back")
     }
 
     @Test
@@ -70,11 +91,21 @@ class RemoteImagesTest {
     fun `one list that fails fails the load, and the next load tries again`() = runBlocking {
         val broken = AtomicBoolean(true)
         val images = images {
-            if (it == "android-tv" && broken.get()) respond("", HttpStatusCode.NotFound) else list(it)
+            if (it == "android-tv" && broken.get()) respond("", HttpStatusCode.ServiceUnavailable) else list(it)
         }
         assertTrue(images.load().isFailure)
         broken.set(false)
         assertTrue(images.load().isSuccess)
+    }
+
+    @Test
+    fun `a list that is gone is an empty one, unless all are`() = runBlocking {
+        for (gone in listOf(HttpStatusCode.NotFound, HttpStatusCode.Gone)) {
+            val packages = images { if (it == "android-tv") respond("", gone) else list(it) }.load().getOrThrow()
+            assertTrue(packages.isNotEmpty())
+            assertTrue(packages.none { it.url.startsWith(sdkListUrl("android-tv")) })
+            assertTrue(images { respond("", gone) }.load().isFailure)
+        }
     }
 
     @Test

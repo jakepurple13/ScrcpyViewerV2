@@ -32,15 +32,18 @@ import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.theme.Button
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
+import java.nio.file.Path
 
 /** What Create will do, or the [problem] that keeps it off. */
 internal data class FooterNote(val text: String, val problem: Boolean = false)
 
-/** Null when there is no version to create from. */
-internal fun footerNote(form: NewEmulatorForm, freeSpace: Long?): FooterNote? {
+/** Null when there is no version to create from. [downloading] are the folders of the versions on their way. */
+internal fun footerNote(form: NewEmulatorForm, freeSpace: Long?, downloading: Set<Path> = emptySet()): FooterNote? {
     val image = form.image ?: return null
-    createProblem(form, freeSpace)?.let { return FooterNote(it, problem = true) }
+    val shared = image.isIn(downloading)
+    createProblem(form, freeSpace, shared)?.let { return FooterNote(it, problem = true) }
     val size = image.download?.size ?: return FooterNote("Ready in a few seconds. Nothing to download.")
+    if (shared) return FooterNote("Already downloading. Yours is created after it.")
     return FooterNote("Downloads ${formatSize(size)} from Google first.")
 }
 

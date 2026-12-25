@@ -210,10 +210,20 @@ class NewEmulatorFormTest {
         fun problem(image: SystemImage, free: Long) = createProblem(newEmulatorForm(listOf(image), emptySet()), free)
         // 3 times 1.5 GB and 4 GB is 8.5 GB.
         val download = play(37).download(size = 3 * GB / 2)
-        assertEquals("Needs about 9 GB free. This computer has 4.1 GB.", problem(download, (4.1 * GB).toLong()))
+        assertEquals("Needs about 9 GB free. This computer has 4.1 GB.", problem(download, (4.15 * GB).toLong()))
         assertNull(problem(download, 17 * GB / 2))
         assertEquals("Needs about 4 GB free. This computer has 3.0 GB.", problem(play(37), 3 * GB), "installed ones too")
         assertNull(problem(play(37), 4 * GB))
+        // Rounded down, or it would say that it has what it needs.
+        assertEquals("Needs about 4 GB free. This computer has 3.9 GB.", problem(play(37), 4 * GB - 1))
+        assertEquals("Needs about 4 GB free. This computer has 1023.9 MB.", problem(play(37), GB - 1))
+    }
+
+    @Test
+    fun `a version that is downloading for another one only needs the emulator's own space`() {
+        val form = newEmulatorForm(listOf(play(37).download()), emptySet())
+        assertNull(createProblem(form, 4 * GB, downloading = true))
+        assertEquals("Needs about 4 GB free. This computer has 3.0 GB.", createProblem(form, 3 * GB, downloading = true))
     }
 
     @Test

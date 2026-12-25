@@ -68,17 +68,28 @@ internal fun needsNewerEmulator(image: SystemImage, installed: Revision?): Revis
     return needed.takeIf { installed != null && installed < needed }
 }
 
-/** An installed version still needs room for the files the emulator makes when it runs. */
-internal fun spaceProblem(image: SystemImage, freeSpace: Long?): String? {
-    val needed = spaceNeeded(image.download?.size ?: 0)
+/**
+ * An installed version still needs room for the files the emulator makes when it runs, and so does one that is
+ * [downloading] for another emulator.
+ */
+internal fun spaceProblem(image: SystemImage, freeSpace: Long?, downloading: Boolean = false): String? {
+    val needed = spaceNeeded(image.download?.size?.takeUnless { downloading } ?: 0)
     if (freeSpace == null || freeSpace >= needed) return null
     val gb = 1024L * 1024 * 1024
-    return "Needs about ${(needed + gb - 1) / gb} GB free. This computer has ${formatSize(freeSpace)}."
+    return "Needs about ${(needed + gb - 1) / gb} GB free. This computer has ${formatSize(roundedDown(freeSpace))}."
 }
 
 /** Why there is no room to create what [form] holds, or null. */
-internal fun createProblem(form: NewEmulatorForm, freeSpace: Long?): String? =
-    form.image?.let { spaceProblem(it, freeSpace) }
+internal fun createProblem(form: NewEmulatorForm, freeSpace: Long?, downloading: Boolean = false): String? =
+    form.image?.let { spaceProblem(it, freeSpace, downloading) }
+
+/** [bytes] as [formatSize] shows them without rounding up, so that too little never reads as enough. */
+private fun roundedDown(bytes: Long): Long {
+    val mb = 1024L * 1024
+    val unit = if (bytes >= 1024 * mb) 1024 * mb else mb
+    // In tenths of the unit, and just past the tenth, so that a fraction isn't cut off twice.
+    return (bytes * 10 / unit * unit + 9) / 10
+}
 
 private fun NewEmulatorForm.canUse(image: SystemImage): Boolean = needsNewerEmulator(image, emulator) == null
 

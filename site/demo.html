@@ -1101,13 +1101,17 @@ const AVDS = [
   {id: 'avd-pixel', name: 'Medium Phone', api: 'API 36 · Android 16', gb: 7.2, port: 5554, icon: 'phone_android', size: [1080, 2400]},
   {id: 'avd-tablet', name: 'Pixel Tablet', api: 'API 35 · Android 15', gb: 6.9, port: 5556, icon: 'tablet_android', size: [1600, 2560]},
 ];
-/** What a new emulator can be: name, icon, devices ([name, inches, width, height]) and the Android versions ([title, Android, API, GB, GB to download when it is not on this computer]). */
+/** Android versions a new emulator can have: [title, Android, API, GB, GB to download, not on this computer yet]. Phones and tablets share theirs, as in the app. */
+const PHONE_VERSIONS = [['Android 17', 17, 37, 4.6, 2.2, true], ['Android 16', 16, 36, 4.3, 2.0], ['Android 15', 15, 35, 4.1, 1.9]];
+/** What a new emulator can be: name, icon, devices ([name, inches, width, height]) and versions. */
 const NEW_AVD = {
-  phone: {label: 'Phone', icon: 'phone_android', devices: [['Pixel 9', 6.3, 1080, 2424], ['Pixel 9 Pro', 6.3, 1280, 2856], ['Pixel 8a', 6.1, 1080, 2400]], versions: [['Android 17', 17, 37, 4.6, 2.2], ['Android 16', 16, 36, 4.3], ['Android 15', 15, 35, 4.1]]},
-  tablet: {label: 'Tablet', icon: 'tablet_android', devices: [['Pixel Tablet', '11.0', 2560, 1600], ['Medium tablet', 10.1, 2560, 1600]], versions: [['Android 17', 17, 37, 4.6, 2.2], ['Android 16', 16, 36, 4.3], ['Android 15', 15, 35, 4.1]]},
-  watch: {label: 'Watch', icon: 'watch', devices: [['Large round watch', 1.4, 454, 454], ['Small round watch', 1.2, 384, 384]], versions: [['Wear OS 5', 14, 34, 3.1]]},
-  tv: {label: 'TV', icon: 'tv', devices: [['TV 1080p', 55, 1920, 1080], ['TV 4K', 55, 3840, 2160]], versions: [['Android TV 14', 14, 34, 2.6]]},
+  phone: {label: 'Phone', icon: 'phone_android', devices: [['Pixel 9', 6.3, 1080, 2424], ['Pixel 9 Pro', 6.3, 1280, 2856], ['Pixel 8a', 6.1, 1080, 2400]], versions: PHONE_VERSIONS},
+  tablet: {label: 'Tablet', icon: 'tablet_android', devices: [['Pixel Tablet', '11.0', 2560, 1600], ['Medium tablet', 10.1, 2560, 1600]], versions: PHONE_VERSIONS},
+  watch: {label: 'Watch', icon: 'watch', devices: [['Large round watch', 1.4, 454, 454], ['Small round watch', 1.2, 384, 384]], versions: [['Wear OS 5', 14, 34, 3.1, 1.4]]},
+  tv: {label: 'TV', icon: 'tv', devices: [['TV 1080p', 55, 1920, 1080], ['TV 4K', 55, 3840, 2160]], versions: [['Android TV 14', 14, 34, 2.6, 1.2]]},
 };
+/** The version an emulator uses. */
+const versionOf = a => Object.values(NEW_AVD).find(k => k.icon === a.icon).versions.find(v => a.api === `API ${v[2]} · Android ${v[1]}`);
 demo.DEVICES = DEVICES; demo.PRESETS = PRESETS;
 const device = id => DEVICES.find(d => d.id === id);
 const ready = d => d.state !== 'unauthorized';
@@ -1195,10 +1199,10 @@ screens.devices = {label: 'Devices', icon: 'phone_android', build() {
     if (!await step('Waiting', 500)) return;
     while (AVDS.some(x => x !== a && x.pend && x.pend !== 'Waiting')) { await sleep(200); if (!AVDS.includes(a)) return; }
     // The one before it may have brought the same version.
-    if (v[4]) {
+    if (v[5]) {
       for (; a.got < a.need; a.got = Math.min(a.need, a.got + a.need / 40)) if (!await step('Downloading', 120)) return;
       if (!await step('Unpacking…', 900)) return;
-      v[4] = 0;
+      v[5] = false;
     }
     if (!await step('Creating…', 700)) return;
     a.pend = null; drawList(); done();
@@ -1222,8 +1226,8 @@ screens.devices = {label: 'Devices', icon: 'phone_android', build() {
     const foot = el('div', {class: 'col g12'}, note, lic);
     const sync = () => {
       if (!typed) name.input.value = auto();
-      const t = ver[4] ? `Downloads ${ver[4].toFixed(1)} GB from Google first.` : 'Ready in a few seconds. Nothing to download.';
-      if (note.textContent !== t) glideHeight(foot, () => { setText(note, t); lic.hidden = !ver[4] || licensed; if (!ver[4]) accept.set(false); });
+      const t = ver[5] ? AVDS.some(a => a.pend && versionOf(a) === ver) ? 'Already downloading. Yours is created after it.' : `Downloads ${ver[4].toFixed(1)} GB from Google first.` : 'Ready in a few seconds. Nothing to download.';
+      if (note.textContent !== t) glideHeight(foot, () => { setText(note, t); lic.hidden = !ver[5] || licensed; if (!ver[5]) accept.set(false); });
       check();
     };
     const check = () => {
@@ -1236,9 +1240,10 @@ screens.devices = {label: 'Devices', icon: 'phone_android', build() {
     const create = () => {
       const [, , w, h] = dev, a = {id: 'avd-' + Date.now(), name: name.input.value.trim(), api: `API ${ver[2]} · Android ${ver[1]}`, port: Math.max(5554, ...AVDS.map(x => x.port)) + 2, icon: NEW_AVD[kind].icon, size: [w, h]};
       const made = () => snack(`${a.name} was created.`, {action: 'Start', onAction: () => { if (AVDS.includes(a) && !a.stage) boot(a); }});
-      if (ver[4]) { a.pend = 'Waiting'; a.queued = AVDS.some(x => x.pend); }
+      const get = ver[5];
+      if (get) { a.pend = 'Waiting'; a.queued = AVDS.some(x => x.pend); }
       AVDS.push(a); AVDS.sort((x, y) => x.name.localeCompare(y.name)); fold(true); drawList();
-      if (!ver[4]) return made();
+      if (!get) return made();
       licensed = true; download(a, ver, made);
     };
     const picks = el('div', {class: 'host'});
@@ -1249,14 +1254,14 @@ screens.devices = {label: 'Devices', icon: 'phone_android', build() {
     check();
   }
   function deleteEmulator(a) {
-    const version = a.api.match(/Android \d+/)[0], shared = AVDS.some(x => x !== a && x.api === a.api);
-    const gb = Object.values(NEW_AVD).flatMap(k => k.versions).find(v => a.api === `API ${v[2]} · Android ${v[1]}`)?.[3] || 0;
+    const used = versionOf(a), [version, , , gb] = used, shared = AVDS.some(x => x !== a && versionOf(x) === used);
     const frees = el('div', {class: 'b-s dim', style: {fontWeight: 600}}), sum = () => (a.gb || 0) + (also.on ? gb : 0);
     const show = () => setText(frees, sum() ? `Frees ${sum().toFixed(1)} GB` : '');
     const also = cb(false, `Also delete ${version}`, show); show();
     const body = el('div', {class: 'col g12'}, el('div', {class: 'dim'}, "This deletes the emulator with its apps, accounts and files. It can't be undone."),
       !shared && el('div', {class: 'rowx g12', onclick: () => also.click()}, also, el('div', {class: 'col grow'}, `Also delete ${version}, ${gb.toFixed(1)} GB`, el('span', {class: 'b-s dim'}, 'No other emulator uses it. You can download it again.'))), frees);
     dialog(emuHead, `Delete ${a.name}?`, body, [{label: 'Cancel'}, {label: 'Delete', kind: 'danger', on: () => {
+      if (also.on) used[5] = true;
       AVDS.splice(AVDS.indexOf(a), 1); drawList(); snack(`Deleted ${a.name}.` + (sum() ? ` Freed ${sum().toFixed(1)} GB.` : ''));
     }}]);
     body.closest('.dlg').querySelector('.acts button').focus({preventScroll: true});

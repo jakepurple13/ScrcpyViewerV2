@@ -134,7 +134,8 @@ class DownloadCompositionTest {
             // Shows that each of these is on the screen, and so could be composed again.
             val opening = compositions { d.frames(20) }
             for (name in outside) assertNotNull(opening[name], "$name: $opening")
-            emulators.onEvent(EmulatorEvent.Create(NewAvd("Mine", deviceProfiles.first(), testDownload(37))))
+            val version = testDownload(37).let { it.copy(dir = sdk.resolve(it.sysdir)) }
+            emulators.onEvent(EmulatorEvent.Create(NewAvd("Mine", deviceProfiles.first(), version)))
             report(InstallStep.Downloading(0, 1000))
             d.frames(90)
             for (name in listOf("Alpha", "Mine", "Zulu")) assertNotNull(d.node(name), "$name is listed")

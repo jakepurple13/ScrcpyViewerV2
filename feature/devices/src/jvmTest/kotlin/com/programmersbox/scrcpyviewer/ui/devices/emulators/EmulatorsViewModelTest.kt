@@ -30,6 +30,7 @@ import com.programmersbox.scrcpyviewer.emulator.deleteAvdFiles
 import com.programmersbox.scrcpyviewer.emulator.deviceProfiles
 import com.programmersbox.scrcpyviewer.emulator.hostAbis
 import com.programmersbox.scrcpyviewer.emulator.installedImages
+import com.programmersbox.scrcpyviewer.emulator.readAvds
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
@@ -882,12 +883,12 @@ class EmulatorsViewModelTest {
         assertEquals(listOf(here), vm.state.value.images)
         assertEquals(mapOf(license.id to license), vm.state.value.licensesToAccept)
 
-        // Opened again: nothing is loaded, but what may have changed is read again.
+        // Opened again: it asks for the lists, which RemoteImages keeps, and reads again what may have changed.
         accept(license, sdkRoot)
         freeBytes = 7 * GB
         vm.onEvent(EmulatorEvent.LoadVersions)
         runCurrent()
-        assertEquals(1, loads)
+        assertEquals(2, loads)
         assertEquals(7 * GB, vm.state.value.freeSpace)
         assertEquals(emptyMap(), vm.state.value.licensesToAccept)
         assertEquals(RemoteState.Loaded, vm.state.value.remote)
@@ -908,6 +909,30 @@ class EmulatorsViewModelTest {
         runCurrent()
         assertEquals(RemoteState.Loaded, vm.state.value.remote)
         assertEquals(listOf(download(37), here), vm.state.value.offers)
+    }
+
+    @Test
+    fun `the old lists stay while newer ones load, and when that fails`() = runTest {
+        sdk()
+        var answer = CompletableDeferred(Result.success(listOf(remote(36))))
+        val vm = viewModel(versions = { answer.await() })
+        fun offers() = vm.state.value.remote to vm.state.value.offers
+        fun open() {
+            vm.onEvent(EmulatorEvent.LoadVersions)
+            runCurrent()
+        }
+        open()
+        val old = RemoteState.Loaded to listOf(download(36))
+        assertEquals(old, offers())
+        answer = CompletableDeferred()
+        open()
+        assertEquals(old, offers())
+        answer.complete(Result.failure(IOException("offline")))
+        runCurrent()
+        assertEquals(old, offers())
+        answer = CompletableDeferred(Result.success(listOf(remote(37), remote(36))))
+        open()
+        assertEquals(RemoteState.Loaded to listOf(download(37), download(36)), offers())
     }
 
     @Test
@@ -1100,6 +1125,209 @@ class EmulatorsViewModelTest {
         assertEquals(listOf("Pixel_9"), vm.state.value.rows.map { it.avd.id })
         assertEquals(mapOf("Pixel_9" to key), vm.state.value.rowKeys)
         assertEquals(emptyList(), downloads.pending.value, "settled")
+    }
+
+    /** Another folder with an emulator, or without one. */
+    private fun otherSdk(withEmulator: Boolean = true): Path {
+        val root = Files.createDirectories(tmp.resolve("other-sdk"))
+        if (withEmulator) Files.createFile(Files.createDirectories(root.resolve("emulator")).resolve("emulator"))
+        return root
+    }
+
+    private fun canceledFor(vararg names: String) = names.map { EmulatorNotice("Canceled $it: the SDK folder changed.") }
+
+    @Test
+    fun `another SDK folder drops what downloads or waits for the old one, and stops the download`() = runTest {
+        sdk()
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37), "Downloading")))
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(36), "Waiting")))
+        runCurrent()
+        assertEquals(listOf(PendingState.Downloading(1, 2), PendingState.Waiting), vm.state.value.pending.map { it.state })
+        vm.onEvent(EmulatorEvent.SdkChosen(otherSdk().toString()))
+        runCurrent()
+        assertEquals(emptyList(), vm.state.value.pending)
+        assertEquals(canceledFor("Downloading", "Waiting"), notices)
+        installGate.complete(Unit)
+        runCurrent()
+        assertFalse(Files.exists(download(37).dir), "the install was stopped")
+        assertEquals(1, installs.size)
+        assertEquals(emptyList(), readAvds(avdHome))
+    }
+
+    @Test
+    fun `another SDK folder drops a failed one, so that Retry can't reach the old one`() = runTest {
+        sdk()
+        installGate.completeExceptionally(IOException("broken"))
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37))))
+        runCurrent()
+        val failed = vm.state.value.pending.single()
+        assertIs<PendingState.Failed>(failed.state)
+        vm.onEvent(EmulatorEvent.SdkChosen(otherSdk().toString()))
+        runCurrent()
+        vm.onEvent(EmulatorEvent.RetryPending(failed.key))
+        runCurrent()
+        assertEquals(emptyList(), vm.state.value.pending)
+        assertEquals(1, installs.size)
+        assertEquals(canceledFor("Pixel 9"), notices)
+    }
+
+    @Test
+    fun `a folder without an emulator drops them too`() = runTest {
+        sdk()
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37))))
+        runCurrent()
+        vm.onEvent(EmulatorEvent.SdkChosen(otherSdk(withEmulator = false).toString()))
+        runCurrent()
+        assertIs<SdkLookup.NoEmulator>(vm.state.value.sdk)
+        assertEquals(emptyList(), vm.state.value.pending)
+        assertEquals(canceledFor("Pixel 9"), notices)
+    }
+
+    @Test
+    fun `one that is being created finishes after the SDK folder changed`() = runTest {
+        sdk()
+        val gate = CompletableDeferred<Unit>().also { createGate = it }
+        installGate.complete(Unit)
+        env["ANDROID_AVD_HOME"] = avdHome.toString()
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37))))
+        runCurrent()
+        assertEquals(PendingState.Creating, vm.state.value.pending.single().state)
+        vm.onEvent(EmulatorEvent.SdkChosen(otherSdk().toString()))
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("Pixel 9"), vm.state.value.rows.map { it.avd.name })
+        assertEquals(listOf("Pixel 9 was created."), notices.map { it.text })
+    }
+
+    @Test
+    fun `reading the same SDK folder drops nothing, however it is written`() = runTest {
+        sdk()
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37))))
+        runCurrent()
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        vm.onEvent(EmulatorEvent.SdkChosen(home.resolve("..").resolve("sdk").toString()))
+        runCurrent()
+        // Windows only lets some users make links.
+        val link = runCatching { Files.createSymbolicLink(tmp.resolve("link"), sdkRoot) }.getOrNull()
+        if (link != null) {
+            vm.onEvent(EmulatorEvent.SdkChosen(link.toString()))
+            runCurrent()
+            assertEquals(link, assertIs<SdkLookup.Found>(vm.state.value.sdk).sdk.root)
+        }
+        assertEquals(listOf("Pixel 9"), vm.state.value.pending.map { it.new.name })
+        assertEquals(emptyList(), notices)
+    }
+
+    @Test
+    fun `nothing is dropped before the first read`() = runTest {
+        sdk()
+        val launcher = launcher()
+        val downloads = downloads(launcher)
+        downloads.add(newAvd(download(37)), sdkRoot, avdHome)
+        val disk = HeldDispatcher()
+        val vm = viewModel(launcher, io = disk, downloads = downloads)
+        assertNull(vm.state.value.sdk)
+        assertEquals(1, downloads.pending.value.size)
+        disk.release()
+        runCurrent()
+        assertEquals(1, downloads.pending.value.size)
+    }
+
+    @Test
+    fun `a created one that is gone from the AVD home is dropped by the next read`() = runTest {
+        sdk()
+        env["ANDROID_AVD_HOME"] = avdHome.toString()
+        installGate.complete(Unit)
+        val disk = HeldDispatcher()
+        val launcher = launcher()
+        val downloads = downloads(launcher)
+        val vm = viewModel(launcher, io = disk, downloads = downloads)
+        disk.release()
+        runCurrent()
+        // This read has looked at the disk before the emulator is there, and is only shown after it.
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        disk.release()
+        downloads.add(newAvd(download(37)), sdkRoot, avdHome)
+        runCurrent()
+        assertEquals("Pixel_9", downloads.pending.value.single().avdId)
+        assertEquals(1, vm.state.value.pending.size, "too early a read says nothing")
+
+        // Deleted elsewhere before a read found it.
+        Files.delete(avdHome.resolve("Pixel_9.ini"))
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        disk.release()
+        runCurrent()
+        assertEquals(emptyList(), downloads.pending.value)
+        assertEquals(emptySet(), vm.state.value.takenNames)
+    }
+
+    @Test
+    fun `a version that downloads for one that didn't fail is marked, and takes no more room`() = runTest {
+        sdk()
+        val vm = viewModel()
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37), "First")))
+        runCurrent()
+        assertEquals(setOf(download(37).dir), vm.state.value.downloading)
+        freeBytes = 5 * GB
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(36), "Too big")))
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37), "Second")))
+        runCurrent()
+        assertEquals(listOf("First", "Second"), vm.state.value.pending.map { it.new.name })
+        installGate.completeExceptionally(IOException("broken"))
+        runCurrent()
+        assertTrue(vm.state.value.pending.all { it.state is PendingState.Failed })
+        assertEquals(emptySet(), vm.state.value.downloading)
+    }
+
+    @Test
+    fun `a refused Create says why`() = runTest {
+        sdk()
+        val here = installImage(34)
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher, versions = { Result.success(listOf(remote(37))) })
+        vm.onEvent(EmulatorEvent.LoadVersions)
+        runCurrent()
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37, minEmulator = Revision(99, 1)))))
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37))))
+        freeBytes = 3 * GB
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        vm.onEvent(EmulatorEvent.Create(newAvd(here)))
+        vm.onEvent(EmulatorEvent.SdkChosen(otherSdk(withEmulator = false).toString()))
+        runCurrent()
+        vm.onEvent(EmulatorEvent.Create(newAvd(here)))
+        runCurrent()
+        assertEquals(
+            listOf(
+                "Couldn't create Pixel 9: Needs emulator 99.1.",
+                "Couldn't create Pixel 9: the Android SDK License isn't accepted.",
+                "Couldn't create Pixel 9: Needs about 4 GB free. This computer has 3.0 GB.",
+                "Couldn't create Pixel 9: Android Emulator isn't installed.",
+            ),
+            notices.map { it.text },
+        )
     }
 
     @Test

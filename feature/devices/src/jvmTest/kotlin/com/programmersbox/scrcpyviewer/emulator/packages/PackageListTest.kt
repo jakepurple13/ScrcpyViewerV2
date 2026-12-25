@@ -162,6 +162,15 @@ class PackageListTest {
     }
 
     @Test
+    fun `the offers are made without reading any XML again`() {
+        val unreadable = all.map { it.copy(details = "not XML") }
+        assertEquals(
+            offered().map { it.sysdir to it.tagDisplay },
+            offeredImages(unreadable, emptyList(), sdk, listOf("arm64-v8a")).map { it.sysdir to it.tagDisplay },
+        )
+    }
+
+    @Test
     fun `one row per Android version`() {
         assertEquals(listOf("37.2", "36.1", "35", "30"), offered().versions("google_apis_playstore"))
         // Version 35 is only a plain release from the "default" list, which shares the Google APIs row.

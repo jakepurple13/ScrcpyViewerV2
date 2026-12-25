@@ -184,6 +184,14 @@ internal fun DangerButtons(label: String, onConfirm: () -> Unit, onCancel: () ->
 /** Remembered outside of snapshot state, so composition can write it. */
 internal class Held<T>(var value: T)
 
+/** [value], but the same instance as long as it is equal: for what is made anew with each state of a screen. */
+@Composable
+internal fun <T> sameWhileEqual(value: T): T {
+    val held = remember { Held(value) }
+    if (held.value != value) held.value = value
+    return held.value
+}
+
 /**
  * [value] while [live], then the last one it had: what is on its way out keeps what it showed, even when the state
  * behind it is already gone.
