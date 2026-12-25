@@ -746,8 +746,7 @@ class PackageInstallerTest {
             assertTrue(Files.isExecutable(sdk.resolve(tool).resolve(program(tool))), tool)
             assertEquals(packageXml(toolPkg(tool)), Files.readString(sdk.resolve(tool).resolve("package.xml")))
             assertEquals(Revision(37, 3, 10), installedRevision(sdk, tool))
-            val platforms = if (tool == PLATFORM_TOOLS) setOf("platforms") else emptySet()
-            assertEquals(platforms + setOf(tool, ".scrcpy-vwr"), Files.list(sdk).use { s -> s.map { it.name }.toList().toSet() })
+            assertEquals(setOf("platforms", tool, ".scrcpy-vwr"), Files.list(sdk).use { s -> s.map { it.name }.toList().toSet() })
             assertNoInstallFolder(sdk)
         }
     }
@@ -821,13 +820,19 @@ class PackageInstallerTest {
     }
 
     @Test
-    fun `an incomplete tool is replaced without asking`() = runBlocking {
+    fun `an incomplete tool is replaced once the caller says so`() = runBlocking {
         for (tool in toolNames) for (name in listOf(program(tool), "source.properties")) for (empty in listOf(false, true)) {
             val sdk = newSdk()
             writeTool(sdk, tool, "38.0")
             if (empty) write(sdk, "$tool/$name", "") else Files.delete(sdk.resolve(tool).resolve(name))
             val zip = toolZip(tool)
-            installer { respond(zip) }.install(toolPkg(tool), sdk, sdk.resolve(tool), notAsked) {}
+            val asked = AtomicInteger()
+            installer { respond(zip) }.install(toolPkg(tool), sdk, sdk.resolve(tool), beforeReplace = { move ->
+                asked.incrementAndGet()
+                assertTrue(Files.exists(sdk.resolve(tool).resolve("only-in-old")))
+                move()
+            }) {}
+            assertEquals(1, asked.get())
             assertEquals("new", toolText(sdk, tool))
             assertTrue(!Files.exists(sdk.resolve(tool).resolve("only-in-old")))
             assertNoInstallFolder(sdk)

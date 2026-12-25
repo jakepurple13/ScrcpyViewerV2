@@ -73,8 +73,8 @@ private class ToolKind(tool: String, os: OpenPlatform) : PackageKind {
     override val neededFiles = listOf(program, SOURCE_PROPERTIES)
     override val spaceFactor = 4
 
-    /** The emulator takes a folder without `platforms` for no SDK at all. */
-    override val emptyFolders = if (tool == PLATFORM_TOOLS) listOf("platforms") else emptyList()
+    /** The emulator takes a folder without `platforms` for no SDK at all, and may be all that was missing. */
+    override val emptyFolders = listOf("platforms")
 
     override fun isComplete(sdkRoot: Path): Boolean = neededFiles.all { hasContent(folderIn(sdkRoot).resolve(it)) }
 

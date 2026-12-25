@@ -88,8 +88,8 @@ class PackageInstaller internal constructor(
      * will do: any revision of an image, or the same or a newer one of a tool. Throws an [InstallException] when it fails. A
      * cancel waits until everything temporary is deleted; one that comes after the last step leaves the package installed.
      *
-     * [beforeReplace] is only called to replace something that works, once the new package is ready, and must call `move`,
-     * which does it. It may wait first, until nothing uses the old one, and is still in charge when that has to go back.
+     * [beforeReplace] is only called to replace a tool, even an incomplete one, since that can be running too. It is called
+     * once the new package is ready, and must call `move`, which replaces it. It may wait first, until nothing uses the old one, and is still in charge when that has to go back.
      * [onStep] is called on a background thread.
      */
     suspend fun install(
@@ -149,7 +149,7 @@ class PackageInstaller internal constructor(
             Files.walk(ready).use { it.toList() }.filter { Files.isDirectory(it) }.forEach(::forceFolder)
             context.ensureActive()
             val move = Move(ready, folder, sdkRoot, kind, pkg.revision) { context.ensureActive() }
-            if (kind.isComplete(sdkRoot) && !kind.hasAtLeast(pkg.revision, sdkRoot)) {
+            if (kind.program != null && exists(kind.folderIn(sdkRoot)) && !kind.hasAtLeast(pkg.revision, sdkRoot)) {
                 var moved = false
                 beforeReplace {
                     context.ensureActive()
