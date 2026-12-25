@@ -12,10 +12,12 @@ import com.programmersbox.scrcpyviewer.emulator.InstallFolder
 import com.programmersbox.scrcpyviewer.emulator.packages.accept
 import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
-import com.programmersbox.scrcpyviewer.emulator.packages.RemoteImages
 import com.programmersbox.scrcpyviewer.emulator.packages.License
 import com.programmersbox.scrcpyviewer.emulator.packages.InstallStep
 import com.programmersbox.scrcpyviewer.emulator.PendingState
+import com.programmersbox.scrcpyviewer.emulator.CreatePlan
+import com.programmersbox.scrcpyviewer.emulator.EmulatorControl
+import com.programmersbox.scrcpyviewer.emulator.Outcome
 import com.programmersbox.scrcpyviewer.emulator.EmulatorDownloads
 import com.programmersbox.scrcpyviewer.emulator.ApiLevel
 import com.programmersbox.scrcpyviewer.emulator.AccelProblem
@@ -40,8 +42,6 @@ import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorRequests
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +49,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -99,7 +100,6 @@ class EmulatorsViewModelTest {
 
     /** What looking for leftovers finds in the SDK. */
     private var onClean: () -> Boolean = { false }
-    private val remoteImages = RemoteImages(HttpClient(MockEngine { error("no network in tests") }))
     private val license = License("android-sdk-license", "Terms")
     private var freeBytes = 100 * GB
 
@@ -278,6 +278,15 @@ class EmulatorsViewModelTest {
         return list
     }
 
+    private fun TestScope.control(
+        launcher: EmulatorLauncher,
+        downloads: EmulatorDownloads = downloads(launcher),
+        versions: suspend () -> Result<List<RemotePackage>> = { Result.success(emptyList()) },
+        io: CoroutineContext = UnconfinedTestDispatcher(testScheduler),
+        freeSpace: (Path) -> Long = { freeBytes },
+        os: OpenPlatform = OpenPlatform.Linux,
+    ) = EmulatorControl(launcher, downloads, settings, EmulatorEnvironment(env::get, home, { 1L }), versions, backgroundScope, os, io, freeSpace)
+
     private fun TestScope.viewModel(
         launcher: EmulatorLauncher = launcher(),
         io: CoroutineContext = UnconfinedTestDispatcher(testScheduler),
@@ -289,10 +298,10 @@ class EmulatorsViewModelTest {
         versions: suspend () -> Result<List<RemotePackage>> = { Result.success(emptyList()) },
         freeSpace: (Path) -> Long = { freeBytes },
         os: OpenPlatform = OpenPlatform.Linux,
+        control: EmulatorControl = control(launcher, downloads, versions, io, freeSpace, os),
     ) = EmulatorsViewModel(
-        launcher, settings, EmulatorEnvironment(env::get, home, sizeOf), downloads, remoteImages, scope,
-        os = os, io = io, reveal = reveal, fingerprintOf = fingerprintOf, loadVersions = versions,
-        freeSpace = freeSpace,
+        launcher, settings, EmulatorEnvironment(env::get, home, sizeOf), downloads, control, scope,
+        os = os, io = io, reveal = reveal, fingerprintOf = fingerprintOf,
     ).also {
         it.onEvent(EmulatorEvent.Reload)
         runCurrent()
@@ -575,9 +584,10 @@ class EmulatorsViewModelTest {
         // The first read's catalog step waits on a dispatcher that has not run yet.
         val io = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
         val launcher = launcher()
+        val downloads = downloads(launcher)
         val vm = EmulatorsViewModel(
             launcher, settings, EmulatorEnvironment(env::get, home, { measured += it.fileName.toString(); 1L }),
-            downloads(launcher), remoteImages, backgroundScope, os = OpenPlatform.Linux, io = io,
+            downloads, control(launcher, downloads, io = io), backgroundScope, os = OpenPlatform.Linux, io = io,
         )
         vm.onEvent(EmulatorEvent.Reload)
         vm.onEvent(EmulatorEvent.Reload) // the screen opened: its read is pending
@@ -659,8 +669,9 @@ class EmulatorsViewModelTest {
         val notices = mutableListOf<EmulatorNotice>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { launcher.notices.toList(notices) }
         val vmScope = kotlinx.coroutines.CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job())
+        val downloads = downloads(launcher)
         val vm = EmulatorsViewModel(
-            launcher, settings, EmulatorEnvironment(env::get, home, { 1L }), downloads(launcher), remoteImages, vmScope,
+            launcher, settings, EmulatorEnvironment(env::get, home, { 1L }), downloads, control(launcher, downloads), vmScope,
             os = OpenPlatform.Linux, io = UnconfinedTestDispatcher(testScheduler), reveal = {},
         )
         vm.onEvent(EmulatorEvent.Reload)
@@ -1468,6 +1479,104 @@ class EmulatorsViewModelTest {
         runCurrent()
         assertEquals(listOf("Pixel 9"), vm.state.value.versions.single().users)
         assertTrue(seen.all { it.isEmpty() }, "$seen")
+    }
+
+    /** Gets [launcher]'s one look at the processor out of the way, so that [disk] only holds what comes after. */
+    private suspend fun TestScope.checkSupported(launcher: EmulatorLauncher, disk: HeldDispatcher) {
+        val checked = async { launcher.checkSupported() }
+        runCurrent()
+        disk.release()
+        assertTrue(checked.await())
+    }
+
+    @Test
+    fun `what an agent creates and deletes shows without a reload, and its version is in use meanwhile`() = runTest {
+        sdk()
+        val image = installImage(34)
+        avd("Other", "Other")
+        val disk = HeldDispatcher()
+        val launcher = launcher(ioContext = disk)
+        val downloads = downloads(launcher)
+        val control = control(launcher, downloads)
+        checkSupported(launcher, disk)
+        val vm = viewModel(launcher, downloads = downloads, control = control)
+        assertEquals(listOf(image), vm.unused)
+        assertEquals(Outcome.Done, control.create(CreatePlan.Ready(newAvd(image), 0, null)))
+        runCurrent()
+        val seen = mutableListOf<List<SystemImage>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { s -> seen += s.unused.map { it.image } } }
+        assertEquals(listOf("Pixel 9"), vm.state.value.versions.single().users)
+        disk.release()
+        runCurrent()
+        assertEquals(listOf("Other", "Pixel 9"), vm.state.value.rows.map { it.avd.name })
+        assertEquals(listOf("Pixel 9"), vm.state.value.versions.single().users)
+        assertTrue(seen.all { it.isEmpty() }, "$seen")
+
+        val deleted = async { control.delete("Pixel_9") }
+        runCurrent()
+        disk.release()
+        runCurrent()
+        assertEquals(Outcome.Done, deleted.await())
+        assertEquals(listOf("Other"), vm.state.value.rows.map { it.avd.name })
+        assertEquals(listOf(image), vm.unused)
+    }
+
+    @Test
+    fun `an agent's create that comes just before a delete keeps the version`() = runTest {
+        sdk()
+        val image = installImage(34)
+        avd("Old", "Old", api = 34, abi = hostAbi)
+        val gate = CompletableDeferred<Unit>()
+        val launcher = launcher(deleteAvd = { avd, keep -> gate.await(); deleteAvdFiles(avd, keep) })
+        val notices = notices(launcher)
+        val downloads = downloads(launcher)
+        val control = control(launcher, downloads)
+        val vm = viewModel(launcher, downloads = downloads, control = control)
+        vm.onEvent(EmulatorEvent.Delete("Old", withImage = true))
+        runCurrent()
+        // The new one has no files until the delete is over, which only finds it because it asks again.
+        assertEquals(Outcome.Done, control.create(CreatePlan.Ready(newAvd(image), 0, null)))
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(
+            listOf("Deleted Old. Android 14 was kept: another emulator uses it.", "Pixel 9 was created."), notices.map { it.text },
+        )
+        assertEquals(listOf("Pixel 9"), vm.state.value.rows.map { it.avd.name })
+    }
+
+    @Test
+    fun `an unused version that an agent creates on is kept, with no view model for it`() = runTest {
+        sdk()
+        val image = installImage(34)
+        avd("Other", "Other")
+        val disk = HeldDispatcher()
+        val launcher = launcher(ioContext = disk)
+        val notices = notices(launcher)
+        val downloads = downloads(launcher)
+        val control = control(launcher, downloads)
+        checkSupported(launcher, disk)
+        // Claimed after the create was: the delete looks again just before it goes.
+        control.create(CreatePlan.Ready(newAvd(image), 0, null))
+        control.launchDeleteImages(listOf(image), sdkRoot)
+        // The delete waits for the create to let go.
+        repeat(2) {
+            runCurrent()
+            disk.release()
+        }
+        runCurrent()
+        assertTrue(Files.exists(image.dir.resolve("system.img")))
+        assertEquals(setOf("Pixel 9 was created.", "Kept Android 14: an emulator uses it now."), notices.mapTo(mutableSetOf()) { it.text })
+
+        // The other way round, the create is refused.
+        val other = installImage(35)
+        control.launchDeleteImages(listOf(other), sdkRoot)
+        assertEquals(Outcome.Refused("Android 15 is being deleted."), control.create(CreatePlan.Ready(newAvd(other, "Late"), 0, null)))
+        runCurrent()
+        disk.release()
+        runCurrent()
+        assertFalse(Files.exists(other.dir))
+        assertEquals(emptyList(), control.work.value.creating)
     }
 
     @Test

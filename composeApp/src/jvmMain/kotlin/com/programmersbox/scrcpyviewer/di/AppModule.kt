@@ -78,6 +78,7 @@ import com.programmersbox.scrcpyviewer.apps.AppIconCacheDir
 import com.programmersbox.scrcpyviewer.apps.DeviceApps
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.capture.CertAuthority
+import com.programmersbox.scrcpyviewer.emulator.EmulatorControl
 import com.programmersbox.scrcpyviewer.emulator.EmulatorDownloads
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
@@ -450,6 +451,17 @@ class AdbModule {
     @Singleton
     fun emulatorDownloads(client: AndroidVersionsClient, launcher: EmulatorLauncher, scope: AppScope): EmulatorDownloads =
         EmulatorDownloads(PackageInstaller(client.http), launcher, scope)
+
+    /** Creates, starts and deletes emulators; app-wide as AI agents do that with no Devices screen open. */
+    @Singleton
+    fun emulatorControl(
+        launcher: EmulatorLauncher,
+        downloads: EmulatorDownloads,
+        settings: AppSettings,
+        @Provided environment: EmulatorEnvironment,
+        images: RemoteImages,
+        scope: AppScope,
+    ): EmulatorControl = EmulatorControl(launcher, downloads, settings, environment, images::load, scope)
 
     /** Bug reports being taken; app-wide so a report carries on whatever window or screen is shown. */
     @Singleton
