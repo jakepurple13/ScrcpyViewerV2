@@ -66,7 +66,7 @@ class PackageInstallerTest {
     /** An SDK with something of everything in it. [incomplete] adds what a stopped install left at the target. */
     private fun newSdk(incomplete: Boolean = false): Path {
         val sdk = Files.createTempDirectory("installer").resolve("sdk")
-        write(sdk, "platform-tools/adb", "adb")
+        write(sdk, "platform-tools/${program(PLATFORM_TOOLS)}", "adb")
         write(sdk, "platform-tools/${secondProgram(PLATFORM_TOOLS)}", "fastboot")
         write(sdk, "system-images/android-34/default/arm64-v8a/system.img", "older")
         Files.createDirectories(sdk.resolve("licenses").resolve("empty"))
