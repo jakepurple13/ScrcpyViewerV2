@@ -100,6 +100,9 @@ class NewEmulatorDialogTest {
         frames(40)
     }
 
+    /** What the device picker says at first. */
+    private val deviceField = "Device, Pixel 9, 6.3″, 1080 × 2424"
+
     private fun SceneDriver.versions() = nodes().filter {
         it.config.getOrNull(SemanticsProperties.Role) == Role.RadioButton && it.says("On this computer")
     }
@@ -132,7 +135,7 @@ class NewEmulatorDialogTest {
     @Test
     fun `the device menu picks a device, and the name follows`() = onEdt {
         newDialog {
-            click("Device")
+            click(deviceField)
             frames(40)
             click("Pixel 8a, 6.1″, 1080 × 2400")
             frames(40)
@@ -241,10 +244,10 @@ class NewEmulatorDialogTest {
     }
 
     @Test
-    fun `Esc in the device menu does not close the dialog`() = onEdt {
+    fun `an Esc while the device menu is open does not dismiss the dialog`() = onEdt {
         // The window closes the menu on Esc; a test scene has no window, so only the dialog is checked.
         val calls = newDialog {
-            click("Device")
+            click(deviceField)
             frames(40)
             assertNotNull(node("Pixel 8a, 6.1″, 1080 × 2400"))
             key(Key.Escape)
@@ -274,10 +277,86 @@ class NewEmulatorDialogTest {
             val seen = mutableListOf<Float>()
             repeat(6) {
                 key(Key.Tab)
-                seen += assertNotNull(nodes().lastOrNull { it.config.getOrNull(SemanticsProperties.Focused) == true }).positionInRoot.y
+                seen += assertNotNull(focused()).positionInRoot.y
             }
             assertEquals(seen.sorted(), seen, "down the form")
             assertTrue(seen.last() > seen.first())
+        }
+    }
+
+    @Test
+    fun `Older versions hands focus to the first version it reveals`() = onEdt {
+        val calls = newDialog {
+            click("Older versions")
+            frames(60)
+            assertTrue(assertNotNull(focused(), "nothing is focused").says("Android 14"))
+            key(Key.Tab)
+            assertTrue(assertNotNull(focused()).says("Android 13"), "Tab goes on down the list")
+            key(Key.Escape)
+            frames(30)
+        }
+        assertEquals(1, calls.dismissed)
+        // It moves focus once: a later change of the list leaves it alone.
+        newDialog(five + five.map { testImage(it.api.major, "google_apis") }) {
+            click("Older versions")
+            frames(60)
+            click(nameField().boundsInRoot.center)
+            images = images.drop(1)
+            frames(60)
+            assertNotNull(assertNotNull(focused()).config.getOrNull(SemanticsActions.SetText), "focus stays in the name")
+        }
+    }
+
+    @Test
+    fun `Esc and Tab work after the focused version left the list`() = onEdt {
+        // Android 13 is picked and listed after the newest three; its image goes while its row has focus.
+        val lone = listOf(testImage(33)) + listOf(36, 35, 34, 33).map { testImage(it, "google_apis") }
+        for (way in listOf(Key.Escape, Key.Tab)) {
+            val calls = newDialog(lone) {
+                click("Play Store")
+                frames(60)
+                click("Android 13")
+                images = lone.filter { it.api.major != 33 }
+                frames(60)
+                key(way)
+                if (way == Key.Tab) assertTrue(assertNotNull(focused(), "Tab finds a control").says("New emulator"))
+                frames(30)
+            }
+            assertEquals(if (way == Key.Escape) 1 else 0, calls.dismissed)
+        }
+    }
+
+    @Test
+    fun `the open device menu keeps the keyboard`() = onEdt {
+        newDialog {
+            click(deviceField)
+            frames(60)
+            key(Key.DirectionDown)
+            key(Key.DirectionDown)
+            key(Key.Enter)
+            frames(60)
+            assertEquals("Pixel 9 Pro Android 17", name())
+        }
+    }
+
+    @Test
+    fun `Tab goes round without a stop on the dialog itself`() = onEdt {
+        newDialog(five.take(1)) {
+            repeat(20) {
+                key(Key.Tab)
+                assertNotNull(focused(), "Tab ${it + 1} lands on a control")
+            }
+        }
+    }
+
+    @Test
+    fun `the device picker says which device is picked`() = onEdt {
+        newDialog {
+            click(deviceField)
+            frames(40)
+            click("Pixel 8a, 6.1″, 1080 × 2400")
+            frames(40)
+            assertNotNull(node("Device, Pixel 8a, 6.1″, 1080 × 2400"))
         }
     }
 
@@ -426,6 +505,36 @@ class NewEmulatorDialogTest {
             click("Delete")
         }
         assertEquals(listOf(false), calls.deleted)
+    }
+
+    @Test
+    fun `an image that comes back is not ticked`() = onEdt {
+        val calls = deleteDialog {
+            click(offer)
+            images = emptyList()
+            frames(40)
+            images = listOf(testImage(34))
+            frames(40)
+            assertNotNull(node(offer))
+            assertNotNull(node("Frees 2.5 GB"))
+            click("Delete")
+        }
+        assertEquals(listOf(false), calls.deleted)
+    }
+
+    @Test
+    fun `Esc works after the focused checkbox went away`() = onEdt {
+        for (motion in listOf(true, false)) {
+            val calls = deleteDialog(motion = motion) {
+                click(offer)
+                images = emptyList()
+                frames(60)
+                key(Key.Escape)
+                frames(30)
+            }
+            assertEquals(1, calls.dismissed)
+            assertEquals(emptyList(), calls.deleted)
+        }
     }
 
     @Test

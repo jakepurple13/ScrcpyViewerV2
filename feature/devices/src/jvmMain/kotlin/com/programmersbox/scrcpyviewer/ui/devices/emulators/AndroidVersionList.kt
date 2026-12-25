@@ -18,10 +18,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.emulator.AvdKind
@@ -37,7 +43,10 @@ private const val NEWEST_VERSIONS = 3
 /** What the version list shows: [images], and whether some are folded away. */
 private data class ShownVersions(val images: List<SystemImage>, val folded: Boolean, val none: String)
 
-/** The installed Android versions that fit [form]: the newest three and the picked one until [all], then every one. */
+/**
+ * The installed Android versions that fit [form]: the newest three and the picked one until [all], then every one.
+ * Unfolding removes the button that had focus, so the first version it reveals takes it.
+ */
 @Composable
 internal fun VersionList(
     form: NewEmulatorForm,
@@ -49,6 +58,7 @@ internal fun VersionList(
 ) {
     val choices = form.choices(images)
     val shown = if (all) choices else choices.filterIndexed { i, image -> i < NEWEST_VERSIONS || image == form.image }
+    var revealed by remember { mutableStateOf<SystemImage?>(null) }
     AnimatedContent(
         ShownVersions(shown, folded = shown.size < choices.size, none = noVersions(form)),
         transitionSpec = { bodyTransform(motion) },
@@ -60,10 +70,25 @@ internal fun VersionList(
             }
             versions.images.forEach { image ->
                 // A list on its way out may still be clicked, on an image that is no longer a choice.
-                VersionRow(image, selected = image == form.image, onClick = { if (image in choices) onPick(image) }, motion)
+                val focus = remember { FocusRequester() }
+                VersionRow(
+                    image, selected = image == form.image, onClick = { if (image in choices) onPick(image) }, motion,
+                    Modifier.focusRequester(focus),
+                )
+                if (image == revealed) {
+                    LaunchedEffect(Unit) {
+                        runCatching { focus.requestFocus() }
+                        revealed = null
+                    }
+                }
             }
             if (versions.folded) {
-                InlineButton(onOlder) { Text("Older versions") }
+                InlineButton(
+                    onClick = {
+                        revealed = choices.firstOrNull { it !in shown }
+                        onOlder()
+                    },
+                ) { Text("Older versions") }
             }
         }
     }
@@ -78,14 +103,14 @@ private fun noVersions(form: NewEmulatorForm): String = when (form.kind) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VersionRow(image: SystemImage, selected: Boolean, onClick: () -> Unit, motion: Boolean) {
+private fun VersionRow(image: SystemImage, selected: Boolean, onClick: () -> Unit, motion: Boolean, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val container by animateColorAsState(
         if (selected) scheme.secondaryContainer else scheme.surfaceContainer, chipColorSpec(motion), label = "version",
     )
     val content by animateColorAsState(if (selected) scheme.onSecondaryContainer else scheme.onSurface, chipColorSpec(motion), label = "version text")
     Row(
-        Modifier.fillMaxWidth().clip(styledCorner(10.dp)).background(container)
+        modifier.fillMaxWidth().clip(styledCorner(10.dp)).background(container)
             .selectable(selected, role = Role.RadioButton, onClick = onClick)
             .heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

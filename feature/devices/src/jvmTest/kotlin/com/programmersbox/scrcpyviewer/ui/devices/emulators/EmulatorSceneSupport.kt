@@ -46,6 +46,9 @@ internal fun SceneDriver.node(text: String): SemanticsNode? = nodes().firstOrNul
 internal fun SceneDriver.need(text: String): SemanticsNode =
     assertNotNull(node(text), "no \"$text\" in ${nodes().flatMap { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }}")
 
+/** The node with keyboard focus, if any. */
+internal fun SceneDriver.focused(): SemanticsNode? = nodes().lastOrNull { it.config.getOrNull(SemanticsProperties.Focused) == true }
+
 @OptIn(ExperimentalComposeUiApi::class)
 internal fun SceneDriver.click(at: Offset) {
     scene.sendPointerEvent(PointerEventType.Move, at, type = PointerType.Mouse)

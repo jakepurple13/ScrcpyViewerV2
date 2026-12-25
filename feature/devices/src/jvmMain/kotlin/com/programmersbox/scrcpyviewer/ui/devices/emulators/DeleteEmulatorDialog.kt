@@ -50,7 +50,8 @@ fun DeleteEmulatorDialog(
 ) {
     val target = heldWhileLeaving(visible, DeleteTarget(row, image, imageSize))
     EmulatorDialog(visible, onDismiss, Modifier.dialogWidth(400.dp), motion) { close ->
-        var ticked by remember { mutableStateOf(false) }
+        // Keyed: an image that goes and comes back, or another one, has to be ticked again.
+        var ticked by remember(target.image) { mutableStateOf(false) }
         val withImage = ticked && target.image != null
         Column(Modifier.padding(24.dp)) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {

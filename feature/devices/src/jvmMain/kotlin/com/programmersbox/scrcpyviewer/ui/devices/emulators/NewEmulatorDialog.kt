@@ -216,7 +216,7 @@ private fun DeviceField(device: DeviceProfile, devices: List<DeviceProfile>, onP
     Box {
         OutlinedButton(
             onClick = { open = true },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = "Device" },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = "Device, ${device.line}" },
             shape = styledCorner(8.dp),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
             contentPadding = PaddingValues(start = 16.dp, end = 12.dp),

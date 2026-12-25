@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -645,6 +646,39 @@ class EmulatorSectionTest {
             assertNotNull(node("Create"))
         }
         withSection(ui()) { assertNotNull(node("No emulators yet. Create one in Android Studio's Device Manager.")) }
+    }
+
+    @Test
+    fun `a delete from elsewhere takes the question back for good`() = onEdt {
+        val row = row(pixel)
+        withSection(ui(row)) {
+            click("More")
+            frames(40)
+            click("Delete emulator…")
+            frames(40)
+            assertNotNull(node("Delete Pixel 9?"))
+            section = ui(row.copy(deleting = true))
+            frames(40)
+            assertNull(node("Delete Pixel 9?"))
+            // That delete failed, so the row is back to normal.
+            section = ui(row)
+            frames(40)
+            assertNull(node("Delete Pixel 9?"))
+        }
+    }
+
+    @Test
+    fun `Stop is off while the row is deleted`() = onEdt {
+        val running = row(pixel, AvdState.Running("emulator-5554"))
+        withSection(ui(running)) {
+            assertFalse(need("Stop").off)
+            section = ui(running.copy(deleting = true))
+            frames(40)
+            val stop = nodes().first { it.says("Stop") && SemanticsActions.OnClick in it.config }
+            assertTrue(stop.off)
+            click(stop.boundsInRoot.center)
+            assertEquals(emptyList(), events)
+        }
     }
 
     @Test

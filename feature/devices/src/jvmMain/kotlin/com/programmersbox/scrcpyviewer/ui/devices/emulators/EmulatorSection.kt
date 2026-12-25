@@ -438,8 +438,9 @@ internal fun EmulatorRowItem(
         motion = motion,
     )
     var confirmDelete by remember { mutableStateOf(false) }
+    // One deleted from elsewhere (or whose row is leaving) has nothing left to ask, also if that delete fails.
+    LaunchedEffect(row.deleting) { if (row.deleting) confirmDelete = false }
     DeleteEmulatorDialog(
-        // One deleted from elsewhere (its row is leaving) has nothing left to ask.
         visible = confirmDelete && !row.deleting,
         row = row,
         image = image,
@@ -617,8 +618,9 @@ private fun RowControls(row: EmulatorRow, elapsed: State<Int>, onEvent: (Emulato
                 ButtonKind.Start -> TonalAction("Start", Icons.Filled.PlayArrow, enabled = !row.wiping && !row.deleting) { onEvent(EmulatorEvent.Start(id)) }
                 ButtonKind.Retry -> TonalAction("Retry", Icons.Filled.Replay, enabled = !row.wiping && !row.deleting) { onEvent(EmulatorEvent.Retry(id)) }
                 ButtonKind.Stop -> Tooltip("Stop") {
-                    IconButton(onClick = { onEvent(EmulatorEvent.Stop(id)) }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.Stop, contentDescription = "Stop", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val alpha by animateFloatAsState(if (row.deleting) MENU_ITEM_DISABLED_ALPHA else 1f, menuItemAlphaSpec(motion), label = "stop button")
+                    IconButton(onClick = { onEvent(EmulatorEvent.Stop(id)) }, enabled = !row.deleting, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Filled.Stop, contentDescription = "Stop", Modifier.size(20.dp).graphicsLayer { this.alpha = alpha }, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 ButtonKind.None -> Spacer(Modifier.size(0.dp, 32.dp))

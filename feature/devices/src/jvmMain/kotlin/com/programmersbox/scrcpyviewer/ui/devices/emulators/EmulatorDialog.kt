@@ -16,14 +16,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -34,6 +39,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -51,6 +57,8 @@ import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
  *
  * [content] gets `close`, which starts closing and runs its argument. Only the first click or key acts: while the
  * dialog closes, the rest do nothing.
+ *
+ * When the control with focus goes away, the dialog takes focus itself, so Esc and Tab go on working.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -92,7 +100,7 @@ internal fun EmulatorDialog(
         val fade by transition.animateFloat({ wipeCardFadeSpec(motion, targetState) }, label = "fade") { if (it) 1f else 0f }
         val rise = with(LocalDensity.current) { WIPE_CARD_RISE.toPx() }
         Box(
-            Modifier.fillMaxSize()
+            Modifier.fillMaxSize().keepsFocus(active = { shown.targetState })
                 .drawBehind { drawRect(scrimColor, alpha = scrimColor.alpha * scrim) }
                 .pointerInput(Unit) { detectTapGestures { dismiss() } }
                 // Esc closes it wherever focus is inside (the dialog layer's own Esc handling may also call dismiss).
@@ -122,6 +130,34 @@ internal fun EmulatorDialog(
             }
         }
     }
+}
+
+/**
+ * Takes focus when it had been inside and the control that held it is gone, while [active]. It can't be focused
+ * otherwise, so Tab doesn't stop here. A popup has a focus of its own, which this leaves alone.
+ */
+@Composable
+private fun Modifier.keepsFocus(active: () -> Boolean): Modifier {
+    val requester = remember { FocusRequester() }
+    var wasInside by remember { mutableStateOf(false) }
+    var inside by remember { mutableStateOf(false) }
+    var holding by remember { mutableStateOf(false) }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    // In an effect: by then a focus that only moved from one control to another has arrived.
+    LaunchedEffect(inside, windowFocused) {
+        if (wasInside && !inside && windowFocused && active()) {
+            holding = true
+            runCatching { requester.requestFocus() }
+        }
+    }
+    return focusRequester(requester)
+        .onFocusChanged {
+            inside = it.hasFocus
+            if (it.hasFocus) wasInside = true
+            if (!it.isFocused) holding = false
+        }
+        .focusProperties { canFocus = holding }
+        .focusTarget()
 }
 
 /** Cancel and an error-colored [label]. Focus starts on Cancel, so Enter there cancels. */
