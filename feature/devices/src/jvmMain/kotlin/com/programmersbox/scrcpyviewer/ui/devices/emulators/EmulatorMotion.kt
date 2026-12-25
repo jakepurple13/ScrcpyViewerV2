@@ -25,10 +25,12 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import kotlin.math.pow
+import com.programmersbox.scrcpyviewer.ui.common.collapseSpring
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 
 // The Emulators section's motion (spec "Motion" table). Every change takes [motion]; without it (reduced motion) each
-// one is instant or a [EMULATOR_REDUCED_MILLIS] fade, and the spinners still turn.
+// one is instant or a [EMULATOR_REDUCED_MILLIS] fade. The spinners in the state chips still turn; a new emulator's bar stands
+// still, and the version list says that it is loading without a spinner.
 
 /** The chevron turns -90 degrees as the section folds. */
 internal const val FOLD_CHEVRON_MILLIS = 350
@@ -68,10 +70,13 @@ internal const val MENU_ITEM_MILLIS = 200
 /** Wipe data's alpha while disabled. */
 internal const val MENU_ITEM_DISABLED_ALPHA = 0.38f
 
-/** The wipe dialog's scrim fades in over this long. */
+/** A row or a part of a dialog that comes or goes fades over this long while its height follows a spring. */
+internal const val GROW_FADE_MILLIS = 200
+
+/** A dialog's scrim fades in over this long. */
 internal const val WIPE_SCRIM_MILLIS = 300
 
-/** The wipe dialog's card scales from [WIPE_CARD_FROM_SCALE] and rises [WIPE_CARD_RISE] over this long. */
+/** A dialog's card scales from [WIPE_CARD_FROM_SCALE] and rises [WIPE_CARD_RISE] over this long. */
 internal const val WIPE_OPEN_MILLIS = 450
 internal const val WIPE_CARD_FROM_SCALE = 0.88f
 internal val WIPE_CARD_RISE = 14.dp
@@ -154,7 +159,7 @@ internal fun chipEnter(motion: Boolean, risePx: Int): EnterTransition =
 internal fun chipExit(motion: Boolean): ExitTransition =
     if (motion) {
         fadeOut(tween(CONTROLS_OUT_MILLIS, easing = EmphasizedAccelerate)) +
-            shrinkHorizontally(layoutSpring(), shrinkTowards = Alignment.End)
+            shrinkHorizontally(collapseSpring(), shrinkTowards = Alignment.End)
     } else {
         fadeOut(reduced())
     }
@@ -183,7 +188,7 @@ internal fun <S> AnimatedContentTransitionScope<S>.countTransform(motion: Boolea
         fadeIn(reduced()) togetherWith fadeOut(reduced()) using SizeTransform(clip = true) { _, _ -> snap() }
     }
 
-/** Empty or error state ↔ rows: a crossfade while the height changes. */
+/** Empty or error state ↔ rows, or one list of Android versions ↔ another: a crossfade while the height changes. */
 internal fun <S> AnimatedContentTransitionScope<S>.bodyTransform(motion: Boolean): ContentTransform =
     if (motion) {
         fadeIn(tween(BODY_SWAP_MILLIS, easing = EmphasizedDecelerate)) togetherWith
@@ -229,11 +234,28 @@ internal fun menuItemExit(motion: Boolean): ExitTransition =
         fadeOut(reduced())
     }
 
+/** A new emulator's row, or a part of a dialog, coming in: it grows while it fades; reduced motion fades only. */
+internal fun growEnter(motion: Boolean): EnterTransition =
+    if (motion) {
+        expandVertically(layoutSpring(), expandFrom = Alignment.Top) +
+            fadeIn(tween(GROW_FADE_MILLIS, easing = EmphasizedDecelerate))
+    } else {
+        fadeIn(reduced())
+    }
+
+internal fun shrinkExit(motion: Boolean): ExitTransition =
+    if (motion) {
+        shrinkVertically(collapseSpring(), shrinkTowards = Alignment.Top) +
+            fadeOut(tween(GROW_FADE_MILLIS, easing = EmphasizedAccelerate))
+    } else {
+        fadeOut(reduced())
+    }
+
 /** An item's enabled state crossfades over 200 ms (150 ms with reduced motion). */
 internal fun menuItemAlphaSpec(motion: Boolean): FiniteAnimationSpec<Float> =
     if (motion) tween(MENU_ITEM_MILLIS, easing = EmphasizedDecelerate) else reduced()
 
-/** The wipe dialog's scrim: fades in over 300 ms, out over 150 ms; reduced motion 150 ms both ways. */
+/** A dialog's scrim: fades in over 300 ms, out over 150 ms; reduced motion 150 ms both ways. */
 internal fun wipeScrimSpec(motion: Boolean, opening: Boolean): FiniteAnimationSpec<Float> = when {
     !motion -> reduced()
     opening -> tween(WIPE_SCRIM_MILLIS, easing = LinearEasing)

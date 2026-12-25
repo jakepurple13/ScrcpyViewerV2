@@ -610,6 +610,13 @@ class AgentServer(
               Sessions) and answers each step's result.
             - Repro: save_repro saves a repro of a phone's mirror window (screen video, taps, log, requests, a
               screenshot; typed text is always hidden) and answers the file. It needs the phone's mirror window open.
+            - Emulators (no serial, no session; each change has its own switch and asks in Scrcpy Vwr's main window):
+              list_emulators lists the emulators on this computer and how far each is, list_android_versions the Android
+              versions to create one on. create_emulator makes one and can download its version first: follow that with
+              list_emulators. start_emulator starts one with no window: follow it with list_emulators until it is
+              running, then use its serial with the phone tools and start_session. stop_emulator stops one,
+              delete_emulator deletes one with its data. Only the user can accept Google's licenses, install or update
+              the Android Emulator, wipe an emulator, or delete an Android version, all in Scrcpy Vwr.
             - Sessions: the changes below and recording_start need a session on the phone, its mirror window or a
               background session with no window; list_devices shows each phone's session (window, background, or
               none) and the user's sessionMode. Before one of them on a phone with no session: under sessionMode

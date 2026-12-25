@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Folder
@@ -174,6 +175,7 @@ internal val AgentGroup.icon: ImageVector
         AgentGroup.Send -> Icons.AutoMirrored.Outlined.Send
         AgentGroup.Macros -> Icons.Outlined.TouchApp
         AgentGroup.Repro -> Icons.Outlined.History
+        AgentGroup.Emulators -> Icons.Outlined.Devices
     }
 
 /** How long tag, count and row-dim fades take. */
@@ -361,7 +363,7 @@ private fun KindTag(kind: SwitchKind) {
 fun kindLegendText(kind: SwitchKind): String = when (kind) {
     SwitchKind.Reads -> "only looks."
     SwitchKind.PrivateData -> "can show private things."
-    SwitchKind.Changes -> "changes the phone. Each one is Off, Ask or Allow."
+    SwitchKind.Changes -> "changes the phone or your emulators. Each one is Off, Ask or Allow."
 }
 
 /** Under this width a legend line puts its text under its tag. */

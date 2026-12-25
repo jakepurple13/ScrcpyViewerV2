@@ -263,6 +263,126 @@ check('dark mode tile changes the phone', async p => {
   ok(await bg() !== before, 'the screen went dark');
 });
 
+/** Picks an Android version in the New emulator dialog. */
+const version = async (p, name) => {
+  await p.locator('.dlg').getByRole('button', { name: 'Android version' }).click();
+  await p.getByRole('menuitem', { name }).click();
+};
+
+check('emulators can be created and deleted', async p => {
+  const add = p.getByRole('button', { name: 'New emulator' }), dlg = p.locator('.dlg');
+  await add.click();
+  eq(await dlg.getByLabel('Name', { exact: true }).inputValue(), 'Pixel 9 Android 17');
+  await version(p, 'Android 16');
+  eq(await dlg.getByLabel('Name', { exact: true }).inputValue(), 'Pixel 9 Android 16');
+  await dlg.getByRole('radio', { name: 'Tablet' }).click();
+  eq(await dlg.getByLabel('Name', { exact: true }).inputValue(), 'Pixel Tablet Android 16');
+  await dlg.getByLabel('Name', { exact: true }).fill('medium phone');
+  ok(await dlg.getByRole('button', { name: 'Create' }).isDisabled(), 'a taken name turns Create off');
+  await dlg.getByLabel('Name', { exact: true }).fill('Mine');
+  await dlg.getByRole('button', { name: 'Create' }).click();
+  await p.locator('.emu', { hasText: 'Mine' }).waitFor();
+  await p.getByRole('button', { name: 'More for Mine' }).click();
+  await p.getByRole('menuitem', { name: 'Delete emulator…' }).click();
+  // Medium Phone uses the same Android version.
+  eq(await dlg.getByRole('checkbox').count(), 0);
+  await dlg.getByRole('button', { name: 'Delete' }).click();
+  await until(p, () => !document.body.textContent.includes('More for Mine') && ![...document.querySelectorAll('.emu')].some(n => n.textContent.includes('Mine')));
+  await p.getByRole('button', { name: 'More for Pixel Tablet' }).click();
+  await p.getByRole('menuitem', { name: 'Delete emulator…' }).click();
+  await dlg.getByRole('checkbox').click();
+  await dlg.getByText('Frees 11.0 GB').waitFor();
+  await dlg.getByRole('button', { name: 'Delete' }).click();
+  await p.getByText('Deleted Pixel Tablet. Freed 11.0 GB.').waitFor();
+});
+
+check('a new emulator downloads its Android version first', async p => {
+  const add = p.getByRole('button', { name: 'New emulator' }), dlg = p.locator('.dlg').first(), create = dlg.getByRole('button', { name: 'Create' });
+  await add.click();
+  await dlg.getByText('Downloads 2.2 GB from Google first.').waitFor();
+  ok(await create.isDisabled(), 'Create waits for the license');
+  await dlg.getByRole('button', { name: 'Android SDK License' }).click();
+  await p.getByRole('dialog', { name: 'Android SDK License' }).getByRole('button', { name: 'Close' }).click();
+  await until(p, () => document.querySelectorAll('.dlg').length === 1);
+  await dlg.getByRole('checkbox').click();
+  await version(p, 'Android 16');
+  await dlg.getByText('Nothing to download.').waitFor();
+  eq(await dlg.getByRole('checkbox').count(), 0, 'no license for one that is here');
+  await version(p, 'Android 17');
+  ok(await create.isDisabled(), 'the tick is gone');
+  await dlg.getByRole('checkbox').click();
+  await create.click();
+  const row = p.locator('.emu', { hasText: 'Pixel 9 Android 17' });
+  await row.getByText(/Downloading .* of 2\.2 GB/).waitFor();
+  await row.getByRole('button', { name: 'Cancel download' }).click();
+  await p.getByText('Download canceled').waitFor();
+  await until(p, () => ![...document.querySelectorAll('.emu')].some(n => n.textContent.includes('Android 17')));
+  await add.click();
+  eq(await dlg.getByRole('checkbox').count(), 0, 'accepted once');
+  await create.click();
+  await row.getByRole('button', { name: 'Start' }).waitFor({ timeout: 15000 });
+});
+
+check('phones and tablets share a downloaded version, and a deleted one downloads again', async p => {
+  const add = p.getByRole('button', { name: 'New emulator' }), dlg = p.locator('.dlg').first(), create = dlg.getByRole('button', { name: 'Create' });
+  await add.click();
+  await dlg.getByRole('checkbox').click();
+  await create.click();
+  const row = p.locator('.emu', { hasText: 'Pixel 9 Android 17' });
+  await row.getByText(/Downloading/).waitFor();
+  await add.click();
+  await dlg.getByRole('radio', { name: 'Tablet' }).click();
+  await dlg.getByText('Already downloading. Yours is created after it.').waitFor();
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  await row.getByRole('button', { name: 'Start' }).waitFor({ timeout: 15000 });
+  await add.click();
+  await dlg.getByRole('radio', { name: 'Tablet' }).click();
+  await dlg.getByText('Nothing to download.').waitFor();
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  await p.getByRole('button', { name: 'More for Pixel 9 Android 17' }).click();
+  await p.getByRole('menuitem', { name: 'Delete emulator…' }).click();
+  await dlg.getByRole('checkbox').click();
+  await dlg.getByRole('button', { name: 'Delete' }).click();
+  await until(p, () => !document.querySelector('.dlg'));
+  await add.click();
+  await dlg.getByText('Downloads 2.2 GB from Google first.').waitFor();
+});
+
+check('unused Android versions can be reviewed and deleted', async p => {
+  const line = p.locator('.unused'), dlg = p.getByRole('dialog', { name: 'Android versions' });
+  has(await line.innerText(), "2 Android versions aren't used by any emulator. They take 5.7 GB.");
+  await line.getByRole('button', { name: 'Review' }).click();
+  has(await dlg.innerText(), 'Used by Medium Phone');
+  has(await dlg.innerText(), '14.1 GB in all');
+  await dlg.getByRole('button', { name: 'Delete Wear OS 5' }).click();
+  eq(await p.evaluate(() => document.activeElement.textContent), 'Keep');
+  await dlg.getByRole('button', { name: 'Keep' }).click();
+  await dlg.getByRole('button', { name: 'Delete Wear OS 5' }).click();
+  await dlg.getByRole('button', { name: 'Delete', exact: true }).click();
+  await dlg.getByText('Deleting…').waitFor();
+  await p.getByText('Deleted Wear OS 5. Freed 3.1 GB.').waitFor();
+  await dlg.getByRole('button', { name: 'Delete unused, 2.6 GB' }).click();
+  await p.getByText('Deleted Android TV 14. Freed 2.6 GB.').waitFor();
+  ok(await dlg.getByRole('button', { name: 'Delete unused' }).isDisabled(), 'nothing left to delete');
+  await dlg.getByRole('button', { name: 'Close' }).click();
+  await until(p, () => !document.querySelector('.unused') && !document.querySelector('.dlg'));
+  // Deleting an emulator leaves its version unused.
+  await p.getByRole('button', { name: 'More for Pixel Tablet' }).click();
+  await p.getByRole('menuitem', { name: 'Delete emulator…' }).click();
+  await p.locator('.dlg').getByRole('button', { name: 'Delete' }).click();
+  await line.getByText("Android 15 isn't used by any emulator. It takes 4.1 GB.").waitFor();
+});
+
+check('Settings has the agents emulator switches', async p => {
+  const s = await rail(p, 'settings');
+  await s.locator('.set-nav').getByRole('button', { name: 'AI', exact: true }).click(); await wait(350);
+  const page = s.locator('.set-page:not(.leaving)');
+  eq(await page.locator('h3').innerText(), 'EMULATORS');
+  eq(await page.getByRole('switch', { name: 'See emulators' }).getAttribute('aria-checked'), 'true');
+  for (const [name, level] of [['Start and stop emulators', 'Allow'], ['Create emulators', 'Ask'], ['Delete emulators', 'Off']])
+    eq(await page.getByRole('radiogroup', { name }).locator('[aria-checked="true"]').innerText(), level, name);
+});
+
 check('launch from Apps opens on the phone', async p => {
   await mirror(p);
   const s = await sheet(p, 'Apps');

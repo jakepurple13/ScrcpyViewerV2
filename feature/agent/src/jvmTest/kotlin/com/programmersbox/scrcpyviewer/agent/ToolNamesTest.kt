@@ -47,6 +47,7 @@ class ToolNamesTest {
             "logcat_query", "logcat_wait_for", "bugreport_start", "bugreport_status", "bugreport_summary", "ui_tree",
             "list_apps", "app_info", "device_state", "list_actions", "screenshot", "recording_start", "recording_stop",
             "list_databases", "db_query", "list_dir", "pull_file", "check_accessibility", "performance_stats", "save_repro",
+            "list_emulators", "list_android_versions",
         )) {
             assertTrue(tool in text, "instructions name $tool")
         }
@@ -55,6 +56,7 @@ class ToolNamesTest {
         for (tool in listOf(
             "tap", "swipe", "type_text", "press_key", "launch_app", "stop_app", "clear_app_data", "set_permission", "open_link",
             "push_file", "set_device_setting", "run_action", "logcat_clear", "post_notification", "send_broadcast", "start_activity",
+            "create_emulator", "start_emulator", "stop_emulator", "delete_emulator",
         )) {
             assertTrue(Regex("\\b$tool\\b").containsMatchIn(text), "instructions name change tool $tool")
         }

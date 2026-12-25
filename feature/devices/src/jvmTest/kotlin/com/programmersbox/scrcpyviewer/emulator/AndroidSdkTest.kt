@@ -66,10 +66,22 @@ class AndroidSdkTest {
     @Test
     fun `nothing found reports the default path`() {
         val home = tmp.resolve("empty-home")
-        assertEquals(SdkLookup.NotFound("~/Library/Android/sdk"), findSdk(null, env(), home, OpenPlatform.Mac))
-        assertEquals(SdkLookup.NotFound("~/Android/Sdk"), findSdk(null, env(), home, OpenPlatform.Linux))
         assertEquals(
-            SdkLookup.NotFound("%LOCALAPPDATA%\\Android\\Sdk"),
+            SdkLookup.NotFound("~/Library/Android/sdk", home.resolve("Library").resolve("Android").resolve("sdk")),
+            findSdk(null, env(), home, OpenPlatform.Mac),
+        )
+        assertEquals(
+            SdkLookup.NotFound("~/Android/Sdk", home.resolve("Android").resolve("Sdk")),
+            findSdk(null, env(), home, OpenPlatform.Linux),
+        )
+        val local = tmp.resolve("no-local")
+        assertEquals(
+            SdkLookup.NotFound("%LOCALAPPDATA%\\Android\\Sdk", local.resolve("Android").resolve("Sdk")),
+            findSdk(null, env("LOCALAPPDATA" to local.toString()), home, OpenPlatform.Windows),
+        )
+        // Without LOCALAPPDATA there is nowhere to install.
+        assertEquals(
+            SdkLookup.NotFound("%LOCALAPPDATA%\\Android\\Sdk", null),
             findSdk(null, env(), home, OpenPlatform.Windows),
         )
     }
@@ -103,5 +115,66 @@ class AndroidSdkTest {
         val user = tmp.resolve("user")
         assertEquals(user.resolve("avd"), avdHome(env("ANDROID_USER_HOME" to user.toString()), home))
         assertEquals(home.resolve(".android").resolve("avd"), avdHome(env(), home))
+    }
+
+    @Test
+    fun `the avd home is where the emulator looks when older variables are set`() {
+        val home = tmp.resolve("userhome")
+        val standard = home.resolve(".android").resolve("avd")
+        val prefs = tmp.resolve("prefs")
+        val sdkHome = tmp.resolve("sdk-home")
+        val inPrefs = prefs.resolve(".android").resolve("avd")
+        val inSdkHome = sdkHome.resolve(".android").resolve("avd")
+        val both = arrayOf("ANDROID_PREFS_ROOT" to "$prefs", "ANDROID_SDK_HOME" to "$sdkHome")
+        // While no folder is there, the first one named.
+        assertEquals(inPrefs, avdHome(env(*both), home))
+        assertEquals(inSdkHome, avdHome(env("ANDROID_SDK_HOME" to "$sdkHome"), home))
+        // Otherwise the first that is there, the standard one last.
+        Files.createDirectories(standard)
+        assertEquals(standard, avdHome(env(*both), home))
+        Files.createDirectories(inSdkHome)
+        assertEquals(inSdkHome, avdHome(env(*both), home))
+        Files.createDirectories(inPrefs)
+        assertEquals(inPrefs, avdHome(env(*both), home))
+        // The emulator also takes one without ".android" in between, and that one first.
+        val direct = Files.createDirectories(prefs.resolve("avd"))
+        assertEquals(direct, avdHome(env(*both), home))
+        // It doesn't know ANDROID_USER_HOME, and ANDROID_AVD_HOME goes before all of them.
+        val user = tmp.resolve("user")
+        assertEquals(direct, avdHome(env(*both, "ANDROID_USER_HOME" to "$user"), home))
+        assertEquals(tmp.resolve("avds"), avdHome(env(*both, "ANDROID_AVD_HOME" to "${tmp.resolve("avds")}"), home))
+        assertEquals(user.resolve("avd"), avdHome(env("ANDROID_USER_HOME" to "$user"), home))
+    }
+
+    @Test
+    fun `avd homes are all that a variable names and the standard one, the app's own first`() {
+        val home = tmp.resolve("userhome")
+        val names = listOf(
+            "ANDROID_AVD_HOME", "ANDROID_PREFS_ROOT", "ANDROID_SDK_HOME", "ANDROID_USER_HOME", "ANDROID_EMULATOR_HOME", "HOME", "USER_HOME",
+            "XDG_CONFIG_HOME",
+        )
+        val homes = avdHomes(env(*names.map { it to "${tmp.resolve(it)}" }.toTypedArray()), home)
+        fun dot(name: String) = tmp.resolve(name).resolve(".android").resolve("avd")
+        assertEquals(tmp.resolve("ANDROID_AVD_HOME"), homes.first())
+        assertEquals(
+            setOf(
+                tmp.resolve("ANDROID_AVD_HOME"),
+                tmp.resolve("ANDROID_PREFS_ROOT").resolve("avd"), dot("ANDROID_PREFS_ROOT"),
+                tmp.resolve("ANDROID_SDK_HOME").resolve("avd"), dot("ANDROID_SDK_HOME"),
+                tmp.resolve("ANDROID_USER_HOME").resolve("avd"), tmp.resolve("ANDROID_EMULATOR_HOME").resolve("avd"),
+                dot("HOME"), dot("USER_HOME"), dot("XDG_CONFIG_HOME"), home.resolve(".android").resolve("avd"),
+            ),
+            homes.toSet(),
+        )
+        assertEquals(homes.distinct(), homes)
+        assertEquals(listOf(home.resolve(".android").resolve("avd")), avdHomes(env("ANDROID_USER_HOME" to " "), home))
+    }
+
+    @Test
+    fun `the SDK in a folder is there once its emulator is`() {
+        val root = sdk("later", withEmulator = false)
+        assertNull(sdkIn(root, OpenPlatform.Mac))
+        sdk("later")
+        assertEquals(AndroidSdk(root, root.resolve("emulator").resolve("emulator"), null), sdkIn(root, OpenPlatform.Mac))
     }
 }

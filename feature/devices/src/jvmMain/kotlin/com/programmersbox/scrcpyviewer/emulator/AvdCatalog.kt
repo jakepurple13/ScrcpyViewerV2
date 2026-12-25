@@ -19,6 +19,11 @@ data class Avd(
     val androidVersion: String?,
     val kind: AvdKind,
     val dir: Path,
+    val ini: Path = dir.resolveSibling("$id.ini"),
+    /** [api] with its minor level or extension: "36.1". */
+    val apiLabel: String? = api?.toString(),
+    /** `image.sysdir.1` with forward slashes and one trailing slash. */
+    val sysdir: String? = null,
 )
 
 /** `key=value` or `key = value` lines; blank lines and `#` comments are ignored; the value keeps any later `=`. */
@@ -33,7 +38,7 @@ internal fun parseIni(text: String): Map<String, String> = buildMap {
 }
 
 private val versions = mapOf(
-    36 to "16", 35 to "15", 34 to "14", 33 to "13", 32 to "12L", 31 to "12", 30 to "11", 29 to "10",
+    37 to "17", 36 to "16", 35 to "15", 34 to "14", 33 to "13", 32 to "12L", 31 to "12", 30 to "11", 29 to "10",
     28 to "9", 27 to "8.1", 26 to "8.0", 25 to "7.1", 24 to "7.0", 23 to "6.0", 22 to "5.1", 21 to "5.0",
 )
 
@@ -43,7 +48,10 @@ internal fun avdKind(config: Map<String, String>): AvdKind {
     val tag = config["tag.id"].orEmpty().lowercase()
     if ("wear" in tag) return AvdKind.Watch
     if ("tv" in tag) return AvdKind.Tv
-    if ("tablet" in config["hw.device.name"].orEmpty().lowercase()) return AvdKind.Tablet
+    val device = config["hw.device.name"].orEmpty().lowercase()
+    if ("tablet" in device) return AvdKind.Tablet
+    // Unfolded, a foldable is as wide as a tablet.
+    if ("fold" in device) return AvdKind.Phone
     val w = config["hw.lcd.width"]?.toIntOrNull()
     val h = config["hw.lcd.height"]?.toIntOrNull()
     val density = config["hw.lcd.density"]?.toIntOrNull()
@@ -55,14 +63,32 @@ internal fun avdKind(config: Map<String, String>): AvdKind {
 
 private val apiRegex = Regex("""android-(\d+)""")
 
-/** The API level comes from `image.sysdir.1`; the outer ini's `target=` reads `android-0` for 36.1 images. */
-private fun apiOf(config: Map<String, String>): Int? =
-    apiRegex.find(config["image.sysdir.1"].orEmpty())?.groupValues?.get(1)?.toIntOrNull()
+/** Windows configs use backslashes. */
+private fun sysdirOf(config: Map<String, String>): String? =
+    config["image.sysdir.1"]?.replace('\\', '/')?.trimEnd('/')?.takeIf { it.isNotEmpty() }?.let { "$it/" }
 
-/** The AVDs of [avdHome], sorted by name (case-insensitive). An `.ini` whose `.avd` folder is gone is skipped. */
-internal fun readAvds(avdHome: Path): List<Avd> {
+/** The API level comes from `image.sysdir.1`; the outer ini's `target=` reads `android-0` for 36.1 images. */
+private fun apiOf(sysdir: String?): Int? = apiRegex.find(sysdir.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
+
+/** Falls back to the major level for a folder that isn't a release (a beta). */
+private fun apiLabelOf(sysdir: String?): String? =
+    sysdir?.split('/')?.firstNotNullOfOrNull(::parseApiFolder)?.label ?: apiOf(sysdir)?.toString()
+
+/** By name, ignoring case. */
+internal val avdOrder: Comparator<Avd> = byName({ it.name }, { it.id })
+
+/** By name ignoring case, then by id: [avdOrder] for anything that is shown with them. */
+internal fun <T> byName(name: (T) -> String, id: (T) -> String): Comparator<T> =
+    compareBy(String.CASE_INSENSITIVE_ORDER, name).thenBy(id)
+
+/** The AVDs of [avdHome], in [avdOrder]. An `.ini` whose `.avd` folder is gone is skipped. */
+internal fun readAvds(avdHome: Path): List<Avd> = readAvdsOrNull(avdHome).orEmpty()
+
+/** [readAvds], or null when [avdHome] is there but can't be read, which doesn't say that there are none. */
+internal fun readAvdsOrNull(avdHome: Path): List<Avd>? {
+    if (Files.notExists(avdHome)) return emptyList()
     val inis = runCatching { Files.list(avdHome).use { s -> s.filter { it.extension == "ini" }.toList() } }
-        .getOrDefault(emptyList())
+        .getOrNull() ?: return null
     return inis.mapNotNull { ini ->
         runCatching {
             val id = ini.nameWithoutExtension
@@ -76,7 +102,8 @@ internal fun readAvds(avdHome: Path): List<Avd> {
             } else {
                 emptyMap()
             }
-            val api = apiOf(config)
+            val sysdir = sysdirOf(config)
+            val api = apiOf(sysdir)
             Avd(
                 id = id,
                 name = config["avd.ini.displayname"]?.takeIf { it.isNotBlank() } ?: id,
@@ -84,9 +111,12 @@ internal fun readAvds(avdHome: Path): List<Avd> {
                 androidVersion = api?.let(::androidVersion),
                 kind = avdKind(config),
                 dir = dir,
+                ini = ini,
+                apiLabel = apiLabelOf(sysdir),
+                sysdir = sysdir,
             )
         }.getOrNull()
-    }.sortedWith(compareBy<Avd, String>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.id })
+    }.sortedWith(avdOrder)
 }
 
 /**
@@ -148,7 +178,7 @@ internal fun avdFingerprint(dir: Path): List<Long>? = runCatching {
 }.getOrNull()
 
 /** "8.2 GB" or "512.0 MB": one decimal, binary units. */
-internal fun formatSize(bytes: Long): String {
+fun formatSize(bytes: Long): String {
     val gb = 1024.0 * 1024 * 1024
     return if (bytes >= gb) String.format(Locale.ROOT, "%.1f GB", bytes / gb)
     else String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024))

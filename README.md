@@ -40,8 +40,21 @@ so you do not need to install scrcpy, adb or FFmpeg.
 - **Emulators.** A collapsible Emulators section under the connected devices lists your Android Virtual Devices with
   their API level and size. **Start** boots one with no emulator window of its own, so Scrcpy Vwr is its window, and
   shows each boot stage. **Stop** works on any running emulator, including ones started elsewhere. The ⋮ menu has Cold
-  boot, Mirror when ready, Show emulator window, Show in Finder (Show in folder on Windows and Linux) and Wipe data.
-  The app finds the Android SDK through `ANDROID_HOME`, `ANDROID_SDK_ROOT` or a folder you choose.
+  boot, Mirror when ready, Show emulator window, Show in Finder (Show in folder on Windows and Linux), Wipe data and
+  Delete emulator. **New** creates a phone, tablet, watch or TV emulator without opening Android Studio, from an Android
+  version already on your computer or one to download. The list of versions and the download come from Google
+  (`dl.google.com`). A version is only downloaded when you press **Create**, after you accept its license; its row then
+  shows the progress and can be canceled. Deleting an emulator can also remove an Android version no other emulator uses.
+  While no emulator uses an Android version, a line under the list says how much space it takes. Its **Review** button
+  opens **Android versions**: every installed version with its size and the emulators that use it. An unused one can be
+  deleted there with its bin button, or all unused ones with **Delete N unused**. The line goes when none is left.
+  To tell what is used, the app looks for emulators in the standard folder and in the folders that Android's environment
+  variables name, such as `ANDROID_AVD_HOME` and `ANDROID_USER_HOME`.
+  Nothing has to be installed first. An Android SDK that is already on your computer is used: the app finds it through
+  `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the standard folder or a folder you choose. Without one, or when it lacks the
+  Android Emulator, **Create** or **Start** offers to download what is missing into it, or into the standard folder, where
+  Android Studio finds it too. On Windows the app also helps to turn on Windows Hypervisor Platform, which emulators need;
+  Google has no emulator for Windows and Linux on ARM.
 
 ### Options and presets
 - **Every scrcpy 5.2 option** as a checkbox. Options that take a value add a text field or dropdown.
@@ -303,8 +316,9 @@ the running app.
     time a tool wants to change something, the mirror window (or a notification, for a background session) asks you;
     **Allow** lasts until you close the window or press Stop, **Always allow** also sets that tool to Allow, and
     **Don't allow** keeps it from asking again for a minute. **Allow**: no question.
-    New installs start with every change tool at Allow, except **Open, stop and reset apps** (Ask), **Watch every
-    app** (Off) and **Offline for the whole phone** (Off). An install from before keeps its settings: tools that were on take its old Ask me or Allow.
+    New installs start with every change tool at Allow, except **Open, stop and reset apps**, **Send broadcasts**,
+    **Save repros** and **Create emulators** (Ask), and **Watch every app**, **Offline for the whole phone** and
+    **Delete emulators** (Off). An install from before keeps its settings: tools that were on take its old Ask me or Allow.
     **All ask** and **All allow** on the Overview tab set every tool that isn't Off at once, with Undo.
   - **Watch every app (All apps)** (Off by default): lets an agent switch the capture to the whole phone. At Ask
     you confirm it. An agent that has no control yet and asks for All apps gets one prompt, not two: allowing it
@@ -329,6 +343,16 @@ the running app.
   - **Save repros** (Ask by default): `save_repro` saves a repro of a phone's mirror window, with the sources that
     are on in Settings › Repro (never a bug report), and answers the file and its parts. Typed text is always left
     out for agents. It needs the phone's mirror window open.
+  - **Emulators** (Settings › AI › Phone): `list_emulators` and `list_android_versions` (**See emulators**, on by
+    default), `start_emulator` and `stop_emulator` (**Start and stop emulators**, Allow by default),
+    `create_emulator` (**Create emulators**, Ask by default) and `delete_emulator` (**Delete emulators**, Off by
+    default, and asked every time, also on Allow). A stopped emulator has no mirror window, so these questions show in
+    the main window, with **Don't allow** and **Allow** (**Delete** for a delete). While another app is in front, a
+    system notification asks too; a delete can only be allowed in the window. Create asks for each new emulator and
+    says what it downloads. Allow for start or stop holds for both until the agent disconnects. Esc or a click outside
+    refuses once, **Don't allow** refuses for a minute, and no answer in 60 seconds refuses. An agent can't accept
+    Google's licenses (create an emulator with that version in Scrcpy Vwr once), install or update the Android
+    Emulator, wipe an emulator's data or delete an Android version.
 
   Letting go is always allowed, even with control Off or right after you pressed Don't allow: an agent can always
   stop, drop apps from its list or switch back to Picked apps, and **Take back** always works.

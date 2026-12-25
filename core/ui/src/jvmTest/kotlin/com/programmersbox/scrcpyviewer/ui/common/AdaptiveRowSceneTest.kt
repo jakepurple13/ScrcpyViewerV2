@@ -187,6 +187,29 @@ class AdaptiveRowSceneTest {
     }
 
     @Test
+    fun `a control that fills the row keeps its end at the row's end in every frame`() = onEdt {
+        for (reduceMotion in listOf(false, true)) {
+            val probe = Probe()
+            var width by mutableIntStateOf(600)
+            val content: @Composable () -> Unit = {
+                CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+                    Box(Modifier.width(width.dp)) { TestRow(probe, fillControlWhenStacked = true) }
+                }
+            }
+            withScene(600, content) { scene ->
+                scene.frames(30)
+                for (w in listOf(400, 600)) {
+                    width = w
+                    repeat(60) {
+                        scene.frame()
+                        assertEquals(w.toFloat(), probe.controlOffset.x + probe.controlSize.width, 1f, "at $w, frame $it")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `unbounded width stays inline without probing the control`() = onEdt {
         val probe = Probe()
         val content: @Composable () -> Unit = {

@@ -13,8 +13,11 @@ sealed interface SdkLookup {
     /** The SDK folder exists but holds no emulator binary. */
     data class NoEmulator(val root: Path) : SdkLookup
 
-    /** No candidate folder exists; [defaultPath] is the platform default, as shown to the user. */
-    data class NotFound(val defaultPath: String) : SdkLookup
+    /**
+     * No candidate folder exists; [defaultPath] is the platform default, as shown to the user. [root] is that folder, which
+     * an install would make: null only on Windows without `LOCALAPPDATA`.
+     */
+    data class NotFound(val defaultPath: String, val root: Path? = null) : SdkLookup
 }
 
 private fun defaultDisplay(os: OpenPlatform) = when (os) {
@@ -43,10 +46,15 @@ internal fun findSdk(override: String?, env: (String) -> String?, home: Path, os
         env("ANDROID_SDK_ROOT")?.let(::asPath),
         defaultSdk(env, home, os),
     )
-    val root = candidates.firstOrNull { Files.isDirectory(it) } ?: return SdkLookup.NotFound(defaultDisplay(os))
+    val root = candidates.firstOrNull { Files.isDirectory(it) }
+        ?: return SdkLookup.NotFound(defaultDisplay(os), defaultSdk(env, home, os))
+    return sdkIn(root, os)?.let { SdkLookup.Found(it) } ?: SdkLookup.NoEmulator(root)
+}
+
+/** The SDK in [root], or null when it holds no emulator binary. */
+internal fun sdkIn(root: Path, os: OpenPlatform): AndroidSdk? {
     val binary = root.resolve("emulator").resolve(if (os == OpenPlatform.Windows) "emulator.exe" else "emulator")
-    if (!Files.isRegularFile(binary)) return SdkLookup.NoEmulator(root)
-    return SdkLookup.Found(AndroidSdk(root, binary, emulatorVersion(root)))
+    return if (Files.isRegularFile(binary)) AndroidSdk(root, binary, emulatorVersion(root)) else null
 }
 
 /** `Pkg.Revision` from `<sdk>/emulator/source.properties`; no process is run. */
@@ -57,9 +65,32 @@ private fun emulatorVersion(root: Path): String? = runCatching {
         }?.takeIf { it.isNotEmpty() }
 }.getOrNull()
 
-/** `ANDROID_AVD_HOME`, else `$ANDROID_USER_HOME/avd`, else `~/.android/avd`. */
-internal fun avdHome(env: (String) -> String?, home: Path): Path {
-    env("ANDROID_AVD_HOME")?.let(::asPath)?.let { return it }
-    env("ANDROID_USER_HOME")?.let(::asPath)?.let { return it.resolve("avd") }
-    return home.resolve(".android").resolve("avd")
+/** Where the app creates and lists emulators: the first of [avdHomes]. */
+internal fun avdHome(env: (String) -> String?, home: Path): Path = avdHomes(env, home).first()
+
+/**
+ * Every folder that the user's emulators can be in, the app's own first. That is `ANDROID_AVD_HOME`, or else the one the
+ * emulator takes: the first that is there of `avd` and `.android/avd` in `ANDROID_PREFS_ROOT`, then in `ANDROID_SDK_HOME`,
+ * then `~/.android/avd`, or while none is there the first `.android/avd` named. The emulator doesn't know
+ * `$ANDROID_USER_HOME/avd`, so that only goes before `~/.android/avd`.
+ *
+ * The others are where Android Studio, Gradle or an emulator started elsewhere can have some, whatever comes first for them.
+ */
+internal fun avdHomes(env: (String) -> String?, home: Path): List<Path> {
+    fun named(variable: String): Path? = env(variable)?.let(::asPath)
+    fun inDotAndroid(folder: Path): Path = folder.resolve(".android").resolve("avd")
+    val avdHome = named("ANDROID_AVD_HOME")
+    val roots = listOfNotNull(named("ANDROID_PREFS_ROOT"), named("ANDROID_SDK_HOME"))
+    val inRoots = roots.flatMap { listOf(it.resolve("avd"), inDotAndroid(it)) }
+    val userHome = named("ANDROID_USER_HOME")?.resolve("avd")
+    val standard = inDotAndroid(home)
+    val own = avdHome
+        ?: inRoots.firstOrNull { Files.isDirectory(it) }
+        ?: userHome
+        ?: standard.takeIf { Files.isDirectory(it) }
+        ?: roots.firstOrNull()?.let(::inDotAndroid)
+        ?: standard
+    val others = listOfNotNull(userHome, standard, named("ANDROID_EMULATOR_HOME")?.resolve("avd")) +
+        listOf("HOME", "USER_HOME", "XDG_CONFIG_HOME").mapNotNull(::named).map(::inDotAndroid)
+    return (listOf(own) + inRoots + others).distinct()
 }

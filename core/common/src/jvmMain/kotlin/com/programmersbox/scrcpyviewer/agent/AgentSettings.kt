@@ -74,7 +74,14 @@ data class AgentSettings(
         if (changeLevels.isNotEmpty()) return copy(changeMode = null)
         val mode = if (changeMode == ChangeMode.Allow) ChangeLevel.Allow else ChangeLevel.Ask
         val changes = AgentSwitch.entries.filter { it.kind == SwitchKind.Changes }
-        val levels = changes.associate { s -> s.id to if (switches[s.id] ?: s.default) mode else ChangeLevel.Off }
+        val levels = changes.associate { s ->
+            s.id to when {
+                !(switches[s.id] ?: s.default) -> ChangeLevel.Off
+                // Newer than the old mode: its Allow was never about downloading an Android version.
+                s == AgentSwitch.EmulatorsCreate -> ChangeLevel.Ask
+                else -> mode
+            }
+        }
         return copy(switches = switches - changes.map { it.id }.toSet(), changeLevels = levels, newToolLevel = mode, changeMode = null)
     }
 

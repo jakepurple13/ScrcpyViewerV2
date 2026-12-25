@@ -26,6 +26,7 @@ import com.programmersbox.scrcpyviewer.emulator.AndroidSdk
 import com.programmersbox.scrcpyviewer.emulator.Avd
 import com.programmersbox.scrcpyviewer.emulator.AvdKind
 import com.programmersbox.scrcpyviewer.emulator.AvdState
+import com.programmersbox.scrcpyviewer.emulator.InstallFolder
 import com.programmersbox.scrcpyviewer.emulator.SdkLookup
 import com.programmersbox.scrcpyviewer.options.OptionCatalog
 import com.programmersbox.scrcpyviewer.options.OptionValues
@@ -62,6 +63,7 @@ class EmulatorRowNarrowTest {
 
     private val avds = EmulatorsUiState(
         sdk = sdk,
+        installFolder = InstallFolder.Ready(root),
         rows = listOf(
             row(avd("Pixel_9_API_36", "Pixel 9"), AvdState.Running("emulator-5554")),
             row(avd("Pixel_Tablet_API_35", "Pixel Tablet")),
@@ -112,7 +114,7 @@ class EmulatorRowNarrowTest {
                             DevicesContent(
                                 devices, onSelect = {}, onOpen = {}, onQuery = {}, onGroup = {}, onToggle = { _, _ -> }, onValue = { _, _ -> },
                                 onSave = {}, onSaveAsNew = {}, onMirror = {}, panes = panes, motion = true,
-                                emulators = emulators,
+                                emulators = { emulators },
                                 onEmulator = { if (it is EmulatorEvent.SetExpanded) emulators = emulators.copy(expanded = it.expanded) },
                                 emulatorNow = { 10_000 },
                             )
@@ -172,6 +174,43 @@ class EmulatorRowNarrowTest {
             assertTrue(glide.count { it > before && it < after - 1f } >= 4, "Stop moves over several frames: $glide")
         } finally {
             driver.scene.close()
+        }
+    }
+
+    @Test
+    fun `New, its dialog and the delete dialog fit every window width`() = onEdt {
+        for (window in listOf(360, 520, 700, 1000)) {
+            val image = testImage(36)
+            val state = avds.copy(
+                rows = listOf(row(avd("Pixel_9", "Pixel 9"))), expanded = true, offers = listOf(image), deletableImages = mapOf("Pixel_9" to image),
+            )
+            val driver = SceneDriver(ImageComposeScene(window, 800, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    // The list pane of a wide window is no wider than this.
+                    Surface { Box(Modifier.width(minOf(window - 61, 460).dp)) { EmulatorSection(state, {}, {}, motion = false, now = { 10_000 }) } }
+                }
+            })
+            fun SceneDriver.assertInside(vararg labels: String) = labels.forEach {
+                val at = need(it).boundsInRoot
+                assertTrue(at.width > 0 && at.height > 0 && at.left >= 0 && at.right <= window, "$it at $at in $window")
+            }
+            try {
+                driver.frames(20)
+                driver.assertInside("New emulator", "Collapse")
+                driver.click("New emulator")
+                driver.frames(20)
+                driver.assertInside("Create", "Cancel", "Device", "Phone", "TV")
+                driver.click("Cancel")
+                driver.frames(20)
+                driver.click("More")
+                driver.frames(20)
+                driver.assertInside("Delete emulator…")
+                driver.click("Delete emulator…")
+                driver.frames(20)
+                driver.assertInside("Cancel", "Delete", "Also delete Android 16")
+            } finally {
+                driver.scene.close()
+            }
         }
     }
 

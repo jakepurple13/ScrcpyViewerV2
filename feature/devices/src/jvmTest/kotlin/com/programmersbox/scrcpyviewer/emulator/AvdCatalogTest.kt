@@ -1,6 +1,9 @@
 package com.programmersbox.scrcpyviewer.emulator
 
+import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
+import com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorRow
+import com.programmersbox.scrcpyviewer.ui.devices.emulators.subtitle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -51,9 +54,39 @@ class AvdCatalogTest {
     }
 
     @Test
+    fun `an avd keeps its minor api level`() {
+        avd("Pixel_9", "image.sysdir.1=system-images/android-36.1/google_apis/arm64-v8a/\n")
+        val avd = readAvds(home).single()
+        assertEquals(36, avd.api)
+        assertEquals("36.1", avd.apiLabel)
+        val row = EmulatorRow(avd, AvdState.Stopped, null, EmulatorPrefs())
+        assertTrue(subtitle(row).text.startsWith("API 36.1 · Android 16"), subtitle(row).text)
+    }
+
+    @Test
+    fun `an avd remembers its ini and image folder`() {
+        avd("Win", "image.sysdir.1=system-images\\android-34\\google_apis\\x86_64\n")
+        avd("Beta", "image.sysdir.1=system-images/android-38.0-beta2/google_apis/x86_64//\n")
+        avd("None", "")
+        val byId = readAvds(home).associateBy { it.id }
+        assertEquals(home.resolve("Win.ini"), byId.getValue("Win").ini)
+        assertEquals("system-images/android-34/google_apis/x86_64/", byId.getValue("Win").sysdir)
+        assertEquals("34", byId.getValue("Win").apiLabel)
+        assertEquals("system-images/android-38.0-beta2/google_apis/x86_64/", byId.getValue("Beta").sysdir)
+        assertEquals("38", byId.getValue("Beta").apiLabel)
+        assertNull(byId.getValue("None").sysdir)
+        assertNull(byId.getValue("None").apiLabel)
+    }
+
+    @Test
+    fun `android 17 has a name`() {
+        assertEquals("17", androidVersion(37))
+    }
+
+    @Test
     fun `version table`() {
         val expected = mapOf(
-            36 to "16", 35 to "15", 34 to "14", 33 to "13", 32 to "12L", 31 to "12", 30 to "11", 29 to "10",
+            37 to "17", 36 to "16", 35 to "15", 34 to "14", 33 to "13", 32 to "12L", 31 to "12", 30 to "11", 29 to "10",
             28 to "9", 27 to "8.1", 26 to "8.0", 25 to "7.1", 24 to "7.0", 23 to "6.0", 22 to "5.1", 21 to "5.0",
         )
         expected.forEach { (api, v) -> assertEquals(v, androidVersion(api), "api $api") }

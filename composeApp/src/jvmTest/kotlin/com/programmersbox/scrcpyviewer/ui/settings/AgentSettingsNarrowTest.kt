@@ -278,7 +278,7 @@ class AgentSettingsNarrowTest {
                 assertTrue(tags.size >= 7, "$where: every Changes switch has its tag, got ${tags.size}")
                 for (t in tags) assertTrue(t.displayed(content), "$where: tag $tag inside the window")
             }
-            for (line in listOf("only looks.", "can show private things.", "changes the phone. Each one is Off, Ask or Allow.")) {
+            for (line in listOf("only looks.", "can show private things.", "changes the phone or your emulators. Each one is Off, Ask or Allow.")) {
                 val n = assertNotNull(nodes().firstOrNull { line in it.texts() }, "$where: legend line $line")
                 assertTrue(n.displayed(content), "$where: legend line $line inside the window")
             }

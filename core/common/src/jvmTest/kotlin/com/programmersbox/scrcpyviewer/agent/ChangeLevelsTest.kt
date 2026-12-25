@@ -119,4 +119,37 @@ class ChangeLevelsTest {
         )
         assertEquals("send a broadcast to", AgentSwitch.SendBroadcasts.promptPhrase)
     }
+
+    private val emulators = listOf(AgentSwitch.EmulatorsRun, AgentSwitch.EmulatorsCreate, AgentSwitch.EmulatorsDelete)
+
+    @Test
+    fun emulatorDefaults() {
+        fun at(l: ChangeLevel) = emulators.map(AgentSettings(newToolLevel = l)::level)
+        assertEquals(listOf(ChangeLevel.Allow, ChangeLevel.Ask, ChangeLevel.Off), at(ChangeLevel.Allow))
+        assertEquals(listOf(ChangeLevel.Ask, ChangeLevel.Ask, ChangeLevel.Off), at(ChangeLevel.Ask))
+        assertEquals(listOf(ChangeLevel.Off, ChangeLevel.Off, ChangeLevel.Off), at(ChangeLevel.Off))
+        assertTrue(AgentSettings().isOn(AgentSwitch.EmulatorsList))
+    }
+
+    @Test
+    fun `an old file's Allow never lets an agent create or delete emulators unasked`() {
+        val a = AgentSettings(enabled = true, changeMode = ChangeMode.Allow).normalized()
+        assertEquals(listOf(ChangeLevel.Allow, ChangeLevel.Ask, ChangeLevel.Off), emulators.map(a::level))
+        val off = AgentSettings(enabled = true, control = AgentControl.Off).normalized()
+        assertEquals(List(3) { ChangeLevel.Off }, emulators.map(off::level))
+    }
+
+    @Test
+    fun emulatorGroup() {
+        assertEquals(AgentTab.Phone, AgentGroup.Emulators.tab)
+        assertEquals(
+            listOf("emulators_list", "emulators_run", "emulators_create", "emulators_delete"),
+            AgentSwitch.entries.filter { it.group == AgentGroup.Emulators }.map { it.id },
+        )
+        assertEquals(SwitchKind.Reads, AgentSwitch.EmulatorsList.kind)
+        val all = AgentSettings().withAllChanges(ChangeLevel.Allow)
+        assertEquals(listOf(ChangeLevel.Allow, ChangeLevel.Allow, ChangeLevel.Off), emulators.map(all::level), "All allow leaves Off alone")
+        val group = AgentSettings().withGroup(AgentGroup.Emulators, false).withGroup(AgentGroup.Emulators, true)
+        assertEquals(listOf(ChangeLevel.Allow, ChangeLevel.Ask, ChangeLevel.Ask), emulators.map(group::level))
+    }
 }

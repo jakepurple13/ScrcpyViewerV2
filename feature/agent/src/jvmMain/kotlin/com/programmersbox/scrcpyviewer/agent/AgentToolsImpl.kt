@@ -17,6 +17,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
 import com.programmersbox.scrcpyviewer.agent.tools.databaseTools
 import com.programmersbox.scrcpyviewer.agent.tools.deviceSettingTools
 import com.programmersbox.scrcpyviewer.agent.tools.deviceTools
+import com.programmersbox.scrcpyviewer.agent.tools.emulatorTools
 import com.programmersbox.scrcpyviewer.agent.tools.fileTools
 import com.programmersbox.scrcpyviewer.agent.tools.inputTools
 import com.programmersbox.scrcpyviewer.agent.tools.logTools
@@ -191,6 +192,7 @@ class AgentToolsImpl(
         actionRunTools(reg)
         macroTools(reg)
         reproTools(reg)
+        emulatorTools(reg)
         reg.controlTools()
         conditionTools(reg)
         reg.clearAndSaveTools()
@@ -318,6 +320,22 @@ class AgentToolsImpl(
                 // The user may have turned the switch off while the prompt waited, then pressed Allow.
                 Gate.Allowed -> if (settings().isOn(switch)) Gated.Go(phone) else Gated.Stop(Reply.Refused(switchOff(switch)))
                 is Gate.Refused -> Gated.Stop(Reply.Refused(sessionRefusal(switch, phone, g.message)))
+            }
+        }
+
+        /**
+         * [change] for one with no phone (an emulator): null to go ahead, else the refusal. Asks [question] in the main
+         * window, as [PermissionGate.allowAppChange] does with [remember] and [always].
+         */
+        suspend fun changeApp(switch: AgentSwitch, question: AppQuestion, remember: Boolean = false, always: Boolean = false): Reply? {
+            val g = gate.allowAppChange(tool, switch, question, remember, always)
+            if (g is Gate.Refused) return Reply.Refused(g.message)
+            // The user may have turned the switch or all access off just after they pressed Allow.
+            val now = settings()
+            return when {
+                !now.enabled -> Reply.Refused(PermissionGate.RELEASED)
+                !now.isOn(switch) -> Reply.Refused(switchOff(switch))
+                else -> null
             }
         }
 
@@ -869,6 +887,12 @@ class AgentToolsImpl(
             "list_macros" to "listed macros",
             "play_macro" to "played a macro",
             "save_repro" to "saved a repro",
+            "list_emulators" to "listed emulators",
+            "list_android_versions" to "listed Android versions",
+            "create_emulator" to "created an emulator",
+            "start_emulator" to "started an emulator",
+            "stop_emulator" to "stopped an emulator",
+            "delete_emulator" to "deleted an emulator",
             "logcat_clear" to "cleared logcat",
             "start_session" to "started a session",
             "stop_session" to "ended its session",
@@ -900,6 +924,7 @@ class AgentToolsImpl(
             "post_notification", "send_broadcast", "start_activity",
             "push_file", "set_device_setting", "run_action", "logcat_clear", "list_macros", "play_macro", "save_repro",
             "start_session", "stop_session",
+            "list_emulators", "list_android_versions", "create_emulator", "start_emulator", "stop_emulator", "delete_emulator",
         )
 
         const val SETTLE_MS = 5_000L

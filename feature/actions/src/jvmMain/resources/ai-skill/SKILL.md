@@ -230,7 +230,8 @@ display), `list_actions` (the user's quick actions), `list_macros` (the user's r
 `check_accessibility` and `performance_stats` (accessibility issues on screen, and how smoothly the app in front
 runs), `recording_start` and
 `recording_stop` (a screen recording), `list_databases` and `db_query` (read-only SELECT on an app's SQLite
-database), and `list_dir` and `pull_file` (browse folders and copy a file to Downloads/Scrcpy Vwr/agent), and `save_repro` (a repro of the mirror window: screen video, taps, log and requests). Use these instead of `adb` while Scrcpy Vwr is connected:
+database), and `list_dir` and `pull_file` (browse folders and copy a file to Downloads/Scrcpy Vwr/agent), and `save_repro` (a repro of the mirror window: screen video, taps, log and requests), and `list_emulators` and
+`list_android_versions` (the emulators on this computer, see Emulators). Use these instead of `adb` while Scrcpy Vwr is connected:
 they need no mirror window, and each follows its switch in **Settings › AI › Phone**. `ui_tree` answers in tens of ms
 when live layout is on for the phone (Inspect › Layout › Make it live); nothing to change in calls. A refused call names the
 switch to ask the user for.
@@ -286,6 +287,40 @@ Example, open an app and press a button:
 3. `tap` with `text: "Sign in"`. If several elements match, nothing is tapped and they are listed with their
    bounds: tap by `x` and `y` instead.
 4. `ui_tree` again (or `screenshot`) to check the result.
+
+### Emulators
+
+These work with the Android emulators on this computer, each behind a switch in **Settings › AI › Phone**, under
+Emulators. None needs a session or a serial.
+
+| Tool | What it does |
+|------|--------------|
+| `list_emulators` | Every emulator: `id`, `name`, kind, Android version, `state` (`stopped`, `starting`, `running`, `stopping`, `waiting`, `downloading`, `unpacking`, `creating`, `failed`), `serial` while it starts or runs, `percent` of a download, `reason`. Switch: **See emulators**. |
+| `list_android_versions` | Versions to create one on: `api`, the kinds it is for, Play Store, `installed`, download size, `licenseNeeded`; `kind` narrows it. Switch: **See emulators**. |
+| `create_emulator` | Create one, stopped: `kind` (`phone`, `tablet`, `watch`, `tv`), and if you like `device`, `api`, `play_store`, `name`, `storage_gb`, `memory_gb`. Switch: **Create emulators**. |
+| `start_emulator`, `stop_emulator` | Start (no emulator or mirror window opens) or stop one, by `emulator`: its id or name. Switch: **Start and stop emulators**. |
+| `delete_emulator` | Delete a stopped one with its apps, accounts and files. It can't be undone. Off unless the user turns **Delete emulators** on, and they are asked every time. |
+
+To test on a new emulator:
+
+1. `list_emulators`. Use one that is there if it fits.
+2. Else `create_emulator` with `kind`, and a `name` you can find again. `list_android_versions` shows what `api`
+   takes. When the version isn't installed it answers at once and downloads it: tell the user the size.
+3. Call `list_emulators` every so often and find yours by name (it has no `id` while it downloads). Wait until its
+   `state` is `stopped`. `failed` says why in `reason`.
+4. `start_emulator` with its name.
+5. Call `list_emulators` until its `state` is `running`, then take its `serial`.
+6. `start_session` with that serial (see Sessions) and use the phone tools.
+7. When the test is done, `stop_emulator`. Delete it only if the user asks.
+
+The user has to act when:
+
+- A question waits in Scrcpy Vwr's main window (**Ask**, and every delete). Say so. It is refused after 60 s; after
+  **Don't allow**, don't retry for a minute.
+- A version has `licenseNeeded`: you can't accept Google's license. The user creates an emulator with that version in
+  Scrcpy Vwr once.
+- A tool says the Android Emulator is missing or too old: you can't install or update it. Pass on what the answer says.
+- Data has to be wiped, a download canceled or an Android version deleted: only the user can, in Scrcpy Vwr.
 
 ### Check accessibility and performance
 

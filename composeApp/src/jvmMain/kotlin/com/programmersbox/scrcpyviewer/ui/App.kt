@@ -52,6 +52,9 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.ui.semantics.contentDescription
 import com.programmersbox.scrcpyviewer.agent.AgentBoard
+import com.programmersbox.scrcpyviewer.agent.AppQuestionNotices
+import com.programmersbox.scrcpyviewer.agent.AppQuestions
+import com.programmersbox.scrcpyviewer.ui.agents.AppQuestionDialog
 import com.programmersbox.scrcpyviewer.agent.BackgroundSessions
 import com.programmersbox.scrcpyviewer.agent.BoardState
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
@@ -124,6 +127,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.recordResultMessage
 import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelNavDisplay
 import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelNavigator
 import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelRoute
+import com.programmersbox.scrcpyviewer.ui.mirror.LocalMirrorWindowHandle
 import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests
 import com.programmersbox.scrcpyviewer.ui.onboarding.OnboardingDialog
 import com.programmersbox.scrcpyviewer.ui.onboarding.PrivacyChoices
@@ -157,6 +161,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
 import com.programmersbox.scrcpyviewer.ui.common.openExternally
+import com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorEvent
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorsViewModel
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
@@ -523,7 +528,20 @@ fun App(
     permissionGate: PermissionGate = koinInject(),
     backgroundSessions: BackgroundSessions = koinInject(),
     captureRegistry: CaptureRegistry = koinInject(),
+    appQuestions: AppQuestions = koinInject(),
+    appQuestionNotices: AppQuestionNotices = koinInject(),
 ) {
+    // An agent's question about an emulator: a notification too while this window isn't in front.
+    val appQuestion by appQuestions.current.collectAsStateWithLifecycle()
+    val window = LocalMirrorWindowHandle.current
+    LaunchedEffect(window, appQuestionNotices) {
+        try {
+            window?.focused?.collect(appQuestionNotices::setInFront)
+        } finally {
+            // Closed to the tray, maybe with the focus still on it.
+            appQuestionNotices.setInFront(false)
+        }
+    }
     val update by updateViewModel.state.collectAsStateWithLifecycle()
     val deviceInfo by deviceInfoViewModel.state.collectAsStateWithLifecycle()
     val detailTab by deviceInfoViewModel.tab.collectAsStateWithLifecycle()
@@ -538,16 +556,24 @@ fun App(
     // Held here, with the other screens' ViewModels, so the Emulators section's state survives tab switches.
     val emulatorsViewModel: EmulatorsViewModel = koinViewModel()
     val emulatorLauncher: EmulatorLauncher = koinInject()
-    // The launcher's results, from any screen: ready, didn't start (with its log), couldn't stop.
-    LaunchedEffect(emulatorLauncher) {
+    // The launcher's results, from any screen: ready, didn't start (with its log), couldn't stop, created (with Start).
+    LaunchedEffect(emulatorLauncher, emulatorsViewModel) {
         emulatorLauncher.notices.collect { notice ->
             val log = notice.logFile
+            val startAvdId = notice.startAvdId
+            val action = when {
+                log != null -> "Show log"
+                startAvdId != null -> "Start"
+                else -> null
+            }
             val result = snackbar.showSnackbar(
                 notice.text,
-                actionLabel = if (log != null) "Show log" else null,
-                duration = if (log != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                actionLabel = action,
+                duration = if (action != null) SnackbarDuration.Long else SnackbarDuration.Short,
             )
-            if (result == SnackbarResult.ActionPerformed && log != null) openExternally(log.toString())
+            if (result != SnackbarResult.ActionPerformed) return@collect
+            if (log != null) openExternally(log.toString())
+            else if (startAvdId != null) emulatorsViewModel.onEvent(EmulatorEvent.Start(startAvdId))
         }
     }
     // Recordings that end with no mirror window open for their device (closed window, app-wide view), and the user's
@@ -949,6 +975,8 @@ fun App(
                 if (privacy != null && privacyPromptOpen) {
                     PrivacyPromptDialog(privacy, onDone = settingsViewModel::finishPrivacyPrompt)
                 }
+                // Last, so it lies over whatever is up when it comes.
+                AppQuestionDialog(appQuestion, onAnswer = appQuestions::answer)
             }
         }
     }

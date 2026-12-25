@@ -67,6 +67,8 @@ internal class AgentHarness(
     private val sessions: AgentSessions? = null,
     /** Background sessions the gate sees beside the mirror windows; null: windows only. */
     private val background: DeviceWindows? = null,
+    /** What the gate asks in the main window. */
+    private val questions: AppQuestions = AppQuestions(),
 ) {
     val key: String = settings?.key ?: AccessKey.generate()
     val activity = AgentActivity()
@@ -134,7 +136,7 @@ internal class AgentHarness(
             sessionOf = { serial -> sessions?.kind(serial)?.wire },
         )
         val windows = background?.let { registry + it } ?: registry
-        val gate = PermissionGate({ settings }, windows).also { this.gate = it }
+        val gate = PermissionGate({ settings }, windows, questions = questions).also { this.gate = it }
         tools = AgentToolsImpl(
             captures, gate, registry, { settings }, appVersion = "9.9.9", downloads = { downloads },
             now = { LocalDateTime.of(2026, 12, 1, 10, 30, 5) }, phone = phoneDeps, windows = windows,

@@ -114,6 +114,7 @@ class MotionConsistencyTest {
         val avd = Avd("Pixel_9_API_36", "Pixel 9", 36, "16", AvdKind.Phone, root.resolve("Pixel_9_API_36.avd"))
         val state = EmulatorsUiState(
             sdk = SdkLookup.Found(AndroidSdk(root, root.resolve("emulator").resolve("emulator"), "37.3.9")),
+            installFolder = com.programmersbox.scrcpyviewer.emulator.InstallFolder.Ready(root),
             rows = listOf(EmulatorRow(avd, AvdState.Running("emulator-5554"), 8_804_682_956L, EmulatorPrefs(lastBootMillis = 20_000))),
             expanded = true,
         )

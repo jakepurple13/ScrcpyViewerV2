@@ -195,9 +195,11 @@ private fun MeasureScope.layoutBetween(
     val stackedControlY = if (textPlaceable != null && controlPlaceable != null) textHeight + StackedGap.roundToPx() else textHeight
     val height = lerp(inlineHeight, stackedControlY + controlHeight)
     val inlineControlX = if (packInline) textWidth + gapPx else width - controlWidth
+    // One that fills the row grows from where it is: its end stays at the row's end, so what sits there doesn't swing out.
+    val stackedControlX = if (fillControlWhenStacked) width - controlWidth else 0
     return layout(width, height.coerceIn(constraints.minHeight, constraints.maxHeight)) {
         textPlaceable?.place(0, lerp(verticalAlignment.offset(textHeight, inlineHeight), 0))
-        controlPlaceable?.place(lerp(inlineControlX, 0), lerp(verticalAlignment.offset(controlHeight, inlineHeight), stackedControlY))
+        controlPlaceable?.place(lerp(inlineControlX, stackedControlX), lerp(verticalAlignment.offset(controlHeight, inlineHeight), stackedControlY))
     }
 }
 
