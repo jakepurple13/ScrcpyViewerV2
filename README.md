@@ -45,8 +45,11 @@ so you do not need to install scrcpy, adb or FFmpeg.
   version already on your computer or one to download. The list of versions and the download come from Google
   (`dl.google.com`). A version is only downloaded when you press **Create**, after you accept its license; its row then
   shows the progress and can be canceled. Deleting an emulator can also remove an Android version no other emulator uses.
-  For now this needs an Android SDK with the Android Emulator already on your computer. The app finds it through
-  `ANDROID_HOME`, `ANDROID_SDK_ROOT` or a folder you choose.
+  Nothing has to be installed first. An Android SDK that is already on your computer is used: the app finds it through
+  `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the standard folder or a folder you choose. Without one, or when it lacks the
+  Android Emulator, **Create** or **Start** offers to download what is missing into it, or into the standard folder, where
+  Android Studio finds it too. On Windows the app also helps to turn on Windows Hypervisor Platform, which emulators need;
+  Google has no emulator for Windows and Linux on ARM.
 
 ### Options and presets
 - **Every scrcpy 5.2 option** as a checkbox. Options that take a value add a text field or dropdown.
