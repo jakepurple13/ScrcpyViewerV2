@@ -204,7 +204,11 @@ class EmulatorLauncherTest {
             listOf(sdk.emulator.toString(), "-avd", "Pixel_9_API_36", "-port", "5554", "-no-window"),
             started.command,
         )
-        assertEquals(mapOf("ANDROID_SDK_ROOT" to sdkRoot.toString(), "ANDROID_HOME" to sdkRoot.toString()), started.env)
+        val avdHome = pixel.ini.toAbsolutePath().parent.toString()
+        assertEquals(
+            mapOf("ANDROID_SDK_ROOT" to sdkRoot.toString(), "ANDROID_HOME" to sdkRoot.toString(), "ANDROID_AVD_HOME" to avdHome),
+            started.env,
+        )
         assertEquals(logDir.resolve("Pixel_9_API_36.log"), started.log)
         assertTrue(Files.isDirectory(logDir))
         assertEquals(AvdState.Booting("emulator-5554", BootStage.Starting, 0, cold = false), launcher.stateOf(pixel.id))

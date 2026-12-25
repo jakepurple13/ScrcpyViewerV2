@@ -391,7 +391,7 @@ class EmulatorLauncher(
         val log = logDir.resolve("${avd.id}.log")
         val process = try {
             Files.createDirectories(logDir)
-            starter.start(emulatorCommand(sdk, avd, port, prefs.showWindow && !check.quiet, cold), emulatorEnv(sdk), log)
+            starter.start(emulatorCommand(sdk, avd, port, prefs.showWindow && !check.quiet, cold), emulatorEnv(sdk) + avdEnv(avd), log)
         } catch (e: Exception) {
             return startFailed(avd, cold, "Couldn't start the emulator: ${e.message ?: e::class.simpleName}")
         }
@@ -1117,6 +1117,9 @@ internal fun emulatorCommand(sdk: AndroidSdk, avd: Avd, port: Int, showWindow: B
 /** An app opened from Finder or the Start menu has neither variable; the emulator needs them to find its images. */
 internal fun emulatorEnv(sdk: AndroidSdk): Map<String, String> =
     mapOf("ANDROID_SDK_ROOT" to sdk.root.toString(), "ANDROID_HOME" to sdk.root.toString())
+
+/** Where [avd] is: the emulator doesn't look in every folder that the app does ([avdHomes]). */
+private fun avdEnv(avd: Avd): Map<String, String> = mapOf("ANDROID_AVD_HOME" to avd.ini.toAbsolutePath().parent.toString())
 
 /**
  * The lowest even port of [ports] with no `emulator-<port>` in [connected] and both it and the next port
