@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.emulator
 
+import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -25,8 +26,18 @@ internal fun parseApiFolder(name: String): ApiLevel? {
     return ApiLevel(major.toIntOrNull() ?: return null, minor.toIntOrNull() ?: 0, extension.toIntOrNull())
 }
 
-/** A system image installed in the SDK, at [dir] (`<sdk>/system-images/<api>/<tag>/<abi>`). */
-data class SystemImage(val api: ApiLevel, val tag: String, val tagDisplay: String, val abi: String, val dir: Path) {
+/**
+ * A system image at [dir] (`<sdk>/system-images/<api>/<tag>/<abi>`). It is installed in the SDK, unless [download] says
+ * what to fetch, and then [dir] is where it will be installed.
+ */
+data class SystemImage(
+    val api: ApiLevel,
+    val tag: String,
+    val tagDisplay: String,
+    val abi: String,
+    val dir: Path,
+    val download: RemotePackage? = null,
+) {
     /** `image.sysdir.1`: the real folder names under the SDK, with forward slashes on every OS. */
     val sysdir: String get() = dir.toList().takeLast(4).joinToString("/", postfix = "/")
 
@@ -37,6 +48,13 @@ data class SystemImage(val api: ApiLevel, val tag: String, val tagDisplay: Strin
             return if (tag == "android-tv") "Android TV $version" else "Android $version"
         }
 }
+
+/** Tags that share a version row in the New emulator dialog, the preferred one first. */
+internal val playStoreTags = listOf("google_apis_playstore")
+internal val phoneTags = listOf("google_apis", "default")
+internal val watchTags = listOf("android-wear", "android-wear-signed")
+internal val tvTags = listOf("android-tv")
+internal val tagRows = listOf(playStoreTags, phoneTags, watchTags, tvTags)
 
 /**
  * The ABIs that run with hardware acceleration on this computer, the preferred one first. Most Android TV and old Wear

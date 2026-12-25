@@ -18,6 +18,11 @@ kotlin {
             implementation(libs.lifecycle.runtime.compose)
             // The Wi-Fi pairing QR code.
             implementation(libs.qrose)
+            // Google's lists of Android versions to download.
+            implementation(libs.ktor.client.core)
+        }
+        jvmTest.dependencies {
+            implementation(libs.ktor.client.mock)
         }
     }
 }

@@ -1,3 +1,5 @@
 # Device listing fixtures are captured adb shell output: keep them byte-for-byte (LF) on every OS, or the
 # parser's record split fails on a Windows checkout.
 feature/files/src/jvmTest/resources/listing/** text eol=lf
+# Trimmed copies of Google's lists of Android versions, license texts included.
+feature/devices/src/jvmTest/resources/sdk-lists/** text eol=lf

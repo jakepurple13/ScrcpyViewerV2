@@ -4,6 +4,10 @@ import com.programmersbox.scrcpyviewer.emulator.AvdKind
 import com.programmersbox.scrcpyviewer.emulator.DeviceProfile
 import com.programmersbox.scrcpyviewer.emulator.SystemImage
 import com.programmersbox.scrcpyviewer.emulator.deviceProfiles
+import com.programmersbox.scrcpyviewer.emulator.phoneTags
+import com.programmersbox.scrcpyviewer.emulator.playStoreTags
+import com.programmersbox.scrcpyviewer.emulator.tvTags
+import com.programmersbox.scrcpyviewer.emulator.watchTags
 
 /**
  * What the New emulator dialog holds. [name] follows the device and version until [nameEdited]. [image] is null when no
@@ -19,8 +23,6 @@ data class NewEmulatorForm(
     val storageGb: Int,
     val memoryMb: Int,
 )
-
-private const val PLAY_STORE_TAG = "google_apis_playstore"
 
 /** From this API level the emulator raises 2 GB to 4 GB by itself. */
 private const val FIRST_4_GB_API = 37
@@ -41,7 +43,7 @@ private fun blankForm(kind: AvdKind, images: List<SystemImage>): NewEmulatorForm
     kind = kind,
     device = firstDevice(kind),
     image = null,
-    playStore = images.any { it.tag == PLAY_STORE_TAG },
+    playStore = images.any { it.tag in playStoreTags },
     name = "",
     nameEdited = false,
     storageGb = 6,
@@ -55,9 +57,9 @@ internal fun canCreateFrom(images: List<SystemImage>): Boolean = newEmulatorForm
 internal fun NewEmulatorForm.choices(images: List<SystemImage>): List<SystemImage> {
     // The first tag wins when a version has more than one.
     val tags = when (kind) {
-        AvdKind.Phone, AvdKind.Tablet -> if (playStore) listOf(PLAY_STORE_TAG) else listOf("google_apis", "default")
-        AvdKind.Watch -> listOf("android-wear", "android-wear-signed")
-        AvdKind.Tv -> listOf("android-tv")
+        AvdKind.Phone, AvdKind.Tablet -> if (playStore) playStoreTags else phoneTags
+        AvdKind.Watch -> watchTags
+        AvdKind.Tv -> tvTags
     }
     return images.filter { it.tag in tags }
         .groupBy { it.api }.values
