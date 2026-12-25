@@ -43,12 +43,20 @@ class UnpackTest {
     fun `unsafe zips are refused`() {
         val unsafe = listOf(
             "../x", "/x", "C:\\x", "C:/x", "top/../../x", "top/..\\..\\x", "top//x", "top/./x", "top/.. /x", "top/x\u0000y", "../", "/",
+            "top/NUL", "top/con.txt", "top/aux/x", "Lpt9/x", "top/com1.a.b", "top/prn .txt",
         )
         for (name in unsafe) {
             val zip = zip(zipOf("top/ok" to "ok", name to "bad"))
             assertFailsWith<ZipException>(name) { unpack(zip, into) {} }
             assertEquals(listOf("image.zip"), files(), name)
         }
+    }
+
+    @Test
+    fun `names that only look like a device's are fine`() {
+        val names = listOf("console", "nul2", "com0", "lpt10", "x.con", "auxiliary.txt")
+        val top = unpack(zip(zipOf(*names.map { "top/$it" to it }.toTypedArray())), into) {}
+        for (name in names) assertEquals(name, Files.readString(top.resolve(name)))
     }
 
     @Test

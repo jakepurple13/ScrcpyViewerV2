@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.emulator.packages
 
+import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.emulator.installedImages
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import io.ktor.client.HttpClient
@@ -16,14 +17,20 @@ import io.ktor.utils.io.close
 import io.ktor.utils.io.writeFully
 import java.io.IOException
 import java.net.UnknownHostException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -47,6 +54,9 @@ class PackageInstallerTest {
         "arm64-v8a/data/app/x" to "x",
     )
     private val requests = AtomicInteger()
+
+    /** What was forced to disk, with its size at that time. */
+    private val forced: MutableMap<Path, Long> = ConcurrentHashMap<Path, Long>()
     private val plenty: (Path) -> Long = { Long.MAX_VALUE }
     private val realMove: (Path, Path) -> Unit = { from, to -> Files.move(from, to) }
 
@@ -85,8 +95,28 @@ class PackageInstallerTest {
     private fun installer(
         freeSpace: (Path) -> Long = plenty,
         move: (Path, Path) -> Unit = realMove,
+        wait: (Long) -> Unit = {},
+        beforeWrite: (Path) -> Unit = {},
         answer: suspend MockRequestHandleScope.() -> HttpResponseData = { respond(goodZip) },
-    ) = PackageInstaller(HttpClient(MockEngine { requests.incrementAndGet(); answer() }), freeSpace, move)
+    ): PackageInstaller = PackageInstaller(
+        HttpClient(MockEngine { requests.incrementAndGet(); answer() }),
+        freeSpace,
+        object : Disk() {
+            override fun write(file: Path, channel: FileChannel, bytes: ByteBuffer) {
+                beforeWrite(file)
+                super.write(file, channel, bytes)
+            }
+
+            override fun force(path: Path, channel: FileChannel) {
+                super.force(path, channel)
+                forced[path] = if (Files.isDirectory(path)) -1 else Files.size(path)
+            }
+
+            override fun move(from: Path, to: Path) = move.invoke(from, to)
+
+            override fun pause(millis: Long) = wait.invoke(millis)
+        },
+    )
 
     /** Everything in [sdk] but our own folder, with contents: equal trees mean nothing changed. */
     private fun tree(sdk: Path): Map<String, String> = Files.walk(sdk).use { s ->
@@ -197,11 +227,11 @@ class PackageInstallerTest {
         fails(InstallProblem.Damaged, "an empty body") { installer { respond(ByteReadChannel(ByteArray(0))) } }
         fails(InstallProblem.Damaged, "a login page") { installer { respond(page) } }
         val pageBytes = page.encodeToByteArray()
-        fails(InstallProblem.Damaged, "a page as listed", pkg(pageBytes)) { installer { respond(pageBytes) } }
+        fails(InstallProblem.Other, "a page as listed", pkg(pageBytes)) { installer { respond(pageBytes) } }
     }
 
     @Test
-    fun `a zip that isn't an image is damaged`() {
+    fun `a zip that came whole but isn't an image doesn't ask for another download`() {
         val zips = mapOf(
             "no source.properties" to zipOf("arm64-v8a/system.img" to "s"),
             "no system.img" to zipOf("arm64-v8a/source.properties" to properties),
@@ -209,7 +239,7 @@ class PackageInstallerTest {
             "an entry outside" to zipOf("arm64-v8a/system.img" to "s", "arm64-v8a/source.properties" to properties, "../../../x" to "x"),
             "a file twice" to zipOf("arm64-v8a/x" to "x", "arm64-v8a/x/y" to "y"),
         )
-        for ((case, zip) in zips) fails(InstallProblem.Damaged, case, pkg(zip)) { installer { respond(zip) } }
+        for ((case, zip) in zips) fails(InstallProblem.Other, case, pkg(zip)) { installer { respond(zip) } }
     }
 
     @Test
@@ -250,10 +280,31 @@ class PackageInstallerTest {
             val asked = AtomicInteger()
             installer(freeSpace = { if (asked.getAndIncrement() == 0) Long.MAX_VALUE else 5 })
         }
-        fails(InstallProblem.DiskFull, "while writing") {
-            installer(move = { _, _ -> throw IOException("No space left on device") })
-        }
         assertTrue(isDiskFull(IOException("There is not enough space on the disk")))
+    }
+
+    @Test
+    fun `a disk that fills up on the way`() {
+        for (file in listOf("image.zip", "system.img", "package.xml")) {
+            fails(InstallProblem.DiskFull, "$file, in English") {
+                installer(beforeWrite = { if (it.endsWith(file)) throw IOException("No space left on device") })
+            }
+            fails(InstallProblem.DiskFull, "$file, in another language") {
+                val free = AtomicLong(Long.MAX_VALUE)
+                installer(
+                    freeSpace = { free.get() },
+                    beforeWrite = {
+                        if (it.endsWith(file)) {
+                            free.set(1_000_000)
+                            throw IOException("Espace insuffisant sur le disque")
+                        }
+                    },
+                )
+            }
+            fails(InstallProblem.Other, "$file, another reason") {
+                installer(beforeWrite = { if (it.endsWith(file)) throw IOException("Input/output error") })
+            }
+        }
     }
 
     @Test
@@ -321,6 +372,172 @@ class PackageInstallerTest {
         cancels = { _, _ -> },
         at = { it == InstallStep.Unpacking },
     )
+
+    @Test
+    fun `a cancel in the middle of a file`() = runBlocking {
+        val zip = zipOf("arm64-v8a/system.img" to "x".repeat(2_000_000), "arm64-v8a/source.properties" to properties)
+        for (incomplete in listOf(false, true)) {
+            val sdk = newSdk(incomplete)
+            val before = tree(sdk)
+            val writes = AtomicInteger()
+            supervisorScope {
+                lateinit var install: Deferred<Unit>
+                val installer = installer(
+                    beforeWrite = { if (it.endsWith("system.img") && writes.incrementAndGet() == 3) install.cancel() },
+                ) { respond(zip) }
+                install = async(Dispatchers.Default, CoroutineStart.LAZY) { installer.install(pkg(zip), sdk, target(sdk)) {} }
+                assertFailsWith<CancellationException> { install.await() }
+            }
+            assertEquals(3, writes.get())
+            assertEquals(before, tree(sdk))
+            assertNoInstallFolder(sdk)
+        }
+    }
+
+    @Test
+    fun `everything is on disk before the move`() = runBlocking {
+        val sdk = newSdk()
+        val missing = CopyOnWriteArrayList<String>()
+        installer(move = { from, to ->
+            // Windows can't force a folder.
+            missing += Files.walk(from).use { it.toList() }
+                .filterNot { if (Files.isDirectory(it)) Os.isWindows || it in forced else forced[it] == Files.size(it) }
+                .map { "${from.relativize(it)}" }
+            realMove(from, to)
+        }).install(pkg(), sdk, target(sdk)) {}
+        assertEquals(emptyList(), missing)
+        if (!Os.isWindows) assertTrue(target(sdk).parent in forced)
+    }
+
+    @Test
+    fun `a version a power cut emptied is not taken for installed`() = runBlocking {
+        for (empty in listOf("system.img", "source.properties", "package.xml")) {
+            val sdk = newSdk()
+            writeInstalled(target(sdk))
+            write(target(sdk), empty, "")
+            installer().install(pkg(), sdk, target(sdk)) {}
+            assertEquals("the system", Files.readString(target(sdk).resolve("system.img")), empty)
+            assertEquals(properties, Files.readString(target(sdk).resolve("source.properties")), empty)
+            assertEquals(packageXml(pkg()), Files.readString(target(sdk).resolve("package.xml")), empty)
+        }
+    }
+
+    @Test
+    fun `a folder in use for a moment is tried again`() = runBlocking {
+        val sdk = newSdk(incomplete = true)
+        val tries = AtomicInteger()
+        val waits = AtomicInteger()
+        // Every move works the third time: the old folder's and the new one's.
+        val busy = { from: Path, to: Path ->
+            when (tries.incrementAndGet() % 3) {
+                1 -> throw AccessDeniedException("$from")
+                2 -> throw FileSystemException("$from", "$to", "in use by another process")
+                else -> realMove(from, to)
+            }
+        }
+        installer(move = busy, wait = { waits.incrementAndGet() }).install(pkg(), sdk, target(sdk)) {}
+        assertEquals("the system", Files.readString(target(sdk).resolve("system.img")))
+        assertEquals(6 to 4, tries.get() to waits.get())
+        assertNoInstallFolder(sdk)
+    }
+
+    @Test
+    fun `a folder that stays in use gives up, and the old one is put back with the same patience`() = runBlocking {
+        val sdk = newSdk(incomplete = true)
+        val before = tree(sdk)
+        val back = AtomicInteger()
+        val waited = AtomicLong()
+        val installer = installer(
+            move = { from, to ->
+                if ("unpacked" in from.map { "$it" }) throw AccessDeniedException("$from")
+                if (to == target(sdk) && back.incrementAndGet() < 3) throw AccessDeniedException("$from")
+                realMove(from, to)
+            },
+            wait = { waited.addAndGet(it) },
+        )
+        val e = assertFailsWith<InstallException> { installer.install(pkg(), sdk, target(sdk)) {} }
+        assertEquals(InstallProblem.Other, e.problem)
+        assertTrue(waited.get() in 2_000..10_000, "$waited ms")
+        assertEquals(3, back.get())
+        assertEquals(before, tree(sdk))
+        assertNoInstallFolder(sdk)
+    }
+
+    @Test
+    fun `a move onto something that is there isn't tried again`() = runBlocking {
+        val sdk = newSdk()
+        val waits = AtomicInteger()
+        val installer = installer(
+            move = { _, to ->
+                write(to, "half", "Studio's")
+                throw AccessDeniedException("$to")
+            },
+            wait = { waits.incrementAndGet() },
+        )
+        assertFailsWith<InstallException> { installer.install(pkg(), sdk, target(sdk)) {} }
+        assertEquals(0, waits.get())
+        assertEquals("Studio's", Files.readString(target(sdk).resolve("half")))
+    }
+
+    @Test
+    fun `a cancel while waiting for a folder in use puts everything back`() = runBlocking {
+        for (incomplete in listOf(false, true)) {
+            val sdk = newSdk(incomplete)
+            val before = tree(sdk)
+            val waits = AtomicInteger()
+            supervisorScope {
+                lateinit var install: Deferred<Unit>
+                val installer = installer(
+                    move = { from, to -> if ("unpacked" in from.map { "$it" }) throw AccessDeniedException("$from") else realMove(from, to) },
+                    wait = { if (waits.incrementAndGet() == 3) install.cancel() },
+                )
+                install = async(Dispatchers.Default, CoroutineStart.LAZY) { installer.install(pkg(), sdk, target(sdk)) {} }
+                assertFailsWith<CancellationException> { install.await() }
+            }
+            assertEquals(3, waits.get())
+            assertEquals(before, tree(sdk))
+            assertNoInstallFolder(sdk)
+        }
+    }
+
+    @Test
+    fun `an install deletes leftovers before it looks at the free space`() = runBlocking {
+        val sdk = newSdk()
+        val leftover = sdk.resolve(".scrcpy-vwr").resolve("install-${UUID.randomUUID()}")
+        write(leftover, "image.zip", "half")
+        installer(freeSpace = { if (Files.exists(leftover)) 0 else Long.MAX_VALUE }).install(pkg(), sdk, target(sdk)) {}
+        assertTrue(Files.exists(target(sdk).resolve("package.xml")))
+        assertNoInstallFolder(sdk)
+    }
+
+    @Test
+    fun `a lock held for a moment is waited for`() = runBlocking {
+        val sdk = newSdk()
+        LockHolder(sdk).use { other ->
+            assertTrue(other.gotIt)
+            val waited = AtomicLong()
+            val e = assertFailsWith<InstallException> {
+                installer(wait = { waited.addAndGet(it) }).install(pkg(), sdk, target(sdk)) {}
+            }
+            assertEquals(InstallProblem.Busy, e.problem)
+            assertEquals(2_000, waited.get())
+            installer(wait = { other.close() }).install(pkg(), sdk, target(sdk)) {}
+        }
+        assertTrue(Files.exists(target(sdk).resolve("package.xml")))
+    }
+
+    @Test
+    fun `what the lock's holder installed is not downloaded again`() = runBlocking {
+        val sdk = newSdk()
+        LockHolder(sdk).use { other ->
+            installer(wait = {
+                writeInstalled(target(sdk))
+                other.close()
+            }).install(pkg(), sdk, target(sdk)) {}
+        }
+        assertEquals(0, requests.get())
+        assertEquals("Studio's", Files.readString(target(sdk).resolve("system.img")))
+    }
 
     @Test
     fun `a failed move`() = fails(InstallProblem.Other) {

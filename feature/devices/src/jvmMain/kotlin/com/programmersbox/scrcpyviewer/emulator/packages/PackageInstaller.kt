@@ -15,8 +15,11 @@ import io.ktor.utils.io.readAvailable
 import java.io.Closeable
 import java.io.EOFException
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -52,21 +55,32 @@ private val installFolder = Regex("install-[0-9a-f-]{36}")
 /** Often enough to look smooth. */
 private const val PROGRESS_NANOS = 100_000_000L
 
+private const val RETRY_MILLIS = 200L
+
+/** 5 seconds. */
+private const val MOVE_TRIES = 25
+
+/** 2 seconds: enough for a [PackageInstaller.deleteLeftovers] to finish, which takes the same lock. */
+private const val LOCK_TRIES = 10
+
+/** With less left than this, a write that failed is taken to have failed for lack of space. */
+private const val FULL_BYTES = 64L * 1024 * 1024
+
 /** The [HOME] folders this process holds the lock of. */
 private val heldHere = ConcurrentHashMap.newKeySet<Path>()
 
 /**
  * Installs Android versions into an SDK that Android Studio and other copies of the app use too. Everything is prepared
  * in a folder of its own inside [HOME] and checked there, then moved into place, so a cancel or a failure leaves the SDK
- * as it was. [freeSpace] is what is left on the disk of a folder; [move] renames a file or folder, and tests make it fail.
+ * as it was. [freeSpace] is what is left on the disk of a folder.
  */
 class PackageInstaller internal constructor(
     private val client: HttpClient,
     private val freeSpace: (Path) -> Long,
-    private val move: (Path, Path) -> Unit,
+    private val disk: Disk,
 ) {
     constructor(client: HttpClient, freeSpace: (Path) -> Long = { Files.getFileStore(it).usableSpace }) :
-        this(client, freeSpace, { from, to -> Files.move(from, to) })
+        this(client, freeSpace, Disk())
 
     /**
      * Downloads [pkg] and installs it at [target], its own folder in [sdkRoot]. Returns at once when [target] is already
@@ -82,8 +96,12 @@ class PackageInstaller internal constructor(
                 refuseLinks(home, sdkRoot)
                 refuseLinks(target, sdkRoot)
                 Files.createDirectories(home)
-                val lock = takeLock(home) ?: throw InstallException(InstallProblem.Busy)
-                lock.use { installLocked(pkg, sdkRoot, target, onStep) }
+                val context = currentCoroutineContext()
+                val lock = waitForLock(home) { context.ensureActive() } ?: throw InstallException(InstallProblem.Busy)
+                lock.use {
+                    // The one that held the lock may have installed the same version.
+                    if (!isInstalled(target, sdkRoot)) installLocked(pkg, sdkRoot, target, onStep)
+                }
             } catch (e: Exception) {
                 // A cancel can also surface as an error of the connection it closed.
                 currentCoroutineContext().ensureActive()
@@ -93,23 +111,27 @@ class PackageInstaller internal constructor(
 
     private suspend fun installLocked(pkg: RemotePackage, sdkRoot: Path, target: Path, onStep: (InstallStep) -> Unit) {
         val folder = sdkRoot.resolve(HOME).resolve("install-${UUID.randomUUID()}")
+        // First, since they take up space.
+        deleteInstallFolders(sdkRoot)
         // The zip, and twice that unpacked: more than any image needs. Checked again when the real size is known.
         requireSpace(sdkRoot, 3 * pkg.size)
         val context = currentCoroutineContext()
         try {
             Files.createDirectory(folder)
             val zip = folder.resolve("image.zip")
-            download(pkg, zip, onStep)
+            download(pkg, sdkRoot, zip, onStep)
             onStep(InstallStep.Unpacking)
             requireSpace(sdkRoot, unpackedSize(zip))
-            val ready = unpack(zip, folder.resolve("unpacked")) { context.ensureActive() }
+            val ready = onDisk(sdkRoot) { unpack(zip, folder.resolve("unpacked"), disk) { context.ensureActive() } }
             for (name in listOf("system.img", "source.properties")) {
-                if (!Files.isRegularFile(ready.resolve(name))) throw ZipException("No $name")
+                if (!hasContent(ready.resolve(name))) throw ZipException("No $name")
             }
             // Last, as it is what makes Android Studio take a folder for a package.
-            Files.writeString(ready.resolve("package.xml"), packageXml(pkg))
+            onDisk(sdkRoot) { writePackageXml(pkg, ready.resolve("package.xml")) }
+            // A power cut must not leave a version that is listed but has empty files.
+            Files.walk(ready).use { it.toList() }.filter { Files.isDirectory(it) }.forEach(::forceFolder)
             context.ensureActive()
-            moveIn(ready, folder, sdkRoot, target)
+            moveIn(ready, folder, sdkRoot, target) { context.ensureActive() }
         } finally {
             cleanUp(folder, sdkRoot)
         }
@@ -121,18 +143,43 @@ class PackageInstaller internal constructor(
         if (free < needed) throw InstallException(InstallProblem.DiskFull)
     }
 
+    private fun writePackageXml(pkg: RemotePackage, file: Path) {
+        val options = arrayOf(StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)
+        FileChannel.open(file, *options).use { out ->
+            disk.write(file, out, ByteBuffer.wrap(packageXml(pkg).encodeToByteArray()))
+            disk.force(file, out)
+        }
+    }
+
+    /** Makes the names in [folder] last through a power cut. Best effort: Windows can't open a folder for this. */
+    private fun forceFolder(folder: Path) {
+        runCatching { FileChannel.open(folder, StandardOpenOption.READ).use { disk.force(folder, it) } }
+    }
+
+    /**
+     * Runs a write to the SDK's disk, whose errors would otherwise pass for the connection's. The system's message comes in
+     * the user's language, so the space left right then also tells a full disk. A bad zip is never one.
+     */
+    private inline fun <T> onDisk(sdkRoot: Path, write: () -> T): T = try {
+        write()
+    } catch (e: IOException) {
+        val full = e !is ZipException &&
+            (isDiskFull(e) || runCatching { freeSpace(sdkRoot) }.getOrDefault(Long.MAX_VALUE) < FULL_BYTES)
+        throw InstallException(if (full) InstallProblem.DiskFull else InstallProblem.Other, e)
+    }
+
     /**
      * Failures to write [zip], and wrong answers, are sorted where they happen. Anything else is the connection's, and
      * comes in many types: a refused certificate (a login page in between) is not even an [IOException].
      */
-    private suspend fun download(pkg: RemotePackage, zip: Path, onStep: (InstallStep) -> Unit) {
+    private suspend fun download(pkg: RemotePackage, sdkRoot: Path, zip: Path, onStep: (InstallStep) -> Unit) {
         try {
             client.prepareGet(pkg.url).execute { response ->
                 if (!response.status.isSuccess()) {
                     val problem = if (response.status.isNetworks()) InstallProblem.Offline else InstallProblem.Other
                     throw InstallException(problem, IOException("HTTP ${response.status.value}"))
                 }
-                save(response, pkg, zip, onStep)
+                save(response, pkg, sdkRoot, zip, onStep)
             }
         } catch (e: InstallException) {
             throw e
@@ -141,12 +188,18 @@ class PackageInstaller internal constructor(
         }
     }
 
-    private suspend fun save(response: HttpResponse, pkg: RemotePackage, zip: Path, onStep: (InstallStep) -> Unit) {
+    private suspend fun save(
+        response: HttpResponse,
+        pkg: RemotePackage,
+        sdkRoot: Path,
+        zip: Path,
+        onStep: (InstallStep) -> Unit,
+    ) {
         val channel = response.bodyAsChannel()
         val sha1 = MessageDigest.getInstance("SHA-1")
         var total = 0L
         var reported: Long? = null
-        onDisk { Files.newOutputStream(zip, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE) }.use { out ->
+        onDisk(sdkRoot) { FileChannel.open(zip, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE) }.use { out ->
             val buffer = ByteArray(64 * 1024)
             while (true) {
                 val n = channel.readAvailable(buffer, 0, buffer.size)
@@ -155,7 +208,7 @@ class PackageInstaller internal constructor(
                 total += n
                 // Never write more than listed: a wrong or endless body can't fill the disk.
                 if (total > pkg.size) throw InstallException(InstallProblem.Damaged, IOException("Longer than listed"))
-                onDisk { out.write(buffer, 0, n) }
+                onDisk(sdkRoot) { disk.write(zip, out, ByteBuffer.wrap(buffer, 0, n)) }
                 sha1.update(buffer, 0, n)
                 val now = System.nanoTime()
                 if (total == pkg.size || reported.let { it == null || now - it >= PROGRESS_NANOS }) {
@@ -163,7 +216,7 @@ class PackageInstaller internal constructor(
                     onStep(InstallStep.Downloading(total, pkg.size))
                 }
             }
-            onDisk { out.close() }
+            onDisk(sdkRoot) { out.close() }
         }
         if (total < (response.contentLength() ?: 0)) throw EOFException("The connection closed early")
         if (total != pkg.size || sha1.digest().toHexString() != pkg.sha1) {
@@ -175,7 +228,7 @@ class PackageInstaller internal constructor(
      * Moves [ready] to [target]. Something incomplete there is moved into [folder] first; [cleanUp] deletes it, or puts it
      * back when this fails. An install that appeared meanwhile is kept, and [ready] is not needed.
      */
-    private fun moveIn(ready: Path, folder: Path, sdkRoot: Path, target: Path) {
+    private fun moveIn(ready: Path, folder: Path, sdkRoot: Path, target: Path, ensureActive: () -> Unit) {
         if (isInstalled(target, sdkRoot)) return
         refuseLinks(target, sdkRoot)
         val made = mutableListOf<Path>()
@@ -189,15 +242,44 @@ class PackageInstaller internal constructor(
                 // Its path in the SDK is kept, so that it can be put back even after a crash.
                 val aside = folder.resolve(PREVIOUS).resolve(sdkRoot.resolve(IMAGES).relativize(target))
                 Files.createDirectories(aside.parent)
-                move(target, aside)
+                move(target, aside, ensureActive)
             }
-            move(ready, target)
+            move(ready, target, ensureActive)
         } catch (e: Exception) {
             if (isInstalled(target, sdkRoot)) return
             // One that something else has used since isn't empty, and stays.
             made.asReversed().forEach { runCatching { Files.delete(it) } }
             throw e
         }
+        // Before what was moved aside is deleted.
+        generateSequence(target.parent) { it.parent }.take(4).forEach(::forceFolder)
+    }
+
+    /**
+     * Moves [from] to [to], for a few seconds if need be: Windows refuses while a virus scanner or the search has a file in
+     * it open, as they do with new files. [ensureActive] is called between tries, and stops them by throwing.
+     */
+    private fun move(from: Path, to: Path, ensureActive: () -> Unit = {}) {
+        for (attempt in 1..MOVE_TRIES) {
+            try {
+                return disk.move(from, to)
+            } catch (e: FileSystemException) {
+                // Java has no type for "in use": it is one of these two. The others say what is really wrong.
+                val inUse = e is AccessDeniedException || e.javaClass == FileSystemException::class.java
+                if (!inUse || isDiskFull(e) || exists(to) || attempt == MOVE_TRIES) throw e
+            }
+            disk.pause(RETRY_MILLIS)
+            ensureActive()
+        }
+    }
+
+    private fun waitForLock(home: Path, ensureActive: () -> Unit): Closeable? {
+        repeat(LOCK_TRIES) {
+            takeLock(home)?.let { return it }
+            disk.pause(RETRY_MILLIS)
+            ensureActive()
+        }
+        return takeLock(home)
     }
 
     /** Deletes an install's [folder], but never something it moved aside that has no replacement: that goes back. */
@@ -216,6 +298,7 @@ class PackageInstaller internal constructor(
         for (image in images) {
             val target = sdkRoot.resolve(IMAGES).resolve(previous.relativize(image))
             if (isInstalled(target, sdkRoot)) continue
+            // Kept until that is gone or complete. Nothing says which of the two is worth more.
             if (exists(target)) throw IOException("Something else is at $target")
             refuseLinks(target, sdkRoot)
             Files.createDirectories(target.parent)
@@ -232,12 +315,15 @@ class PackageInstaller internal constructor(
             val home = sdkRoot.resolve(HOME)
             if (!exists(home)) return
             refuseLinks(home, sdkRoot)
-            takeLock(home)?.use {
-                Files.list(home).use { it.toList() }
-                    .filter { installFolder.matches(it.name) && Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) && !isLink(it) }
-                    .forEach { cleanUp(it, sdkRoot) }
-            }
+            takeLock(home)?.use { deleteInstallFolders(sdkRoot) }
         }
+    }
+
+    /** Only for the one that holds the lock: any install folder is then a leftover. */
+    private fun deleteInstallFolders(sdkRoot: Path) {
+        Files.list(sdkRoot.resolve(HOME)).use { it.toList() }
+            .filter { installFolder.matches(it.name) && Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) && !isLink(it) }
+            .forEach { cleanUp(it, sdkRoot) }
     }
 }
 
@@ -253,10 +339,19 @@ private fun requireOwnFolder(pkg: RemotePackage, sdkRoot: Path, target: Path) {
     if (own.toAbsolutePath() != target.toAbsolutePath()) throw IOException("${pkg.path} doesn't belong at $target")
 }
 
-/** Whether Android Studio or the app would list what is at [target]. */
-private fun isInstalled(target: Path, sdkRoot: Path): Boolean =
-    listOf("system.img", "source.properties", "package.xml").all { Files.isRegularFile(target.resolve(it)) } ||
-        installedImages(sdkRoot, listOf(target.name)).any { it.dir.toAbsolutePath() == target.toAbsolutePath() }
+/**
+ * Whether Android Studio or the app would list what is at [target]. An empty file is what a power cut can leave of a full
+ * one, and [installedImages] doesn't look at that. It does list an image without a package.xml, which old tools made.
+ */
+private fun isInstalled(target: Path, sdkRoot: Path): Boolean {
+    if (!hasContent(target.resolve("system.img")) || !hasContent(target.resolve("source.properties"))) return false
+    val packageXml = target.resolve("package.xml")
+    if (exists(packageXml)) return hasContent(packageXml)
+    return installedImages(sdkRoot, listOf(target.name)).any { it.dir.toAbsolutePath() == target.toAbsolutePath() }
+}
+
+private fun hasContent(file: Path): Boolean =
+    runCatching { Files.isRegularFile(file) && Files.size(file) > 0 }.getOrDefault(false)
 
 /** Throws when [path], or a folder between it and [sdkRoot], is a link or a file: writing there could land anywhere. */
 private fun refuseLinks(path: Path, sdkRoot: Path) {
@@ -293,21 +388,14 @@ private fun takeLock(home: Path): Closeable? {
     }
 }
 
-/** Runs a write to disk, whose errors would otherwise pass for the connection's. */
-private inline fun <T> onDisk(write: () -> T): T = try {
-    write()
-} catch (e: IOException) {
-    throw InstallException(problemOf(e), e)
-}
-
 /** An answer from something between here and Google: a login page, a proxy or a gateway. */
 private fun HttpStatusCode.isNetworks(): Boolean = value in 300..399 || value in setOf(407, 408, 502, 503, 504, 511)
 
-private fun problemOf(e: Exception): InstallProblem = when {
-    e is ZipException || e is EOFException -> InstallProblem.Damaged
-    isDiskFull(e) -> InstallProblem.DiskFull
-    else -> InstallProblem.Other
-}
+/**
+ * A zip that is refused is [InstallProblem.Other], not [InstallProblem.Damaged]: its hash was right, so another download
+ * would end the same way.
+ */
+private fun problemOf(e: Exception): InstallProblem = if (isDiskFull(e)) InstallProblem.DiskFull else InstallProblem.Other
 
 /** Best effort: Java has no type for it, only the system's message. */
 internal fun isDiskFull(e: Throwable): Boolean {
