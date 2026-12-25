@@ -76,6 +76,9 @@ internal fun installedImages(sdkRoot: Path, abis: List<String>): List<SystemImag
         folders(apiDir).mapNotNull { tagDir -> abis.firstNotNullOfOrNull { readImage(api, tagDir.resolve(it), it) } }
     }.sortedWith(compareByDescending<SystemImage> { it.api }.thenBy { it.sysdir })
 
+/** [image] as its installed files describe it, or [image] itself when they can't be read. */
+internal fun installedImage(image: SystemImage): SystemImage = readImage(image.api, image.dir, image.abi) ?: image
+
 private fun readImage(api: ApiLevel, dir: Path, abi: String): SystemImage? {
     if (!Files.isRegularFile(dir.resolve("system.img"))) return null
     val properties = runCatching { parseIni(Files.readString(dir.resolve("source.properties"))) }.getOrNull()

@@ -16,8 +16,10 @@ internal fun licenseHash(text: String): String {
     return MessageDigest.getInstance("SHA-1").digest(plain.encodeToByteArray()).toHexString()
 }
 
+internal fun licensesFolder(sdkRoot: Path): Path = sdkRoot.resolve("licenses")
+
 /** `<sdk>/licenses/<id>`, one accepted hash a line. Android Studio reads and writes the same file. */
-private fun licenseFile(license: License, sdkRoot: Path): Path = sdkRoot.resolve("licenses").resolve(license.id)
+private fun licenseFile(license: License, sdkRoot: Path): Path = licensesFolder(sdkRoot).resolve(license.id)
 
 /** Whether this text was accepted: after Google changes it, the older hash is not enough. */
 internal fun isAccepted(license: License, sdkRoot: Path): Boolean {
