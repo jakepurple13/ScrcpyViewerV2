@@ -263,6 +263,31 @@ check('dark mode tile changes the phone', async p => {
   ok(await bg() !== before, 'the screen went dark');
 });
 
+check('emulators can be created and deleted', async p => {
+  const add = p.getByRole('button', { name: 'New emulator' }), dlg = p.locator('.dlg');
+  await add.click();
+  eq(await dlg.getByLabel('Name', { exact: true }).inputValue(), 'Pixel 9 Android 16');
+  await dlg.getByRole('radio', { name: 'Tablet' }).click();
+  eq(await dlg.getByLabel('Name', { exact: true }).inputValue(), 'Pixel Tablet Android 16');
+  await dlg.getByLabel('Name', { exact: true }).fill('medium phone');
+  ok(await dlg.getByRole('button', { name: 'Create' }).isDisabled(), 'a taken name turns Create off');
+  await dlg.getByLabel('Name', { exact: true }).fill('Mine');
+  await dlg.getByRole('button', { name: 'Create' }).click();
+  await p.locator('.emu', { hasText: 'Mine' }).waitFor();
+  await p.getByRole('button', { name: 'More for Mine' }).click();
+  await p.getByRole('menuitem', { name: 'Delete emulator…' }).click();
+  // Medium Phone uses the same Android version.
+  eq(await dlg.getByRole('checkbox').count(), 0);
+  await dlg.getByRole('button', { name: 'Delete' }).click();
+  await until(p, () => !document.body.textContent.includes('More for Mine') && ![...document.querySelectorAll('.emu')].some(n => n.textContent.includes('Mine')));
+  await p.getByRole('button', { name: 'More for Pixel Tablet' }).click();
+  await p.getByRole('menuitem', { name: 'Delete emulator…' }).click();
+  await dlg.getByRole('checkbox').click();
+  await dlg.getByText('Frees 11.0 GB').waitFor();
+  await dlg.getByRole('button', { name: 'Delete' }).click();
+  await p.getByText('Deleted Pixel Tablet. Freed 11.0 GB.').waitFor();
+});
+
 check('launch from Apps opens on the phone', async p => {
   await mirror(p);
   const s = await sheet(p, 'Apps');

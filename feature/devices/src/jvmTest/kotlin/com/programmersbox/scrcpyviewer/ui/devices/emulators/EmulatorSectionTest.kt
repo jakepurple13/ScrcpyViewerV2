@@ -5,17 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.pointer.PointerButton
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerType
-import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.onEdt
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import androidx.compose.foundation.layout.padding
@@ -293,47 +288,18 @@ class EmulatorSectionTest {
 
     // --- More menu: Show in Finder, Wipe data ----------------------------------------------------------------------
 
-    /** Finds [text]'s merged node (a menu item or button holds its label). */
-    private fun SceneDriver.node(text: String): SemanticsNode? {
-        var found: SemanticsNode? = null
-        fun walk(n: SemanticsNode) {
-            if (found == null && n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true) found = n
-            n.children.forEach(::walk)
-        }
-        scene.semanticsOwners.forEach { walk(it.rootSemanticsNode) }
-        return found
-    }
-
-    private fun SceneDriver.click(at: Offset) {
-        scene.sendPointerEvent(PointerEventType.Move, at, type = PointerType.Mouse)
-        scene.sendPointerEvent(PointerEventType.Press, at, type = PointerType.Mouse, button = PointerButton.Primary)
-        scene.sendPointerEvent(PointerEventType.Release, at, type = PointerType.Mouse, button = PointerButton.Primary)
-        frames(3)
-    }
-
-    private fun SceneDriver.click(text: String) = click(assertNotNull(node(text), "no $text").boundsInRoot.center)
-
-    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
-    private fun SceneDriver.key(key: Key) {
-        for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) {
-            scene.sendKeyEvent(KeyEvent(key, type))
-            frame()
-        }
-        frames(2)
-    }
-
     /** The menu for [row] on a plain surface; returns the driver and what it sent. */
     private fun menuScene(
         row: EmulatorRow,
         platform: OpenPlatform = OpenPlatform.Mac,
         motion: Boolean = true,
         events: MutableList<Any> = mutableListOf(),
-    ): SceneDriver = SceneDriver(ImageComposeScene(320, 360, Density(1f)) {
+    ): SceneDriver = SceneDriver(ImageComposeScene(320, 420, Density(1f)) {
         ScrcpyViewerTheme(ThemeMode.Light) {
             Surface(Modifier.fillMaxSize()) {
                 Column {
                     EmulatorMenu(
-                        row, onEvent = { events += it }, onDismiss = { events += "dismiss" }, onWipe = { events += "wipe" },
+                        row, onEvent = { events += it }, onDismiss = { events += "dismiss" }, onWipe = { events += "wipe" }, onDelete = { events += "delete" },
                         motion = motion, platform = platform,
                     )
                 }
@@ -401,7 +367,7 @@ class EmulatorSectionTest {
         to: EmulatorRow = row(pixel, AvdState.Running("emulator-5554")),
     ): List<Long> {
         var row by mutableStateOf(from)
-        val scene = ImageComposeScene(320, 360, Density(1f)) {
+        val scene = ImageComposeScene(320, 420, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 Surface(Modifier.fillMaxSize()) {
                     Column { EmulatorMenu(row, {}, {}, motion = motion, platform = OpenPlatform.Mac) }
@@ -416,7 +382,7 @@ class EmulatorSectionTest {
             Snapshot.sendApplyNotifications()
             return List(40) {
                 val next = d.snapshot()
-                diff(last, next, Region(0 until 320, 0 until 360)).also { last = next }
+                diff(last, next, Region(0 until 320, 0 until 420)).also { last = next }
             }
         } finally {
             scene.close()
@@ -557,6 +523,200 @@ class EmulatorSectionTest {
         assertEquals("Wiping data…", subtitle(row(pixel).copy(wiping = true)).text)
         assertEquals("Wiping data…", subtitle(row(pixel, AvdState.Failed("x", cold = false)).copy(wiping = true)).text)
         assertFalse(canWipe(row(pixel).copy(wiping = true)))
+    }
+
+    @Test
+    fun `a row being deleted says so and offers nothing`() {
+        val deleting = row(pixel).copy(deleting = true)
+        assertEquals("Deleting…", subtitle(deleting).text)
+        assertFalse(canWipe(deleting))
+        onEdt {
+            withSection(ui(deleting)) {
+                assertTrue(need("Start").off)
+                assertTrue(need("More").off)
+            }
+        }
+    }
+
+    @Test
+    fun `Delete emulator is last, off while running with Stop it first`() = onEdt {
+        val rows = listOf(
+            row(pixel),
+            row(pixel, AvdState.Failed("Emulator exited (code 1).", cold = false)),
+            row(pixel, booting),
+            row(pixel, AvdState.Running("emulator-5554")),
+            row(pixel, AvdState.Stopping("emulator-5554")),
+            row(pixel).copy(wiping = true), row(pixel).copy(exiting = true), row(pixel).copy(deleting = true),
+        )
+        for (row in rows) {
+            val events = mutableListOf<Any>()
+            val d = menuScene(row, events = events)
+            try {
+                d.frames(20)
+                val item = d.need("Delete emulator…")
+                assertEquals(item.id, d.nodes().last { SemanticsActions.OnClick in it.config }.id, "last")
+                assertEquals(canWipe(row), !item.off, "$row")
+                assertEquals(row.state is AvdState.Running || row.state is AvdState.Booting, item.says("Stop it first"), "$row")
+                d.click("Delete emulator…")
+                assertEquals(if (canWipe(row)) listOf<Any>("dismiss", "delete") else emptyList(), events, "$row")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // --- New and Delete emulator ------------------------------------------------------------------------------------
+
+    private var section by mutableStateOf(EmulatorsUiState())
+    private val events = mutableListOf<EmulatorEvent>()
+
+    /** The section showing [state]; [block] drives it, changes [section] and reads [events]. */
+    private fun withSection(state: EmulatorsUiState, motion: Boolean = true, width: Int = 700, block: SceneDriver.() -> Unit) {
+        section = state
+        events.clear()
+        val d = SceneDriver(ImageComposeScene(width, 900, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                Surface(Modifier.fillMaxSize()) {
+                    Column { EmulatorSection(section, { events += it }, {}, motion = motion, now = { 10_000 }) }
+                }
+            }
+        })
+        try {
+            d.frames(40)
+            d.block()
+        } finally {
+            d.scene.close()
+        }
+    }
+
+    private val images = listOf(testImage(36), testImage(34))
+
+    @Test
+    fun `New sits before the chevron and does not fold the section`() = onEdt {
+        for (width in listOf(240, 360, 700)) withSection(ui(row(pixel)).copy(images = images), width = width) {
+            val new = need("New emulator").boundsInRoot
+            val chevron = need("Collapse").boundsInRoot
+            assertTrue(new.width > 0 && new.right <= chevron.left && chevron.right <= width, "$new, $chevron at $width")
+            click("New emulator")
+            frames(40)
+            assertNotNull(node("Create"), "the dialog is open")
+            assertEquals(emptyList(), events)
+        }
+    }
+
+    @Test
+    fun `New is off with no installed Android version`() = onEdt {
+        withSection(ui(row(pixel))) {
+            val new = need("New emulator")
+            assertTrue(new.off)
+            assertEquals("No Android versions on this computer yet", new.config.getOrNull(SemanticsProperties.StateDescription))
+            click("New emulator")
+            frames(20)
+            assertEquals(null, node("Create"))
+            assertEquals(emptyList(), events)
+            section = section.copy(images = images)
+            frames(5)
+            assertFalse(need("New emulator").off)
+        }
+    }
+
+    @Test
+    fun `Create makes the emulator and opens a folded section`() = onEdt {
+        for (expanded in listOf(true, false)) withSection(ui(row(pixel), expanded = expanded).copy(images = images)) {
+            click("New emulator")
+            frames(40)
+            click("Create")
+            val created = events.filterIsInstance<EmulatorEvent.Create>().single().new
+            assertEquals("Pixel 9 Android 16", created.name)
+            assertEquals(images[0], created.image)
+            assertEquals(if (expanded) emptyList() else listOf(EmulatorEvent.SetExpanded(true)), events.filterIsInstance<EmulatorEvent.SetExpanded>())
+        }
+    }
+
+    @Test
+    fun `with no emulators the section offers to make one`() = onEdt {
+        withSection(ui().copy(images = images)) {
+            assertNotNull(node("No emulators yet"))
+            // The header's button and the card's.
+            val buttons = nodes().filter { SemanticsActions.OnClick in it.config && it.says("New emulator") }
+            assertEquals(2, buttons.size)
+            click(buttons.last().boundsInRoot.center)
+            frames(40)
+            assertNotNull(node("Create"))
+        }
+        withSection(ui()) { assertNotNull(node("No emulators yet. Create one in Android Studio's Device Manager.")) }
+    }
+
+    @Test
+    fun `the menu's Delete emulator asks first, then deletes`() = onEdt {
+        val state = ui(row(pixel), row(tablet)).copy(
+            deletableImages = mapOf(pixel.id to images[1]), imageSizes = mapOf(images[1].sysdir to (3L shl 30)),
+        )
+        withSection(state) {
+            click("More")
+            frames(40)
+            click("Delete emulator…")
+            frames(40)
+            assertNotNull(node("Delete Pixel 9?"))
+            click("Also delete Android 14, 3.0 GB")
+            click("Delete")
+            assertEquals(listOf<EmulatorEvent>(EmulatorEvent.Delete(pixel.id, withImage = true)), events)
+            // The row stays, as "Deleting…", until its emulator is gone.
+            section = section.copy(rows = listOf(row(pixel).copy(deleting = true), row(tablet)))
+            frames(40)
+            assertNotNull(node("Deleting…"))
+        }
+    }
+
+    /** Where the SDK line under the rows is each frame after [change], and before it. */
+    private fun belowRows(motion: Boolean, from: EmulatorsUiState, change: SceneDriver.() -> Unit): Pair<Float, List<Float>> {
+        var before = 0f
+        var after = emptyList<Float>()
+        withSection(from, motion) {
+            before = need("Change").positionInRoot.y
+            change()
+            after = List(70) { frame(); need("Change").positionInRoot.y }
+        }
+        return before to after
+    }
+
+    @Test
+    fun `a new row grows in`() = onEdt {
+        val add: SceneDriver.() -> Unit = { section = section.copy(rows = listOf(row(pixel), row(tablet))) }
+        belowRows(motion = true, ui(row(tablet)), add).let { (from, v) -> assertGlides(from, v, "new row") }
+        belowRows(motion = false, ui(row(tablet)), add).let { (from, v) -> assertSnaps(from, v, "new row") }
+    }
+
+    @Test
+    fun `a deleted row shrinks away while the count changes`() = onEdt {
+        val remove: SceneDriver.() -> Unit = {
+            section = section.copy(rows = listOf(row(tablet)))
+            frame()
+            assertNotNull(node("1"), "the count is new at once")
+            assertNotNull(node("Pixel 9"), "the row is still there")
+            assertEquals(1, nodes().count { it.says("Start") && !it.off }, "but takes no clicks")
+        }
+        for (motion in listOf(true, false)) {
+            val (from, v) = belowRows(motion, ui(row(pixel), row(tablet)), remove)
+            assertTrue(v.last() < from)
+            if (motion) assertGlides(from, v, "deleted row") else assertSnaps(from, v, "deleted row")
+        }
+        withSection(ui(row(pixel), row(tablet))) {
+            section = section.copy(rows = listOf(row(tablet)))
+            frames(70)
+            assertEquals(null, node("Pixel 9"))
+        }
+    }
+
+    @Test
+    fun `leaving rows keep their place, and one that comes back stays`() {
+        fun ids(entries: List<RowEntry>) = entries.joinToString { it.id.take(1) + if (it.present) "" else "-" }
+        fun rows(vararg ids: String) = ids.map { row(avd(it, it)) }
+        val all = nextRowEntries(emptyList(), rows("a", "b", "c", "d"))
+        val without = nextRowEntries(all, rows("c"))
+        assertEquals("a-, b-, c, d-", ids(without))
+        assertEquals("a-, b, c, d-", ids(nextRowEntries(without, rows("b", "c"))))
+        assertEquals("a-, b-, c, d-, e", ids(nextRowEntries(without, rows("c", "e"))))
     }
 
     @Test

@@ -2,43 +2,24 @@ package com.programmersbox.scrcpyviewer.ui.devices.emulators
 
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
-import com.programmersbox.scrcpyviewer.ui.theme.DialogSurface
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
-import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
-import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.rememberTransition
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MenuDefaults
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,7 +56,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,6 +77,9 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -104,6 +87,7 @@ import com.programmersbox.scrcpyviewer.emulator.AvdKind
 import com.programmersbox.scrcpyviewer.emulator.AvdState
 import com.programmersbox.scrcpyviewer.emulator.BootStage
 import com.programmersbox.scrcpyviewer.emulator.SdkLookup
+import com.programmersbox.scrcpyviewer.emulator.SystemImage
 import com.programmersbox.scrcpyviewer.emulator.formatSize
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.animateHeight
@@ -113,7 +97,6 @@ import androidx.compose.animation.animateBounds
 import androidx.compose.ui.layout.LookaheadScope
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.mirror.mirrorOrigin
-import com.programmersbox.scrcpyviewer.ui.theme.Button
 import com.programmersbox.scrcpyviewer.ui.theme.Checkbox
 import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
@@ -127,7 +110,7 @@ import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 internal val EMULATOR_ROW_ONE_LINE_MIN_WIDTH = 300.dp
 
 /**
- * The Devices screen's collapsible Emulators section (placement A): a header with the AVD count and a fold chevron,
+ * The Devices screen's collapsible Emulators section (placement A): a header with the AVD count, New and a fold chevron,
  * then one row per AVD and the SDK line, or the empty / error state. [now] is the wall clock the boot timers read.
  */
 @Composable
@@ -140,24 +123,50 @@ fun EmulatorSection(
     now: () -> Long = System::currentTimeMillis,
 ) {
     val found = state.sdk is SdkLookup.Found
+    var creating by remember { mutableStateOf(false) }
+    NewEmulatorDialog(
+        visible = creating,
+        images = state.images,
+        names = remember(state.rows) { state.rows.mapTo(mutableSetOf()) { it.avd.name } },
+        onCreate = {
+            creating = false
+            onEvent(EmulatorEvent.Create(it))
+            // The new row shows up in here.
+            if (!state.expanded) onEvent(EmulatorEvent.SetExpanded(true))
+        },
+        onDismiss = { creating = false },
+        motion = motion,
+    )
     Column(modifier.fillMaxWidth()) {
         SectionHeader(
             count = if (found) state.rows.size else 0,
             expanded = state.expanded,
             onToggle = { onEvent(EmulatorEvent.SetExpanded(!state.expanded)) },
+            onNew = { creating = true },
+            // Said only once the SDK has been read.
+            newOff = "No Android versions on this computer yet".takeIf { state.sdk != null && state.images.isEmpty() },
+            newEnabled = state.images.isNotEmpty(),
             motion = motion,
         )
         val visible = remember { MutableTransitionState(state.expanded) }
         visible.targetState = state.expanded
         AnimatedVisibility(visible, enter = foldEnter(motion), exit = foldExit(motion)) {
-            SectionBody(state, onEvent, onChooseSdk, motion, now)
+            SectionBody(state, onEvent, onNew = { creating = true }, onChooseSdk, motion, now)
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SectionHeader(count: Int, expanded: Boolean, onToggle: () -> Unit, motion: Boolean) {
+private fun SectionHeader(
+    count: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onNew: () -> Unit,
+    newOff: String?,
+    newEnabled: Boolean,
+    motion: Boolean,
+) {
     Row(
         Modifier.fillMaxWidth().clip(styledCorner(8.dp)).clickable(onClick = onToggle).padding(start = 4.dp, top = 6.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -166,6 +175,22 @@ private fun SectionHeader(count: Int, expanded: Boolean, onToggle: () -> Unit, m
         Text("Emulators", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         CountPill(count, motion)
         Spacer(Modifier.weight(1f))
+        Tooltip(newOff) {
+            FilledTonalButton(
+                onClick = onNew,
+                enabled = newEnabled,
+                // As tall as the chevron, so the header keeps its height.
+                modifier = Modifier.height(28.dp).semantics {
+                    contentDescription = "New emulator"
+                    newOff?.let { stateDescription = it }
+                },
+                contentPadding = PaddingValues(start = 8.dp, end = 12.dp),
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("New", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+            }
+        }
         val label = if (expanded) "Collapse" else "Expand"
         val angle by animateFloatAsState(chevronAngle(expanded), chevronSpec(motion), label = "emulators chevron")
         Tooltip(label) {
@@ -208,6 +233,7 @@ private fun bodyKind(state: EmulatorsUiState): BodyKind = when (state.sdk) {
 private fun SectionBody(
     state: EmulatorsUiState,
     onEvent: (EmulatorEvent) -> Unit,
+    onNew: () -> Unit,
     onChooseSdk: () -> Unit,
     motion: Boolean,
     now: () -> Long,
@@ -222,21 +248,25 @@ private fun SectionBody(
         Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             when (kind) {
                 BodyKind.Loading -> Spacer(Modifier.height(1.dp))
-                BodyKind.NoSdk -> SdkEmpty(
+                BodyKind.NoSdk -> EmptyCard(
                     title = "No Android SDK found",
                     body = "Scrcpy Vwr looked in ANDROID_HOME, ANDROID_SDK_ROOT and " +
                         "${(sdk as? SdkLookup.NotFound)?.defaultPath ?: "the default folder"}. " +
                         "Install Android Studio, or choose the SDK folder.",
-                    onChooseSdk = onChooseSdk,
+                    button = "Choose SDK folder", icon = Icons.Filled.Folder, onClick = onChooseSdk,
                 )
-                BodyKind.NoEmulator -> SdkEmpty(
+                BodyKind.NoEmulator -> EmptyCard(
                     title = "Android Emulator isn't installed",
                     body = "Found the SDK at ${(sdk as? SdkLookup.NoEmulator)?.root?.let { displayPath(it, state.home) } ?: "its folder"}, " +
                         "but not its emulator. Install Android Emulator in Android Studio's SDK Manager, or choose another SDK folder.",
-                    onChooseSdk = onChooseSdk,
+                    button = "Choose SDK folder", icon = Icons.Filled.Folder, onClick = onChooseSdk,
                 )
                 BodyKind.NoAvds -> {
-                    Text(
+                    if (state.images.isNotEmpty()) EmptyCard(
+                        title = "No emulators yet",
+                        body = "Create a virtual phone, tablet, watch or TV to use without a real device.",
+                        button = "New emulator", icon = Icons.Filled.Add, onClick = onNew,
+                    ) else Text(
                         "No emulators yet. Create one in Android Studio's Device Manager.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -244,9 +274,10 @@ private fun SectionBody(
                     )
                     (sdk as? SdkLookup.Found)?.let { SdkLine(it, state.home, onChooseSdk) }
                 }
-                BodyKind.Rows -> {
-                    state.rows.forEach { row ->
-                        key(row.avd.id) { EmulatorRowItem(row, onEvent, motion = motion, now = now) }
+                BodyKind.Rows -> Column {
+                    AnimatedEmulatorRows(state.rows, motion) { row ->
+                        val image = state.deletableImages[row.avd.id]
+                        EmulatorRowItem(row, onEvent, motion = motion, now = now, image = image, imageSize = image?.let { state.imageSizes[it.sysdir] })
                     }
                     (sdk as? SdkLookup.Found)?.let { SdkLine(it, state.home, onChooseSdk) }
                 }
@@ -261,12 +292,12 @@ internal fun displayPath(path: Path, home: Path?): String {
     return "~" + File.separator + home.relativize(path).toString()
 }
 
-/** The No SDK and No emulator states: a dashed box with what was found and a Choose SDK folder button. */
+/** What stands in for the rows: a dashed box that says why there are none, with one button. */
 @Composable
-internal fun SdkEmpty(title: String, body: String, onChooseSdk: () -> Unit, modifier: Modifier = Modifier) {
+private fun EmptyCard(title: String, body: String, button: String, icon: ImageVector, onClick: () -> Unit) {
     val outline = MaterialTheme.colorScheme.outlineVariant
     Column(
-        modifier.fillMaxWidth()
+        Modifier.fillMaxWidth()
             .drawBehind {
                 val stroke = 1.dp.toPx()
                 drawRoundRect(
@@ -282,10 +313,10 @@ internal fun SdkEmpty(title: String, body: String, onChooseSdk: () -> Unit, modi
     ) {
         Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
         Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FilledTonalButton(onClick = onChooseSdk, contentPadding = PaddingValues(start = 12.dp, end = 16.dp)) {
-            Icon(Icons.Filled.Folder, contentDescription = null, Modifier.size(18.dp))
+        FilledTonalButton(onClick = onClick, contentPadding = PaddingValues(start = 12.dp, end = 16.dp)) {
+            Icon(icon, contentDescription = null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Choose SDK folder")
+            Text(button)
         }
     }
 }
@@ -322,7 +353,7 @@ private val AvdState.serialOrNull: String?
         else -> null
     }
 
-private fun AvdKind.icon(): ImageVector = when (this) {
+internal fun AvdKind.icon(): ImageVector = when (this) {
     AvdKind.Phone -> Icons.Filled.PhoneAndroid
     AvdKind.Tablet -> Icons.Filled.TabletAndroid
     AvdKind.Watch -> Icons.Filled.Watch
@@ -330,29 +361,33 @@ private fun AvdKind.icon(): ImageVector = when (this) {
 }
 
 /** Below this an AVD has never started: it only has its config files, and would read "0.0 MB". */
-private const val MIN_SHOWN_SIZE = 1L shl 20
+internal const val MIN_SHOWN_SIZE = 1L shl 20
 
 /** A row's subtitle: what the AVD is (Stopped), the boot stage, the serial, or the failure. */
 internal data class Subtitle(val text: String, val mono: Boolean = false, val error: Boolean = false)
 
-internal fun subtitle(row: EmulatorRow): Subtitle = if (row.wiping) Subtitle("Wiping data…") else when (val s = row.state) {
-    AvdState.Stopped -> Subtitle(
-        listOfNotNull(
-            row.avd.apiLabel?.let { "API $it" },
-            row.avd.androidVersion?.let { "Android $it" },
-            row.size?.takeIf { it >= MIN_SHOWN_SIZE }?.let(::formatSize),
-        ).joinToString(" · "),
-    )
-    is AvdState.Booting -> Subtitle(
-        when (s.stage) {
-            BootStage.Starting -> "Starting emulator…"
-            BootStage.Booting -> "Booting Android…"
-            BootStage.WaitingForAdb -> "Waiting for adb…"
-        },
-    )
-    is AvdState.Running -> Subtitle(s.serial, mono = true)
-    is AvdState.Stopping -> Subtitle(s.serial, mono = true)
-    is AvdState.Failed -> Subtitle(s.reason, error = true)
+internal fun subtitle(row: EmulatorRow): Subtitle = when {
+    row.deleting -> Subtitle("Deleting…")
+    row.wiping -> Subtitle("Wiping data…")
+    else -> when (val s = row.state) {
+        AvdState.Stopped -> Subtitle(
+            listOfNotNull(
+                row.avd.apiLabel?.let { "API $it" },
+                row.avd.androidVersion?.let { "Android $it" },
+                row.size?.takeIf { it >= MIN_SHOWN_SIZE }?.let(::formatSize),
+            ).joinToString(" · "),
+        )
+        is AvdState.Booting -> Subtitle(
+            when (s.stage) {
+                BootStage.Starting -> "Starting emulator…"
+                BootStage.Booting -> "Booting Android…"
+                BootStage.WaitingForAdb -> "Waiting for adb…"
+            },
+        )
+        is AvdState.Running -> Subtitle(s.serial, mono = true)
+        is AvdState.Stopping -> Subtitle(s.serial, mono = true)
+        is AvdState.Failed -> Subtitle(s.reason, error = true)
+    }
 }
 
 /** Seconds since [startedAt] (wall clock), checked each frame and changed once a second; 0 when null. */
@@ -374,7 +409,8 @@ private fun rememberElapsedSeconds(startedAt: Long?, now: () -> Long): State<Int
 
 /**
  * One AVD: kind icon, name over subtitle (and the boot track), the state controls, and More. While it has a serial the
- * row registers itself as that serial's mirror origin, so "Mirror when ready" grows the window out of it.
+ * row registers itself as that serial's mirror origin, so "Mirror when ready" grows the window out of it. [image] is its
+ * Android version when deleting the AVD can take that along, [imageSize] its size once measured.
  */
 @Composable
 internal fun EmulatorRowItem(
@@ -384,6 +420,8 @@ internal fun EmulatorRowItem(
     motion: Boolean = !LocalReduceMotion.current,
     now: () -> Long = System::currentTimeMillis,
     menuInitiallyOpen: Boolean = false,
+    image: SystemImage? = null,
+    imageSize: Long? = null,
 ) {
     val shape = styledCorner(12.dp)
     val booting = row.state as? AvdState.Booting
@@ -397,6 +435,20 @@ internal fun EmulatorRowItem(
             onEvent(EmulatorEvent.Wipe(row.avd.id))
         },
         onDismiss = { confirmWipe = false },
+        motion = motion,
+    )
+    var confirmDelete by remember { mutableStateOf(false) }
+    DeleteEmulatorDialog(
+        // One deleted from elsewhere (its row is leaving) has nothing left to ask.
+        visible = confirmDelete && !row.deleting,
+        row = row,
+        image = image,
+        imageSize = imageSize,
+        onDelete = { withImage ->
+            confirmDelete = false
+            onEvent(EmulatorEvent.Delete(row.avd.id, withImage))
+        },
+        onDismiss = { confirmDelete = false },
         motion = motion,
     )
     EmulatorRowLayout(
@@ -419,7 +471,7 @@ internal fun EmulatorRowItem(
             }
         },
         controls = { RowControls(row, elapsed, onEvent, motion) },
-        more = { MoreButton(row, onEvent, menuInitiallyOpen, motion, onWipe = { confirmWipe = true }) },
+        more = { MoreButton(row, onEvent, menuInitiallyOpen, motion, onWipe = { confirmWipe = true }, onDelete = { confirmDelete = true }) },
     )
 }
 
@@ -561,9 +613,9 @@ private fun RowControls(row: EmulatorRow, elapsed: State<Int>, onEvent: (Emulato
             label = "emulator button",
         ) { kind ->
             when (kind) {
-                // Held off while the AVD's data is being wiped (the launcher refuses it too).
-                ButtonKind.Start -> TonalAction("Start", Icons.Filled.PlayArrow, enabled = !row.wiping) { onEvent(EmulatorEvent.Start(id)) }
-                ButtonKind.Retry -> TonalAction("Retry", Icons.Filled.Replay, enabled = !row.wiping) { onEvent(EmulatorEvent.Retry(id)) }
+                // Held off while the AVD's files are being wiped or deleted (the launcher refuses it too).
+                ButtonKind.Start -> TonalAction("Start", Icons.Filled.PlayArrow, enabled = !row.wiping && !row.deleting) { onEvent(EmulatorEvent.Start(id)) }
+                ButtonKind.Retry -> TonalAction("Retry", Icons.Filled.Replay, enabled = !row.wiping && !row.deleting) { onEvent(EmulatorEvent.Retry(id)) }
                 ButtonKind.Stop -> Tooltip("Stop") {
                     IconButton(onClick = { onEvent(EmulatorEvent.Stop(id)) }, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Filled.Stop, contentDescription = "Stop", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -643,32 +695,37 @@ private fun MoreButton(
     initiallyOpen: Boolean,
     motion: Boolean,
     onWipe: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     var open by remember { mutableStateOf(initiallyOpen) }
+    val alpha by animateFloatAsState(if (row.deleting) MENU_ITEM_DISABLED_ALPHA else 1f, menuItemAlphaSpec(motion), label = "more button")
     Box {
         Tooltip("More") {
-            IconButton(onClick = { open = !open }, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Filled.MoreVert, contentDescription = "More", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(onClick = { open = !open }, enabled = !row.deleting, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    Icons.Filled.MoreVert, contentDescription = "More", Modifier.size(18.dp).graphicsLayer { this.alpha = alpha },
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            EmulatorMenu(row, onEvent, onDismiss = { open = false }, onWipe = onWipe, motion = motion)
+        DropdownMenu(expanded = open && !row.deleting, onDismissRequest = { open = false }) {
+            EmulatorMenu(row, onEvent, onDismiss = { open = false }, onWipe = onWipe, onDelete = onDelete, motion = motion)
         }
     }
 }
 
 /**
- * Wipe data… is offered only for an AVD that is not running (Stopped or Failed), whose emulator process has exited,
- * and that is not being wiped already.
+ * Wipe data… and Delete emulator… are offered only for an AVD that is not running (Stopped or Failed), whose emulator
+ * process has exited, and that is not being wiped or deleted already.
  */
 internal fun canWipe(row: EmulatorRow): Boolean =
-    (row.state is AvdState.Stopped || row.state is AvdState.Failed) && !row.wiping && !row.exiting
+    (row.state is AvdState.Stopped || row.state is AvdState.Failed) && !row.wiping && !row.exiting && !row.deleting
 
 /**
  * The ⋮ menu's items: the AVD id, Cold boot (Stopped or Failed only), the Mirror when ready and Show emulator window
- * checkboxes (which leave the menu open), a divider, Show in Finder / Show in folder, and Wipe data… ([onWipe] opens
- * its confirm dialog; enabled only when [canWipe]). Cold boot comes and goes, and Wipe data's enabled state changes,
- * with a crossfade. Internal for screenshots (popups do not render offscreen).
+ * checkboxes (which leave the menu open), a divider, Show in Finder / Show in folder, Wipe data… and Delete emulator…
+ * ([onWipe] and [onDelete] open their confirm dialogs; both enabled only when [canWipe]). Cold boot comes and goes, and
+ * the last two's enabled state changes, with a crossfade. Internal for screenshots (popups do not render offscreen).
  */
 @Composable
 fun EmulatorMenu(
@@ -676,6 +733,7 @@ fun EmulatorMenu(
     onEvent: (EmulatorEvent) -> Unit,
     onDismiss: () -> Unit,
     onWipe: () -> Unit = {},
+    onDelete: () -> Unit = {},
     motion: Boolean = !LocalReduceMotion.current,
     platform: OpenPlatform = OpenPlatform.current(),
 ) {
@@ -685,7 +743,7 @@ fun EmulatorMenu(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
     )
-    val canColdBoot = (row.state is AvdState.Stopped || row.state is AvdState.Failed) && !row.wiping
+    val canColdBoot = (row.state is AvdState.Stopped || row.state is AvdState.Failed) && !row.wiping && !row.deleting
     val coldBoot = remember { MutableTransitionState(canColdBoot) }
     coldBoot.targetState = canColdBoot
     AnimatedVisibility(coldBoot, enter = menuItemEnter(motion), exit = menuItemExit(motion)) {
@@ -711,32 +769,44 @@ fun EmulatorMenu(
         onClick = { onDismiss(); onEvent(EmulatorEvent.Reveal(id)) },
         leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null, Modifier.size(18.dp)) },
     )
-    val wipeEnabled = canWipe(row)
-    // Always error-coloured; disabled, it fades to 38 % rather than switching colour in one frame.
-    val wipeAlpha by animateFloatAsState(
-        if (wipeEnabled) 1f else MENU_ITEM_DISABLED_ALPHA, menuItemAlphaSpec(motion), label = "wipe item",
+    val stopped = canWipe(row)
+    DangerMenuItem("Wipe data…", Icons.Filled.Replay, stopped, onClick = { onDismiss(); onWipe() }, motion)
+    DangerMenuItem(
+        "Delete emulator…", Icons.Filled.Delete, stopped, onClick = { onDismiss(); onDelete() }, motion,
+        hint = "Stop it first".takeIf { row.state is AvdState.Running || row.state is AvdState.Booting },
     )
+}
+
+/** Always error-colored; disabled, it fades to 38 % rather than switching color in one frame. */
+@Composable
+private fun DangerMenuItem(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit, motion: Boolean, hint: String? = null) {
+    val alpha by animateFloatAsState(if (enabled) 1f else MENU_ITEM_DISABLED_ALPHA, menuItemAlphaSpec(motion), label = "danger item")
     val error = MaterialTheme.colorScheme.error
     DropdownMenuItem(
-        text = { Text("Wipe data…") },
-        onClick = { onDismiss(); onWipe() },
-        enabled = wipeEnabled,
-        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, Modifier.size(18.dp)) },
+        text = {
+            Column {
+                Text(label)
+                val shown = heldWhileLeaving(hint != null, hint)
+                AnimatedVisibility(hint != null, enter = growEnter(motion), exit = shrinkExit(motion)) {
+                    Text(shown.orEmpty(), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        onClick = onClick,
+        enabled = enabled,
+        leadingIcon = { Icon(icon, contentDescription = null, Modifier.size(18.dp)) },
         colors = MenuDefaults.itemColors(
             textColor = error, leadingIconColor = error, disabledTextColor = error, disabledLeadingIconColor = error,
         ),
-        modifier = Modifier.graphicsLayer { alpha = wipeAlpha },
+        modifier = Modifier.graphicsLayer { this.alpha = alpha },
     )
 }
 
 /**
- * Confirms Wipe data for [name]: "Wipe <name>?", what it erases, Cancel and an error-coloured Wipe data. The scrim
- * fades in over 300 ms while the card scales from .88 and rises 14 dp over 450 ms; closing reverses over 150 ms
- * (reduced motion: 150 ms fades). Esc, a click on the scrim and Cancel close it without wiping; focus starts on Cancel,
- * so Enter there cancels, and Enter on Wipe data confirms. A real [Dialog] layer, so it covers the window and keeps
- * keyboard focus inside.
+ * Confirms Wipe data for [name]: "Wipe <name>?", what it erases, Cancel and an error-colored Wipe data, in the shell of
+ * [EmulatorDialog]. Esc, a click on the scrim and Cancel close it without wiping; focus starts on Cancel, so Enter there
+ * cancels, and Enter on Wipe data confirms.
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun WipeDialog(
     visible: Boolean,
@@ -744,107 +814,21 @@ fun WipeDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     motion: Boolean = !LocalReduceMotion.current,
-) {
-    val shown = remember { MutableTransitionState(false) }
-    shown.targetState = visible
-    if (!shown.currentState && !shown.targetState) return
-    // Only the first click or key acts: while it closes, the rest do nothing.
-    val confirm = {
-        if (shown.targetState) {
-            shown.targetState = false
-            onConfirm()
-        }
-    }
-    val dismiss = {
-        if (shown.targetState) {
-            shown.targetState = false
-            onDismiss()
-        }
-    }
-    val scrimColor = remember { DialogProperties().scrimColor }
-    Dialog(
-        onDismissRequest = dismiss,
-        properties = DialogProperties(
-            dismissOnClickOutside = false,
-            usePlatformDefaultWidth = false,
-            usePlatformInsets = false,
-            scrimColor = Color.Transparent,
-            animateTransition = false,
-        ),
-    ) {
-        val transition = rememberTransition(shown, label = "wipe dialog")
-        val scrim by transition.animateFloat({ wipeScrimSpec(motion, targetState) }, label = "scrim") { if (it) 1f else 0f }
-        val card by transition.animateFloat({ wipeCardSpec(motion, targetState) }, label = "card") { if (it) 1f else 0f }
-        val fade by transition.animateFloat({ wipeCardFadeSpec(motion, targetState) }, label = "fade") { if (it) 1f else 0f }
-        val rise = with(LocalDensity.current) { WIPE_CARD_RISE.toPx() }
-        Box(
-            Modifier.fillMaxSize()
-                .drawBehind { drawRect(scrimColor, alpha = scrimColor.alpha * scrim) }
-                .pointerInput(Unit) { detectTapGestures { dismiss() } }
-                // Esc closes it wherever focus is inside (the dialog layer's own Esc handling may also call dismiss).
-                .onPreviewKeyEvent {
-                    if (it.key == Key.Escape && it.type == KeyEventType.KeyDown) {
-                        dismiss()
-                        true
-                    } else {
-                        false
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            WipeCard(
-                name, confirm, dismiss,
-                Modifier.padding(24.dp).graphicsLayer {
-                    val scale = WIPE_CARD_FROM_SCALE + (1f - WIPE_CARD_FROM_SCALE) * card
-                    scaleX = scale
-                    scaleY = scale
-                    translationY = (1f - card) * rise
-                    alpha = fade
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun WipeCard(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit, modifier: Modifier) {
-    val style = currentStyle
-    val shape = if (style == ThemeStyle.Retro) RectangleShape else MaterialTheme.shapes.extraLarge
-    val cancelFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
-    DialogSurface(
-        // Taps on the card stay off the scrim, which closes the dialog.
-        modifier.widthIn(max = 400.dp).pointerInput(Unit) { detectTapGestures { } },
-        shape = shape,
-    ) {
-        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Wipe $name?", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
-            Text(
-                "This erases apps, accounts and files on the emulator. It can't be undone.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onDismiss, Modifier.focusRequester(cancelFocus)) { Text("Cancel") }
-                Button(
-                    onConfirm,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                ) { Text("Wipe data") }
-            }
-        }
+) = EmulatorDialog(visible, onDismiss, Modifier.padding(24.dp).widthIn(max = 400.dp), motion) { close ->
+    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Wipe $name?", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
+        Text(
+            "This erases apps, accounts and files on the emulator. It can't be undone.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        DangerButtons("Wipe data", onConfirm = { close(onConfirm) }, onCancel = { close(onDismiss) }, modifier = Modifier.padding(top = 8.dp))
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Tooltip(label: String, content: @Composable () -> Unit) {
+private fun Tooltip(label: String?, content: @Composable () -> Unit) {
     TooltipArea(
-        tooltip = { LabelTooltip(label) },
+        tooltip = { if (label != null) LabelTooltip(label) },
     ) { content() }
 }
