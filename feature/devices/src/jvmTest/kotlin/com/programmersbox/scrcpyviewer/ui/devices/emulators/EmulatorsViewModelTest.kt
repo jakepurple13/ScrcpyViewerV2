@@ -27,7 +27,9 @@ import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorRequests
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -177,8 +179,9 @@ class EmulatorsViewModelTest {
         sizeOf: (Path) -> Long? = { measured += it.fileName.toString(); 8_804_682_956L },
         reveal: (Path) -> Unit = { error("no reveal expected") },
         fingerprintOf: (Path) -> Any? = ::avdFingerprint,
+        scope: CoroutineScope = backgroundScope,
     ) = EmulatorsViewModel(
-        launcher, settings, EmulatorEnvironment(env::get, home, sizeOf), backgroundScope, os = OpenPlatform.Linux, io = io,
+        launcher, settings, EmulatorEnvironment(env::get, home, sizeOf), scope, os = OpenPlatform.Linux, io = io,
         reveal = reveal, fingerprintOf = fingerprintOf,
     ).also {
         it.onEvent(EmulatorEvent.Reload)
@@ -536,7 +539,7 @@ class EmulatorsViewModelTest {
         vm.onEvent(EmulatorEvent.Create(newAvd(image)))
         runCurrent()
         assertEquals(listOf("Pixel 9", "Zebra"), vm.state.value.rows.map { it.avd.name })
-        assertEquals(listOf(EmulatorNotice("Pixel 9 is ready", startAvdId = "Pixel_9")), notices)
+        assertEquals(listOf(EmulatorNotice("Pixel 9 was created.", startAvdId = "Pixel_9")), notices)
         assertEquals(mapOf("Pixel_9" to image), vm.state.value.deletableImages)
     }
 
@@ -673,6 +676,84 @@ class EmulatorsViewModelTest {
         assertEquals(listOf(kept), vm.state.value.images)
         assertFalse(Files.exists(image.dir))
         assertEquals(listOf("Deleted Pixel 9. Freed 2.0 GB."), notices.map { it.text })
+    }
+
+    @Test
+    fun `an image that was deleted is measured again once it is back`() = runTest {
+        sdk()
+        installImage(34)
+        avd("Pixel_9", "Pixel 9", api = 34, abi = hostAbi())
+        val vm = viewModel(fingerprintOf = { "same" })
+        vm.onEvent(EmulatorEvent.Delete("Pixel_9", withImage = true))
+        runCurrent()
+        measured.clear()
+        installImage(34)
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        assertEquals(listOf(hostAbi()), measured)
+    }
+
+    @Test
+    fun `an image another emulator uses by now is kept, and the notice says so`() = runTest {
+        sdk()
+        val image = installImage(34)
+        avd("Pixel_9", "Pixel 9", api = 34, abi = hostAbi())
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        // Made while the delete dialog was open.
+        avd("Tablet", "Tablet", api = 34, abi = hostAbi())
+        vm.onEvent(EmulatorEvent.Reload)
+        runCurrent()
+        assertEquals(emptyMap(), vm.state.value.deletableImages)
+        vm.onEvent(EmulatorEvent.Delete("Pixel_9", withImage = true))
+        runCurrent()
+        assertEquals(listOf("Deleted Pixel 9. Android 14 was kept: another emulator uses it."), notices.map { it.text })
+        assertEquals(listOf(image), vm.state.value.images)
+    }
+
+    @Test
+    fun `a new avd's image is not deletable with another one, before the catalog is read again`() = runTest {
+        sdk()
+        val image = installImage(34)
+        val other = installImage(35)
+        avd("Alone", "Alone", api = 34, abi = hostAbi())
+        avd("Other", "Other", api = 35, abi = hostAbi())
+        val disk = HeldDispatcher()
+        val vm = viewModel(io = disk)
+        disk.release()
+        runCurrent()
+        assertEquals(mapOf("Alone" to image, "Other" to other), vm.state.value.deletableImages)
+        vm.onEvent(EmulatorEvent.Create(newAvd(image)))
+        runCurrent()
+        assertEquals(mapOf("Other" to other), vm.state.value.deletableImages)
+    }
+
+    @Test
+    fun `a create and a delete finish after the view model is cleared`() = runTest {
+        sdk()
+        val image = installImage(34)
+        avd("Tablet", "Tablet")
+        for ((event, notice) in listOf(
+            EmulatorEvent.Create(newAvd(image)) to "Pixel 9 was created.",
+            EmulatorEvent.Delete("Tablet", withImage = false) to "Deleted Tablet. Freed 1.0 GB.",
+        )) {
+            val disk = HeldDispatcher()
+            val launcher = launcher(ioContext = disk)
+            val notices = notices(launcher)
+            val vmScope = CoroutineScope(backgroundScope.coroutineContext + Job())
+            val vm = viewModel(launcher, scope = vmScope)
+            vm.onEvent(event)
+            runCurrent()
+            vmScope.cancel()
+            runCurrent()
+            assertEquals(emptyList(), notices)
+            disk.release()
+            runCurrent()
+            assertEquals(listOf(notice), notices.map { it.text })
+        }
+        assertTrue(Files.exists(avdHome.resolve("Pixel_9.ini")))
+        assertFalse(Files.exists(avdHome.resolve("Tablet.ini")))
     }
 
     @Test

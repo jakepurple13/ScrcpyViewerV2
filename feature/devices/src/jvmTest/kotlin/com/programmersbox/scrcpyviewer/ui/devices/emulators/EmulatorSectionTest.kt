@@ -284,6 +284,8 @@ class EmulatorSectionTest {
     fun `subtitle parts missing are left out`() {
         assertEquals("API 36 · Android 16 · 8.2 GB", subtitle(row(pixel)).text)
         assertEquals("API 36 · Android 16", subtitle(row(pixel).copy(size = null)).text)
+        assertEquals("API 36 · Android 16", subtitle(row(pixel).copy(size = 4096)).text, "never started: only its config")
+        assertEquals("API 36 · Android 16 · 1.0 MB", subtitle(row(pixel).copy(size = 1L shl 20)).text)
         assertEquals("", subtitle(EmulatorRow(Avd("x", "x", null, null, AvdKind.Phone, root), AvdState.Stopped, null, EmulatorPrefs())).text)
         assertEquals(Subtitle("emulator-5554", mono = true), subtitle(row(pixel, AvdState.Running("emulator-5554"))))
         assertEquals("Waiting for adb…", subtitle(row(pixel, booting.copy(stage = BootStage.WaitingForAdb))).text)

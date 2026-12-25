@@ -258,7 +258,12 @@ class EmulatorsViewModel(
             val avd = result.await().getOrNull() ?: return@launch
             // Listed before the catalog is read again: the notice's Start looks it up here. A read that ended just now
             // can have it already.
-            catalog.update { c -> c.copy(avds = (c.avds.filter { it.id != avd.id } + avd).sortedWith(avdOrder)) }
+            catalog.update { c ->
+                c.copy(
+                    avds = (c.avds.filter { it.id != avd.id } + avd).sortedWith(avdOrder),
+                    deletableImages = c.deletableImages.filterValues { it.sysdir != avd.sysdir },
+                )
+            }
             reload()
         }
     }
@@ -268,14 +273,17 @@ class EmulatorsViewModel(
         val current = catalog.value
         val sdk = (current.sdk as? SdkLookup.Found)?.sdk ?: return
         val avd = current.avds.firstOrNull { it.id == avdId } ?: return
-        val image = if (withImage) current.deletableImages[avdId] else null
+        // One that stopped being deletable while the dialog was open is passed on too: the launcher keeps it and says why.
+        val image = if (withImage) current.deletableImages[avdId] ?: current.images.firstOrNull { it.sysdir == avd.sysdir } else null
         val result = launcher.launchDelete(avd, image, sdk.root, avdHome(env, home))
         viewModelScope.launch {
             if (result.await().isSuccess) {
-                // A new AVD can get the same folder. Stopped first, or a measurement still running could put the size back.
+                // A new AVD can get the same folder, and an image can come back. Stopped first, or a measurement still
+                // running could put a size back. An image that was kept is measured again.
                 sizeJob?.cancel()
-                sizes.update { known -> known.filterKeys { it != avd.dir } }
-                measuredAs.remove(avd.dir)
+                val gone = listOfNotNull(avd.dir, image?.dir)
+                sizes.update { known -> known.filterKeys { it !in gone } }
+                gone.forEach { measuredAs.remove(it) }
                 catalog.update { it.copy(avds = it.avds - avd) }
             }
             // Also after a failure: it may have deleted some of the files, or found the AVD gone.

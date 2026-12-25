@@ -12,6 +12,7 @@ import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent.EmulatorStarted
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorRequests
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorOrigins
 import java.awt.Rectangle
 import java.util.concurrent.Executors
@@ -1068,6 +1070,27 @@ class EmulatorLauncherTest {
         assertFalse(exists(d))
         assertTrue(exists(android14.dir.resolve("system.img")))
         assertEquals(listOf("Deleted Pixel 9. Android 14 was kept: another emulator uses it."), notices.map { it.text })
+    }
+
+    @Test
+    fun `a create of the same name during a delete does not lose its image unnoticed`() = runTest {
+        lateinit var launcher: EmulatorLauncher
+        lateinit var created: Deferred<Result<Avd>>
+        val new = NewAvd("Pixel 9 API 36", deviceProfiles.first(), android14)
+        // The id is free here, and the image not deleted yet.
+        launcher = launcher(deleteAvd = { avd, keep ->
+            deleteAvdFiles(avd, keep)
+            created = launcher.launchCreate(new, dir)
+            yield()
+        })
+        val notices = notices(launcher)
+        savedAvd(pixel)
+        installAndroid14()
+        assertTrue(launcher.deletePixel(android14).isSuccess)
+        assertTrue(created.await().isFailure)
+        assertEquals(emptyList(), readAvds(dir))
+        assertFalse(exists(android14.dir))
+        assertEquals("Couldn't create Pixel 9 API 36: Android 14 is no longer on this computer.", notices.last().text)
     }
 
     @Test

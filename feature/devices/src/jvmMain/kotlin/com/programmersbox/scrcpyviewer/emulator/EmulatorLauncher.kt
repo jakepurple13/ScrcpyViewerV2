@@ -165,7 +165,10 @@ class EmulatorLauncher(
     private val _wiping = MutableStateFlow<Set<String>>(emptySet())
     private val _deleting = MutableStateFlow<Set<String>>(emptySet())
 
-    /** One create at a time, so two can't pick the same id, and none while an image is deleted: it could be the one it uses. */
+    /**
+     * One create at a time, so two can't pick the same id, and none during a delete. The delete frees the id, and a new
+     * AVD that took it would pass for the deleted one when the image is checked, and lose that image.
+     */
     private val createLock = Mutex()
 
     // All guarded by [lock].
@@ -308,7 +311,7 @@ class EmulatorLauncher(
             Result.failure(e)
         }
         val notice = result.fold(
-            onSuccess = { EmulatorNotice("${it.name} is ready", startAvdId = it.id) },
+            onSuccess = { EmulatorNotice("${it.name} was created.", startAvdId = it.id) },
             onFailure = { EmulatorNotice("Couldn't create ${new.name}: ${failureText(it)}") },
         )
         _notices.tryEmit(notice)
@@ -357,14 +360,15 @@ class EmulatorLauncher(
         val folder = checkedAvdFolder(avd, keep)
         val avdBytes = sizeOf(folder)
         val imageBytes = image?.let { imageFolder(it.dir, sdkRoot) }?.let(sizeOf)
-        deleteAvd(avd, keep)
-        settings.update { it.copy(emulatorPrefs = it.emulatorPrefs - avd.id) }
-        synchronized(lock) {
-            // A new AVD can get the same id, and must not show this one's failed start.
-            if (stateOf(avd.id) is AvdState.Failed) set(avd.id, AvdState.Stopped)
+        val imageStays = createLock.withLock {
+            deleteAvd(avd, keep)
+            settings.update { it.copy(emulatorPrefs = it.emulatorPrefs - avd.id) }
+            synchronized(lock) {
+                // A new AVD can get the same id, and must not show this one's failed start.
+                if (stateOf(avd.id) is AvdState.Failed) set(avd.id, AvdState.Stopped)
+            }
+            image?.let { deleteUnusedImage(avd, it, sdkRoot, avdHome) }
         }
-
-        val imageStays = image?.let { createLock.withLock { deleteUnusedImage(avd, it, sdkRoot, avdHome) } }
         if (imageStays != null) return Deleted(avdBytes ?: 0, "Deleted ${avd.name}. $imageStays")
         val sizes = if (image == null) listOf(avdBytes) else listOf(avdBytes, imageBytes)
         val freed = sizes.sumOf { it ?: 0 }

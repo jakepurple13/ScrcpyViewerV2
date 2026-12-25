@@ -329,6 +329,9 @@ private fun AvdKind.icon(): ImageVector = when (this) {
     AvdKind.Tv -> Icons.Filled.Tv
 }
 
+/** Below this an AVD has never started: it only has its config files, and would read "0.0 MB". */
+private const val MIN_SHOWN_SIZE = 1L shl 20
+
 /** A row's subtitle: what the AVD is (Stopped), the boot stage, the serial, or the failure. */
 internal data class Subtitle(val text: String, val mono: Boolean = false, val error: Boolean = false)
 
@@ -337,7 +340,7 @@ internal fun subtitle(row: EmulatorRow): Subtitle = if (row.wiping) Subtitle("Wi
         listOfNotNull(
             row.avd.apiLabel?.let { "API $it" },
             row.avd.androidVersion?.let { "Android $it" },
-            row.size?.let(::formatSize),
+            row.size?.takeIf { it >= MIN_SHOWN_SIZE }?.let(::formatSize),
         ).joinToString(" · "),
     )
     is AvdState.Booting -> Subtitle(
