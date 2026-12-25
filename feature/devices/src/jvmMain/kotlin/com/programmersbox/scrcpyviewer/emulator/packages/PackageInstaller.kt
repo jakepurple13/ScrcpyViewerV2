@@ -89,8 +89,8 @@ class PackageInstaller internal constructor(
      * cancel waits until everything temporary is deleted; one that comes after the last step leaves the package installed.
      *
      * [beforeReplace] is only called to replace a tool, even an incomplete one, since that can be running too. It is called
-     * once the new package is ready, and must call `move`, which replaces it. It may wait first, until nothing uses the old one, and is still in charge when that has to go back.
-     * Without it, the old one is replaced at once.
+     * once the new package is ready, and must call `move`, which replaces the old one. It may wait first, until nothing uses
+     * that, and is still in charge when it has to go back. Without it, the old one is replaced at once.
      * [onStep] is called on a background thread.
      */
     suspend fun install(
