@@ -158,7 +158,7 @@ internal fun chipEnter(motion: Boolean, risePx: Int): EnterTransition =
 internal fun chipExit(motion: Boolean): ExitTransition =
     if (motion) {
         fadeOut(tween(CONTROLS_OUT_MILLIS, easing = EmphasizedAccelerate)) +
-            shrinkHorizontally(layoutSpring(), shrinkTowards = Alignment.End)
+            shrinkHorizontally(collapseSpring(), shrinkTowards = Alignment.End)
     } else {
         fadeOut(reduced())
     }

@@ -180,7 +180,7 @@ class EmulatorRowNarrowTest {
         for (window in listOf(360, 520, 700, 1000)) {
             val image = testImage(36)
             val state = avds.copy(
-                rows = listOf(row(avd("Pixel_9", "Pixel 9"))), expanded = true, images = listOf(image), deletableImages = mapOf("Pixel_9" to image),
+                rows = listOf(row(avd("Pixel_9", "Pixel 9"))), expanded = true, offers = listOf(image), deletableImages = mapOf("Pixel_9" to image),
             )
             val driver = SceneDriver(ImageComposeScene(window, 800, Density(1f)) {
                 ScrcpyViewerTheme(ThemeMode.Light) {

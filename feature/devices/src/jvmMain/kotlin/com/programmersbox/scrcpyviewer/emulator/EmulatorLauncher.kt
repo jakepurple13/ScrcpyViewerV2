@@ -188,6 +188,11 @@ class EmulatorLauncher(
 
     val notices: SharedFlow<EmulatorNotice> = _notices.asSharedFlow()
 
+    /** A notice about an emulator that this launcher doesn't know yet, such as one that is still downloading. */
+    internal fun announce(text: String) {
+        _notices.tryEmit(EmulatorNotice(text))
+    }
+
     /** AVD ids whose data is being wiped: they cannot start until it finishes. */
     val wiping: StateFlow<Set<String>> = _wiping.asStateFlow()
 

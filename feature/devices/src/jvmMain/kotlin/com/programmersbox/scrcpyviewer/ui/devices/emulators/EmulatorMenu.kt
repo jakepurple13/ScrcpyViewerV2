@@ -39,29 +39,21 @@ import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.theme.Checkbox
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 
+/** The ⋮ button and its [menu]. */
 @Composable
-internal fun MoreButton(
-    row: EmulatorRow,
-    onEvent: (EmulatorEvent) -> Unit,
-    initiallyOpen: Boolean,
-    motion: Boolean,
-    onWipe: () -> Unit,
-    onDelete: () -> Unit,
-) {
+internal fun MoreButton(enabled: Boolean, initiallyOpen: Boolean, motion: Boolean, menu: @Composable (onDismiss: () -> Unit) -> Unit) {
     var open by remember { mutableStateOf(initiallyOpen) }
-    val alpha by animateFloatAsState(if (row.deleting) MENU_ITEM_DISABLED_ALPHA else 1f, menuItemAlphaSpec(motion), label = "more button")
+    val alpha by animateFloatAsState(if (enabled) 1f else MENU_ITEM_DISABLED_ALPHA, menuItemAlphaSpec(motion), label = "more button")
     Box {
         Tooltip("More") {
-            IconButton(onClick = { open = !open }, enabled = !row.deleting, modifier = Modifier.size(28.dp)) {
+            IconButton(onClick = { open = !open }, enabled = enabled, modifier = Modifier.size(28.dp)) {
                 Icon(
                     Icons.Filled.MoreVert, contentDescription = "More", Modifier.size(18.dp).graphicsLayer { this.alpha = alpha },
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
-        DropdownMenu(expanded = open && !row.deleting, onDismissRequest = { open = false }) {
-            EmulatorMenu(row, onEvent, onDismiss = { open = false }, onWipe = onWipe, onDelete = onDelete, motion = motion)
-        }
+        DropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) { menu { open = false } }
     }
 }
 
@@ -130,7 +122,7 @@ fun EmulatorMenu(
 
 /** Always error-colored; disabled, it fades to 38 % rather than switching color in one frame. */
 @Composable
-private fun DangerMenuItem(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit, motion: Boolean, hint: String? = null) {
+internal fun DangerMenuItem(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit, motion: Boolean, hint: String? = null) {
     val alpha by animateFloatAsState(if (enabled) 1f else MENU_ITEM_DISABLED_ALPHA, menuItemAlphaSpec(motion), label = "danger item")
     val error = MaterialTheme.colorScheme.error
     DropdownMenuItem(

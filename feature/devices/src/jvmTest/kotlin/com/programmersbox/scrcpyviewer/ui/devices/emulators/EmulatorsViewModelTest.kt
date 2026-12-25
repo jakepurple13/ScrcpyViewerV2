@@ -1012,6 +1012,27 @@ class EmulatorsViewModelTest {
     }
 
     @Test
+    fun `a canceled download says so, a deleted failed one doesn't`() = runTest {
+        sdk()
+        val launcher = launcher()
+        val notices = notices(launcher)
+        val vm = viewModel(launcher)
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37))))
+        runCurrent()
+        val key = vm.state.value.pending.single().key
+        repeat(2) { vm.onEvent(EmulatorEvent.CancelPending(key)) }
+        runCurrent()
+        assertEquals(listOf(EmulatorNotice("Download canceled")), notices)
+        installGate.completeExceptionally(IOException("broken"))
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37))))
+        runCurrent()
+        vm.onEvent(EmulatorEvent.CancelPending(vm.state.value.pending.single().key))
+        runCurrent()
+        assertEquals(emptyList(), vm.state.value.pending)
+        assertEquals(1, notices.size)
+    }
+
+    @Test
     fun `an image a pending emulator needs isn't deletable`() = runTest {
         sdk()
         val image = installImage(34)

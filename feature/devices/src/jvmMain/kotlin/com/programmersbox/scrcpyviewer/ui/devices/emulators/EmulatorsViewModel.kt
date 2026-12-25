@@ -315,7 +315,7 @@ class EmulatorsViewModel(
             is EmulatorEvent.Wipe -> wipe(event.avdId)
             is EmulatorEvent.Create -> create(event.new)
             EmulatorEvent.LoadVersions -> load()
-            is EmulatorEvent.CancelPending -> downloads.cancel(event.key)
+            is EmulatorEvent.CancelPending -> cancel(event.key)
             is EmulatorEvent.RetryPending -> downloads.retry(event.key)
             is EmulatorEvent.Delete -> delete(event.avdId, event.withImage)
             is EmulatorEvent.SetExpanded -> settings.update { it.copy(emulatorsExpanded = event.expanded) }
@@ -431,6 +431,12 @@ class EmulatorsViewModel(
             // Also after a failure: it may have deleted some of the files, or found the AVD gone.
             reload()
         }
+    }
+
+    /** Deleting a failed one needs no words: there was nothing left to cancel. */
+    private fun cancel(key: Long) {
+        val was = downloads.cancel(key) ?: return
+        if (was !is PendingState.Failed) launcher.announce("Download canceled")
     }
 
     private fun updatePrefs(avdId: String, change: (EmulatorPrefs) -> EmulatorPrefs) = settings.update { s ->

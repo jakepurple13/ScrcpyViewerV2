@@ -144,16 +144,22 @@ class EmulatorDownloads internal constructor(
         }
     }
 
-    /** Drops one that waits, downloads, unpacks or failed. Does nothing once it is being created. */
-    fun cancel(key: Long) {
+    /**
+     * Drops one that waits, downloads, unpacks or failed, and returns what it was doing. Does nothing and returns null
+     * once it is being created.
+     */
+    fun cancel(key: Long): PendingState? {
+        val was: PendingState
         val unneeded = synchronized(lock) {
-            val entry = entries.firstOrNull { it.key == key && it.state != PendingState.Creating } ?: return
+            val entry = entries.firstOrNull { it.key == key && it.state != PendingState.Creating } ?: return null
+            was = entry.state
             entries -= entry
             leaveInstall(entry).also { publish() }
         }
         unneeded?.cancel()
         // It may have been the one the queue waited for.
         changes.trySend(Unit)
+        return was
     }
 
     /** The catalog lists the AVD of a created one now, so its row no longer comes from here. */

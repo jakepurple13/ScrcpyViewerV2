@@ -181,7 +181,8 @@ internal fun DangerButtons(label: String, onConfirm: () -> Unit, onCancel: () ->
     }
 }
 
-private class Held<T>(var value: T)
+/** Remembered outside of snapshot state, so composition can write it. */
+internal class Held<T>(var value: T)
 
 /**
  * [value] while [live], then the last one it had: what is on its way out keeps what it showed, even when the state

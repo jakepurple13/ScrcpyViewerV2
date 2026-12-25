@@ -61,8 +61,8 @@ import java.nio.file.Path
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 
 /**
- * The Devices screen's collapsible Emulators section (placement A): a header with the AVD count, New and a fold chevron,
- * then one row per AVD and the SDK line, or the empty / error state. [now] is the wall clock the boot timers read.
+ * The Devices screen's collapsible Emulators section (placement A): a header with the emulator count, New and a fold chevron,
+ * then one row per AVD and new emulator, and the SDK line, or the empty / error state. [now] is the wall clock the boot timers read.
  */
 @Composable
 fun EmulatorSection(
@@ -75,10 +75,19 @@ fun EmulatorSection(
 ) {
     val found = state.sdk is SdkLookup.Found
     var creating by remember { mutableStateOf(false) }
+    val onNew = {
+        creating = true
+        onEvent(EmulatorEvent.LoadVersions)
+    }
     NewEmulatorDialog(
         visible = creating,
-        images = state.images,
+        images = state.offers,
         names = state.takenNames,
+        emulator = state.emulatorVersion,
+        remote = state.remote,
+        freeSpace = state.freeSpace,
+        licensesToAccept = state.licensesToAccept,
+        onLoad = { onEvent(EmulatorEvent.LoadVersions) },
         onCreate = {
             creating = false
             onEvent(EmulatorEvent.Create(it))
@@ -90,10 +99,11 @@ fun EmulatorSection(
     )
     Column(modifier.fillMaxWidth()) {
         SectionHeader(
-            count = if (found) state.rows.size else 0,
+            // Each row of the list, so a new emulator counts from when its row is there and not again once it is made.
+            count = if (found) state.rows.size + state.pending.size else 0,
             expanded = state.expanded,
             onToggle = { onEvent(EmulatorEvent.SetExpanded(!state.expanded)) },
-            onNew = { creating = true },
+            onNew = onNew,
             // Any version can be downloaded, so the SDK is all it takes.
             newEnabled = found,
             motion = motion,
@@ -101,7 +111,7 @@ fun EmulatorSection(
         val visible = remember { MutableTransitionState(state.expanded) }
         visible.targetState = state.expanded
         AnimatedVisibility(visible, enter = foldEnter(motion), exit = foldExit(motion)) {
-            SectionBody(state, onEvent, onNew = { creating = true }, onChooseSdk, motion, now)
+            SectionBody(state, onEvent, onNew, onChooseSdk, motion, now)
         }
     }
 }
@@ -170,7 +180,7 @@ private fun bodyKind(state: EmulatorsUiState): BodyKind = when (state.sdk) {
     null -> BodyKind.Loading
     is SdkLookup.NotFound -> BodyKind.NoSdk
     is SdkLookup.NoEmulator -> BodyKind.NoEmulator
-    is SdkLookup.Found -> if (state.rows.isEmpty()) BodyKind.NoAvds else BodyKind.Rows
+    is SdkLookup.Found -> if (state.rows.isEmpty() && state.pending.isEmpty()) BodyKind.NoAvds else BodyKind.Rows
 }
 
 @Composable
@@ -214,9 +224,9 @@ private fun SectionBody(
                     (sdk as? SdkLookup.Found)?.let { SdkLine(it, state.home, onChooseSdk) }
                 }
                 BodyKind.Rows -> Column {
-                    AnimatedEmulatorRows(state.rows, motion) { row ->
-                        val image = state.deletableImages[row.avd.id]
-                        EmulatorRowItem(row, onEvent, motion = motion, now = now, image = image, imageSize = image?.let { state.imageSizes[it.sysdir] })
+                    AnimatedEmulatorRows(listedRows(state.rows, state.pending, state.rowKeys), motion) { listed ->
+                        val image = (listed as? ListedRow.Real)?.let { state.deletableImages[it.row.avd.id] }
+                        EmulatorRowItem(listed, onEvent, motion = motion, now = now, image = image, imageSize = image?.let { state.imageSizes[it.sysdir] })
                     }
                     (sdk as? SdkLookup.Found)?.let { SdkLine(it, state.home, onChooseSdk) }
                 }

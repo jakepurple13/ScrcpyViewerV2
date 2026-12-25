@@ -14,36 +14,81 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.emulator.AvdKind
+import com.programmersbox.scrcpyviewer.emulator.PendingEmulator
+import com.programmersbox.scrcpyviewer.emulator.PendingState
+import com.programmersbox.scrcpyviewer.emulator.byName
 import kotlinx.coroutines.flow.first
 
 /**
- * One row of the list. [present] is false while a deleted emulator's row plays its exit; [arrived] is true for a row
- * that came after the list first showed.
+ * A row of the list: an AVD, or a new emulator that isn't one yet. When the second becomes the first, [key] stays the
+ * same, and so does the row.
  */
-internal data class RowEntry(val row: EmulatorRow, val present: Boolean, val arrived: Boolean) {
-    val id: String get() = row.avd.id
+internal sealed interface ListedRow {
+    val key: Any
+    val name: String
+    val kind: AvdKind
+
+    data class Real(val row: EmulatorRow, override val key: Any = row.avd.id) : ListedRow {
+        override val name: String get() = row.avd.name
+        override val kind: AvdKind get() = row.avd.kind
+    }
+
+    /** [queued] while another emulator's download goes first, [leaving] while a canceled one's row plays its exit. */
+    data class Pending(val new: PendingEmulator, val queued: Boolean = false, val leaving: Boolean = false) : ListedRow {
+        override val key: Any get() = new.key
+        override val name: String get() = new.new.name
+        override val kind: AvdKind get() = new.new.device.kind
+    }
+}
+
+/** [rows] and [pending] as one list, in the order of the AVDs, so a row keeps its place when it becomes real. */
+internal fun listedRows(rows: List<EmulatorRow>, pending: List<PendingEmulator>, rowKeys: Map<String, Long>): List<ListedRow> =
+    (rows.map { ListedRow.Real(it, rowKeys[it.avd.id] ?: it.avd.id) } + pending.map { ListedRow.Pending(it, isQueued(it, pending)) })
+        // One with the same name as an AVD made elsewhere gets an id with a number, which comes after.
+        .sortedWith(byName({ it.name }, { (it as? ListedRow.Real)?.row?.avd?.id ?: "\uFFFF" }))
+
+/** One version is downloaded at a time, for all that need it: the running one, else that of the first that waits. */
+private fun isQueued(new: PendingEmulator, all: List<PendingEmulator>): Boolean {
+    if (new.state != PendingState.Waiting) return false
+    val now = all.firstOrNull { it.state is PendingState.Downloading || it.state == PendingState.Unpacking }
+        ?: all.first { it.state == PendingState.Waiting }
+    return now.new.image.dir != new.new.image.dir
+}
+
+/**
+ * One row of the list. [present] is false while the row of a deleted emulator plays its exit; [arrived] is true for a
+ * row that came after the list first showed.
+ */
+internal data class RowEntry(val row: ListedRow, val present: Boolean, val arrived: Boolean) {
+    val key: Any get() = row.key
 }
 
 /** The entries for [rows], with each row of [previous] that left still after the row it used to follow. */
-internal fun nextRowEntries(previous: List<RowEntry>, rows: List<EmulatorRow>): List<RowEntry> {
-    val old = previous.associateBy { it.id }
-    val result = rows.mapTo(ArrayList()) { RowEntry(it, present = true, arrived = old[it.avd.id]?.arrived ?: true) }
-    val current = rows.mapTo(HashSet()) { it.avd.id }
+internal fun nextRowEntries(previous: List<RowEntry>, rows: List<ListedRow>): List<RowEntry> {
+    val old = previous.associateBy { it.key }
+    val result = rows.mapTo(ArrayList()) { RowEntry(it, present = true, arrived = old[it.key]?.arrived ?: true) }
+    val current = rows.mapTo(HashSet()) { it.key }
     previous.forEachIndexed { index, entry ->
-        if (entry.id in current) return@forEachIndexed
+        if (entry.key in current) return@forEachIndexed
         val before = previous.getOrNull(index - 1)
-        // It leaves as "Deleting…", with its controls off.
-        result.add(result.indexOfFirst { it.id == before?.id } + 1, entry.copy(row = entry.row.copy(deleting = true), present = false))
+        result.add(result.indexOfFirst { it.key == before?.key } + 1, entry.copy(row = entry.row.leaving(), present = false))
     }
     return result
 }
 
+/** An AVD leaves as "Deleting…". Either kind has its controls off. */
+private fun ListedRow.leaving(): ListedRow = when (this) {
+    is ListedRow.Real -> copy(row = row.copy(deleting = true))
+    is ListedRow.Pending -> copy(leaving = true)
+}
+
 /** Keeps the entries in plain fields, so composition writes no snapshot state; a finished exit bumps [version]. */
-private class RowEntries(private var rows: List<EmulatorRow>) {
+private class RowEntries(private var rows: List<ListedRow>) {
     private val version = mutableIntStateOf(0)
     private var entries = rows.map { RowEntry(it, present = true, arrived = false) }
 
-    fun update(next: List<EmulatorRow>): List<RowEntry> {
+    fun update(next: List<ListedRow>): List<RowEntry> {
         version.intValue
         if (next != rows) {
             entries = nextRowEntries(entries, next)
@@ -52,21 +97,21 @@ private class RowEntries(private var rows: List<EmulatorRow>) {
         return entries
     }
 
-    fun exited(id: String) {
-        entries = entries.filterNot { it.id == id && !it.present }
+    fun exited(key: Any) {
+        entries = entries.filterNot { it.key == key && !it.present }
         version.intValue++
     }
 }
 
 /**
- * The AVD rows: a new one grows in, and one whose emulator was deleted stays composed until it has shrunk away. Each
- * row carries the gap below it, so the gap goes along.
+ * The rows: a new one grows in, and one whose emulator was deleted or canceled stays composed until it has shrunk away.
+ * Each row carries the gap below it, so the gap goes along.
  */
 @Composable
-internal fun AnimatedEmulatorRows(rows: List<EmulatorRow>, motion: Boolean, content: @Composable (EmulatorRow) -> Unit) {
+internal fun AnimatedEmulatorRows(rows: List<ListedRow>, motion: Boolean, content: @Composable (ListedRow) -> Unit) {
     val list = remember { RowEntries(rows) }
     Column(Modifier.fillMaxWidth()) {
-        for (entry in list.update(rows)) key(entry.id) {
+        for (entry in list.update(rows)) key(entry.key) {
             val visible = remember { MutableTransitionState(!entry.arrived) }
             visible.targetState = entry.present
             AnimatedVisibility(visible, enter = growEnter(motion), exit = shrinkExit(motion)) {
@@ -75,7 +120,7 @@ internal fun AnimatedEmulatorRows(rows: List<EmulatorRow>, motion: Boolean, cont
             if (!entry.present) {
                 LaunchedEffect(visible) {
                     snapshotFlow { visible.isIdle && !visible.currentState }.first { it }
-                    list.exited(entry.id)
+                    list.exited(entry.key)
                 }
             }
         }

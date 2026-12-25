@@ -75,7 +75,11 @@ private fun apiLabelOf(sysdir: String?): String? =
     sysdir?.split('/')?.firstNotNullOfOrNull(::parseApiFolder)?.label ?: apiOf(sysdir)?.toString()
 
 /** By name, ignoring case. */
-internal val avdOrder: Comparator<Avd> = compareBy<Avd, String>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.id }
+internal val avdOrder: Comparator<Avd> = byName({ it.name }, { it.id })
+
+/** By name ignoring case, then by id: [avdOrder] for anything that is shown with them. */
+internal fun <T> byName(name: (T) -> String, id: (T) -> String): Comparator<T> =
+    compareBy(String.CASE_INSENSITIVE_ORDER, name).thenBy(id)
 
 /** The AVDs of [avdHome], in [avdOrder]. An `.ini` whose `.avd` folder is gone is skipped. */
 internal fun readAvds(avdHome: Path): List<Avd> {
