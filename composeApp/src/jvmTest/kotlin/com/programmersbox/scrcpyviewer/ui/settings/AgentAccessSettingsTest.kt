@@ -475,7 +475,7 @@ class AgentAccessSettingsTest {
         assertTrue(shown("Listening on 127.0.0.1:47321 · 2 tools connected"))
         // Overview.
         for (label in listOf(
-            "Tools on", "30 of 32", "Server", "Listening", "AI tools", "2 connected", "Set every change tool at once",
+            "Tools on", "33 of 36", "Server", "Listening", "AI tools", "2 connected", "Set every change tool at once",
             "All ask", "All allow", "Preview the prompt", "Claude Code", "Gemini CLI", "Codex", "Grok CLI", "Add to an AI tool…",
             "Copy settings", "Recent activity", "Disconnect all",
         )) {
@@ -650,7 +650,7 @@ class AgentAccessSettingsTest {
             )) {
                 assertTrue(shown(label), "legend: $label")
             }
-            for (g in listOf(AgentGroup.Logs, AgentGroup.Screen, AgentGroup.Apps, AgentGroup.Files, AgentGroup.Device, AgentGroup.QuickActions, AgentGroup.Macros, AgentGroup.Repro)) {
+            for (g in listOf(AgentGroup.Logs, AgentGroup.Screen, AgentGroup.Apps, AgentGroup.Files, AgentGroup.Device, AgentGroup.QuickActions, AgentGroup.Macros, AgentGroup.Repro, AgentGroup.Emulators)) {
                 assertTrue(shown(g.title), "group ${g.title}")
             }
             assertTrue(shown("1 allowed · 2 on"), "the Logs count")
@@ -660,6 +660,19 @@ class AgentAccessSettingsTest {
             assertFalse(shown("See your quick actions"))
             assertFalse(shown("Read captures"), "Network's tools stay on Network")
         }
+
+    @Test
+    fun `the Emulators group shows its four tools at their levels`() = scene({ SettingsUiState(settings = on, agent = listening) }) {
+        tab("Phone")
+        assertTrue(shown("1 allowed · 1 asks · 1 on · 1 off"), "the Emulators count")
+        nodes().first { it.described("Show Emulators tools") }.config[SemanticsActions.OnClick].action?.invoke()
+        framesUntilStill(90)
+        assertEquals(ToggleableState.On, toolSwitch(AgentSwitch.EmulatorsList).config[SemanticsProperties.ToggleableState])
+        assertEquals(ChangeLevel.Allow, level(AgentSwitch.EmulatorsRun))
+        assertEquals(ChangeLevel.Ask, level(AgentSwitch.EmulatorsCreate))
+        assertEquals(ChangeLevel.Off, level(AgentSwitch.EmulatorsDelete))
+        assertTrue(shown("Delete an emulator with its data. Asks every time, also on Allow"))
+    }
 
     @Test
     fun `the Phone group switch flips its tools`() {

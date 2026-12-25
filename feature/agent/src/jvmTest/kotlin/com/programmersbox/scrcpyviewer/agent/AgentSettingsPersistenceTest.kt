@@ -131,9 +131,9 @@ class AgentSettingsPersistenceTest {
     }
 
     @Test
-    fun `defaults have every switch on but Watch every app and Offline for the whole phone`() {
+    fun `defaults have every switch on but Watch every app, Offline for the whole phone and Delete emulators`() {
         val a = AgentSettings()
-        val off = setOf(AgentSwitch.AllApps, AgentSwitch.WholePhoneOffline)
+        val off = setOf(AgentSwitch.AllApps, AgentSwitch.WholePhoneOffline, AgentSwitch.EmulatorsDelete)
         off.forEach { assertFalse(a.isOn(it)) }
         AgentSwitch.entries.filter { it !in off }.forEach { assertTrue(a.isOn(it)) }
     }
@@ -162,5 +162,20 @@ class AgentSettingsPersistenceTest {
         assertEquals(ChangeLevel.Ask, a.level(AgentSwitch.AppControl))
         assertEquals(ChangeLevel.Off, a.level(AgentSwitch.AllApps))
         assertEquals(ChangeLevel.Allow, a.newToolLevel)
+    }
+
+    @Test
+    fun `a file from before the emulator switches gets their defaults and keeps its levels`() {
+        Files.writeString(
+            file,
+            """{"agent":{"enabled":true,"switches":{"macros_list":false},"changeLevels":{"input":"Ask","all_apps":"Allow"},"newToolLevel":"Allow","key":"sv_k"}}""",
+        )
+        val a = AppSettings(file).settings.value.agent
+        assertTrue(a.isOn(AgentSwitch.EmulatorsList))
+        assertEquals(ChangeLevel.Allow, a.level(AgentSwitch.EmulatorsRun))
+        assertEquals(ChangeLevel.Ask, a.level(AgentSwitch.EmulatorsCreate))
+        assertEquals(ChangeLevel.Off, a.level(AgentSwitch.EmulatorsDelete))
+        assertFalse(a.isOn(AgentSwitch.MacrosList))
+        assertEquals(mapOf("input" to ChangeLevel.Ask, "all_apps" to ChangeLevel.Allow), a.changeLevels)
     }
 }

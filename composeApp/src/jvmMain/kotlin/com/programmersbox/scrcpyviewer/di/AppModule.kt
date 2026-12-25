@@ -36,8 +36,10 @@ import com.programmersbox.scrcpyviewer.agent.DeviceWindows
 import com.programmersbox.scrcpyviewer.agent.Notifier
 import com.programmersbox.scrcpyviewer.agent.NucleusNotifier
 import com.programmersbox.scrcpyviewer.agent.AgentGrants
+import com.programmersbox.scrcpyviewer.agent.AppQuestions
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
 import com.programmersbox.scrcpyviewer.agent.followAgentPresence
+import com.programmersbox.scrcpyviewer.agent.followAgentSettings
 import com.programmersbox.scrcpyviewer.agent.plus
 import com.programmersbox.scrcpyviewer.agent.takeBackControl
 import com.programmersbox.scrcpyviewer.agent.tools.AdbAgentAdb
@@ -733,15 +735,26 @@ class AgentModule {
         sessionOf = { serial -> mirrors.value.sessionKind(serial)?.wire },
     )
 
+    /** Agents' questions about emulators, for the main window. */
+    @Singleton
+    fun appQuestions(): AppQuestions = AppQuestions()
+
     /**
      * Each change tool's Off / Ask / Allow for agent control; the mirror window's banner takes grants back through it,
      * and a prompt's "Always allow" sets the tool to Allow here.
      */
     @Singleton
-    fun permissionGate(windows: DeviceWindows, settings: AppSettings, notices: ControlNotices, board: AgentBoard): PermissionGate =
+    fun permissionGate(
+        windows: DeviceWindows,
+        settings: AppSettings,
+        notices: ControlNotices,
+        board: AgentBoard,
+        questions: AppQuestions,
+    ): PermissionGate =
         PermissionGate(
             { settings.settings.value.agent }, windows, events = notices + board,
             alwaysAllow = { s -> settings.update { it.copy(agent = it.agent.withLevel(s, ChangeLevel.Allow)) } },
+            questions = questions,
         )
 
     /** The gate as the mirror window sees it (its banner's Take back). */
@@ -919,6 +932,7 @@ class AgentModule {
                 server.sessions, settings.settings.map { it.agent.enabled }, gate,
                 onAgents = { if (settings.settings.value.agent.notifyControl) notifier.prepare() },
             )
+            scope.followAgentSettings(settings.settings.map { it.agent }, gate)
         }
 }
 
