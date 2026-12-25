@@ -79,6 +79,8 @@ fun EmulatorMenu(
     onDelete: () -> Unit = {},
     motion: Boolean = !LocalReduceMotion.current,
     platform: OpenPlatform = OpenPlatform.current(),
+    /** While its tools are on their way, which starts it: no other start is offered. */
+    installing: Boolean = false,
 ) {
     val id = row.avd.id
     Text(
@@ -86,7 +88,8 @@ fun EmulatorMenu(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
     )
-    val canColdBoot = (row.state is AvdState.Stopped || row.state is AvdState.Failed) && !row.wiping && !row.deleting
+    val canColdBoot =
+        (row.state is AvdState.Stopped || row.state is AvdState.Failed) && !row.wiping && !row.deleting && !installing
     val coldBoot = remember { MutableTransitionState(canColdBoot) }
     coldBoot.targetState = canColdBoot
     AnimatedVisibility(coldBoot, enter = menuItemEnter(motion), exit = menuItemExit(motion)) {

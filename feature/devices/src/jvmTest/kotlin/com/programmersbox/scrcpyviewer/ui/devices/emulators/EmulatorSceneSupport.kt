@@ -113,3 +113,7 @@ internal fun assertSnaps(from: Float, values: List<Float>, what: String) {
     assertTrue(from != to, "$what: did not change from $from")
     assertEquals(emptyList(), values.filter { it != from && it != to }, "$what: moved between $from and $to")
 }
+
+/** Google's emulator or platform-tools, as the list offers it. */
+internal fun testTool(path: String = "emulator", license: License = sdkLicense, size: Long = 420L shl 20): RemotePackage =
+    RemotePackage(path, Revision(37, 3, 10), path, license, "https://dl.google.com/$path.zip", size, "", null, "<remotePackage/>")

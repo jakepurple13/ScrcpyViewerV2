@@ -36,14 +36,16 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.emulator.PendingState
 import java.util.Locale
 
-// What only the row of a new emulator shows, on its way to being a real one. The row itself is EmulatorRowItem.
+// What a row shows of a download: a new emulator on its way to being a real one, or one that waits for its tools. The row
+// itself is EmulatorRowItem.
 
 internal fun pendingSubtitle(state: PendingState): Subtitle = when (state) {
     PendingState.Waiting -> Subtitle("Waiting")
     // The numbers change in place: only the words before them would be worth a fade.
     is PendingState.Downloading -> Subtitle("Downloading ${downloadedOf(state)}", group = "downloading")
-    is PendingState.Unpacking -> Subtitle("Unpacking…")
-    PendingState.WaitingForStop -> Subtitle("Stop all emulators to update Android Emulator.")
+    is PendingState.Unpacking -> if (state.tool) Subtitle("Installing Android Emulator…", lines = 2) else Subtitle("Unpacking…")
+    // All of it, however narrow the row: it says what the user has to do.
+    PendingState.WaitingForStop -> Subtitle("Stop all emulators to update Android Emulator.", lines = 4)
     PendingState.Creating -> Subtitle("Creating…")
     is PendingState.Failed -> Subtitle(state.reason, error = true, lines = 4)
 }
@@ -73,12 +75,11 @@ private const val SWEEP_STILL = 0.5f
 
 /**
  * The 3 dp bar under the subtitle, in the place of the boot track. It follows the bytes, sweeps while there are none to
- * follow, and is empty while another emulator's download goes first. It leaves when the download failed or the emulator
- * became real ([pending] is null then).
+ * follow, and is empty while another emulator's download goes first ([queued]). It leaves when the download failed or
+ * there is none any more ([state] is null then).
  */
 @Composable
-internal fun PendingTrack(pending: ListedRow.Pending?, motion: Boolean) {
-    val state = pending?.new?.state
+internal fun PendingTrack(state: PendingState?, queued: Boolean, motion: Boolean) {
     val shown = state != null && state !is PendingState.Failed
     val share = (state as? PendingState.Downloading)?.share
     // A download seen for the first time shows where it is. A retry comes in from zero.
@@ -89,7 +90,7 @@ internal fun PendingTrack(pending: ListedRow.Pending?, motion: Boolean) {
         // Aims at bytes that are there, so it is never ahead of them.
         if (share != null && share > fill.value) fill.animateTo(share, trackFillSpec(motion))
     }
-    val sweeping = heldWhileLeaving(shown, state !is PendingState.Downloading && pending?.queued == false)
+    val sweeping = heldWhileLeaving(shown, state !is PendingState.Downloading && !queued)
     val sweep = animateFloatAsState(if (sweeping) 1f else 0f, menuItemAlphaSpec(motion), label = "sweep")
     val visible = remember { MutableTransitionState(shown) }
     visible.targetState = shown

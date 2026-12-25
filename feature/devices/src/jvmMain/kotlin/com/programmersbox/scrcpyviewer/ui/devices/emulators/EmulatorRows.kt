@@ -15,6 +15,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.emulator.AvdKind
+import com.programmersbox.scrcpyviewer.emulator.AvdState
 import com.programmersbox.scrcpyviewer.emulator.PendingEmulator
 import com.programmersbox.scrcpyviewer.emulator.PendingState
 import com.programmersbox.scrcpyviewer.emulator.byName
@@ -30,32 +31,66 @@ internal sealed interface ListedRow {
     val name: String
     val kind: AvdKind
 
-    data class Real(val row: EmulatorRow, override val key: Any = row.avd.id) : ListedRow {
+    /** What it shows of a download on its way, or null. */
+    val progress: PendingState?
+
+    /** While another emulator's download goes first. */
+    val queued: Boolean
+
+    /** [installing] is set while it waits for its tools to start. */
+    data class Real(
+        val row: EmulatorRow,
+        override val key: Any = row.avd.id,
+        val installing: PendingState? = null,
+        override val queued: Boolean = false,
+    ) : ListedRow {
         override val name: String get() = row.avd.name
         override val kind: AvdKind get() = row.avd.kind
+
+        // One that runs, is wiped or is deleted says that instead.
+        override val progress: PendingState?
+            get() = installing?.takeIf { (row.state == AvdState.Stopped || row.state is AvdState.Failed) && !row.wiping && !row.deleting }
     }
 
-    /** [queued] while another emulator's download goes first, [leaving] while a canceled one's row plays its exit. */
-    data class Pending(val new: PendingEmulator, val queued: Boolean = false, val leaving: Boolean = false) : ListedRow {
+    /** [leaving] while a canceled one's row plays its exit. */
+    data class Pending(val new: PendingEmulator, override val queued: Boolean = false, val leaving: Boolean = false) : ListedRow {
         override val key: Any get() = new.key
         override val name: String get() = new.new.name
         override val kind: AvdKind get() = new.new.device.kind
+        override val progress: PendingState get() = new.state
     }
 }
 
-/** [rows] and [pending] as one list, in the order of the AVDs, so a row keeps its place when it becomes real. */
-internal fun listedRows(rows: List<EmulatorRow>, pending: List<PendingEmulator>, rowKeys: Map<String, Long>): List<ListedRow> =
-    (rows.map { ListedRow.Real(it, rowKeys[it.avd.id] ?: it.avd.id) } + pending.map { ListedRow.Pending(it, isQueued(it, pending)) })
+/**
+ * [rows] and [pending] as one list, in the order of the AVDs, so a row keeps its place when it becomes real.
+ * [installing] is by AVD id the rows that wait for their tools.
+ */
+internal fun listedRows(
+    rows: List<EmulatorRow>,
+    pending: List<PendingEmulator>,
+    rowKeys: Map<String, Long>,
+    installing: Map<String, PendingState> = emptyMap(),
+): List<ListedRow> {
+    val busy = pending.any { it.state.isBusy } || installing.values.any { it.isBusy }
+    val real = rows.map {
+        val state = installing[it.avd.id]
+        ListedRow.Real(it, rowKeys[it.avd.id] ?: it.avd.id, state, queued = busy && state == PendingState.Waiting)
+    }
+    return (real + pending.map { ListedRow.Pending(it, isQueued(it, pending, installing.values)) })
         // One with the same name as an AVD made elsewhere gets an id with a number, which comes after.
         .sortedWith(byName({ it.name }, { (it as? ListedRow.Real)?.row?.avd?.id ?: "\uFFFF" }))
+}
+
+private val PendingState.isBusy: Boolean
+    get() = this is PendingState.Downloading || this is PendingState.Unpacking || this == PendingState.WaitingForStop
 
 /** One version is downloaded at a time, for all that need it: the running one, else that of the first that waits. */
-private fun isQueued(new: PendingEmulator, all: List<PendingEmulator>): Boolean {
+private fun isQueued(new: PendingEmulator, all: List<PendingEmulator>, installing: Collection<PendingState>): Boolean {
     if (new.state != PendingState.Waiting) return false
-    val now = all.firstOrNull {
-        it.state is PendingState.Downloading || it.state is PendingState.Unpacking || it.state == PendingState.WaitingForStop
-    } ?: all.first { it.state == PendingState.Waiting }
-    return now.new.image.dir != new.new.image.dir
+    val running = all.firstOrNull { it.state.isBusy }
+    // A start's download of the tools: one that waited for those too would show its progress, not Waiting.
+    if (running == null && installing.any { it.isBusy }) return true
+    return (running ?: all.first { it.state == PendingState.Waiting }).new.image.dir != new.new.image.dir
 }
 
 /**

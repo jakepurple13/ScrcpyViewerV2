@@ -811,6 +811,78 @@ class NarrowWidthsTest {
         }
     }
 
+    // The Emulators section on a computer that lacks an SDK, or the emulator: its cards, and the question before a start.
+
+    @Test
+    fun `Emulators - the setup cards at every window width`() {
+        val root = Paths.get("sdk")
+        val tools = com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorTools(needed = null, emulatorInstalled = false)
+        fun state(folder: com.programmersbox.scrcpyviewer.emulator.InstallFolder) =
+            com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorsUiState(
+                sdk = com.programmersbox.scrcpyviewer.emulator.SdkLookup.NotFound("the default folder", root), installFolder = folder, tools = tools,
+            )
+        val cards = mapOf(
+            state(com.programmersbox.scrcpyviewer.emulator.InstallFolder.Ready(root)) to "I already have the Android SDK",
+            state(com.programmersbox.scrcpyviewer.emulator.InstallFolder.NotAnSdk(root)) to "Choose another folder",
+            state(com.programmersbox.scrcpyviewer.emulator.InstallFolder.ReadOnly(root)) to "Choose another folder",
+        )
+        for (window in windows) for ((state, label) in cards) onEdt {
+            val d = SceneDriver(ImageComposeScene(window, 500, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    Surface(Modifier.fillMaxSize()) {
+                        Box(Modifier.width(minOf(window - RAIL, 460).dp).padding(horizontal = 12.dp)) {
+                            com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorSection(state, {}, {}, motion = false, now = { 0 })
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(60)
+                check(d, label, window, "Emulator card at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `Emulators - Download and start at every window width`() {
+        val license = com.programmersbox.scrcpyviewer.emulator.packages.License("android-sdk-license", "Terms")
+        val tool = com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage(
+            "emulator", com.programmersbox.scrcpyviewer.emulator.packages.Revision(37), "Android Emulator", license,
+            "https://dl.google.com/e.zip", 420L shl 20, "", null, "",
+        )
+        val row = com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorRow(
+            com.programmersbox.scrcpyviewer.emulator.Avd("Pixel_9", "Pixel 9", 36, "16", com.programmersbox.scrcpyviewer.emulator.AvdKind.Phone, Paths.get("avd")),
+            com.programmersbox.scrcpyviewer.emulator.AvdState.Stopped, null, com.programmersbox.scrcpyviewer.state.EmulatorPrefs(),
+        )
+        val state = com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorsUiState(
+            sdk = com.programmersbox.scrcpyviewer.emulator.SdkLookup.NoEmulator(Paths.get("sdk")),
+            installFolder = com.programmersbox.scrcpyviewer.emulator.InstallFolder.Ready(Paths.get("sdk")), rows = listOf(row),
+            tools = com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorTools(needed = listOf(tool), emulatorInstalled = false),
+            licensesToAccept = mapOf(license.id to license),
+        )
+        for (window in windows) onEdt {
+            val d = SceneDriver(ImageComposeScene(window, 600, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    Surface(Modifier.fillMaxSize()) {
+                        Box(Modifier.width(minOf(window - RAIL, 460).dp).padding(horizontal = 12.dp)) {
+                            com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorSection(state, {}, {}, motion = false, now = { 0 })
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(60)
+                d.clickText("Start", window)
+                d.frames(60)
+                for (label in listOf("Download and start", "Android SDK License")) check(d, label, window, "Download dialog at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     private fun emulatorDownload(major: Int, license: com.programmersbox.scrcpyviewer.emulator.packages.License) =
         com.programmersbox.scrcpyviewer.emulator.ApiLevel(major).let { api ->
             val tag = "google_apis_playstore"

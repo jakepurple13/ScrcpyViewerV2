@@ -32,6 +32,7 @@ import com.programmersbox.scrcpyviewer.emulator.deviceProfiles
 import com.programmersbox.scrcpyviewer.emulator.PendingState
 import com.programmersbox.scrcpyviewer.emulator.PendingEmulator
 import com.programmersbox.scrcpyviewer.emulator.NewAvd
+import com.programmersbox.scrcpyviewer.emulator.InstallFolder
 import com.programmersbox.scrcpyviewer.emulator.AndroidSdk
 import com.programmersbox.scrcpyviewer.emulator.Avd
 import com.programmersbox.scrcpyviewer.emulator.AvdKind
@@ -63,7 +64,7 @@ class EmulatorSectionTest {
     private fun row(avd: Avd, state: AvdState = AvdState.Stopped) = EmulatorRow(avd, state, 8_804_682_956L, EmulatorPrefs(lastBootMillis = 20_000))
 
     private fun ui(vararg rows: EmulatorRow, sdk: SdkLookup? = this.sdk, expanded: Boolean = true) =
-        EmulatorsUiState(sdk = sdk, rows = rows.toList(), expanded = expanded)
+        EmulatorsUiState(sdk = sdk, rows = rows.toList(), expanded = expanded, installFolder = InstallFolder.Ready(root))
 
     private val booting = AvdState.Booting("emulator-5554", BootStage.Starting, startedAt = 0, cold = false)
 

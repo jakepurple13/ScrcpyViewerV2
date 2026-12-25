@@ -145,7 +145,6 @@ data class EmulatorsUiState(
     }
 }
 
-private const val NOT_SUPPORTED = "Google has no Android Emulator for this computer."
 private const val NO_LIST = "couldn't load the list of downloads. Check your connection."
 
 /** Of the versions that [pending] emulators are getting. A failed one gets nothing until it is retried. */

@@ -21,6 +21,7 @@ import com.programmersbox.scrcpyviewer.emulator.AndroidSdk
 import com.programmersbox.scrcpyviewer.emulator.Avd
 import com.programmersbox.scrcpyviewer.emulator.AvdKind
 import com.programmersbox.scrcpyviewer.emulator.AvdState
+import com.programmersbox.scrcpyviewer.emulator.InstallFolder
 import com.programmersbox.scrcpyviewer.emulator.NewAvd
 import com.programmersbox.scrcpyviewer.emulator.PendingEmulator
 import com.programmersbox.scrcpyviewer.emulator.PendingState
@@ -59,7 +60,7 @@ class PendingRowTest {
     )
 
     private fun ui(vararg pending: PendingEmulator, rows: List<EmulatorRow> = emptyList()) =
-        EmulatorsUiState(sdk = sdk, rows = rows, pending = pending.toList())
+        EmulatorsUiState(sdk = sdk, rows = rows, pending = pending.toList(), installFolder = InstallFolder.Ready(root))
 
     private var section by mutableStateOf(EmulatorsUiState())
     private val events = mutableListOf<EmulatorEvent>()

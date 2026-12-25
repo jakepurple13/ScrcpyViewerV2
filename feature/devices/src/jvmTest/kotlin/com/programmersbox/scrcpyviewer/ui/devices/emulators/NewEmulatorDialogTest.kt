@@ -71,6 +71,7 @@ class NewEmulatorDialogTest {
         style: ThemeStyle = ThemeStyle.Material,
         remote: RemoteState = RemoteState.Loaded,
         licenses: List<License> = emptyList(),
+        tools: EmulatorTools = EmulatorTools(),
         freeSpace: Long? = null,
         emulator: Revision? = null,
         downloading: Set<Path> = emptySet(),
@@ -85,7 +86,7 @@ class NewEmulatorDialogTest {
             NewEmulatorDialog(
                 visible, this.images, this.names,
                 emulator = emulator, remote = this.remote, freeSpace = freeSpace, licensesToAccept = this.licenses,
-                downloading = this.downloading,
+                downloading = this.downloading, tools = tools,
                 onLoad = { calls.loads++ },
                 onCreate = { new, license -> calls.created += new; calls.accepted += license; visible = false },
                 onDismiss = { calls.dismissed++; visible = false },
@@ -904,6 +905,67 @@ class NewEmulatorDialogTest {
                     assertEquals(x, need("Create").positionInRoot.x, 1f, "$version, frame $it")
                 }
             }
+        }
+    }
+
+    // --- Several licenses ---------------------------------------------------------------------------------------------
+
+    private val emulatorTools = EmulatorTools(
+        needed = listOf(testTool("platform-tools"), testTool("emulator", armLicense)), emulatorInstalled = false,
+    )
+
+    private fun SceneDriver.tickThe(label: String) {
+        click(need(label).boundsInRoot.centerLeft + Offset(12f, 0f))
+        frames(10)
+    }
+
+    private fun SceneDriver.boxes() = nodes().filter { it.config.getOrNull(SemanticsProperties.Role) == Role.Checkbox }
+
+    @Test
+    fun `the image's and the tools' licenses each have a box, and Create waits for all`() = onEdt {
+        for (width in listOf(360, 520, 700, 1000)) for (motion in listOf(true, false)) {
+            val calls = newDialog(
+                listOf(testDownload(37)), licenses = listOf(sdkLicense, armLicense), tools = emulatorTools, width = width, motion = motion,
+            ) {
+                assertEquals(2, boxes().size)
+                for (label in listOf(accept(), accept("Android SDK Arm DBT License"), "Create")) {
+                    val at = need(label).boundsInRoot
+                    assertTrue(at.height > 0 && at.left >= 0 && at.right <= width, "$label at $at in $width")
+                }
+                tickThe(accept())
+                assertTrue(need("Create").off)
+                tickThe(accept("Android SDK Arm DBT License"))
+                assertFalse(need("Create").off)
+                click("Android SDK Arm DBT License")
+                frames(60)
+                assertNotNull(node("Arm Terms and Conditions"))
+                key(Key.Escape)
+                frames(60)
+                assertTrue(assertNotNull(focused()).says("Android SDK Arm DBT License"), "back on its link")
+                click("Create")
+            }
+            assertEquals(listOf<License?>(sdkLicense, armLicense), calls.accepted)
+        }
+    }
+
+    @Test
+    fun `switching the version keeps the tick of a license that is still asked for`() = onEdt {
+        val versions = listOf(testDownload(37), testDownload(36, armLicense), testImage(35))
+        val tools = EmulatorTools(needed = listOf(testTool()), emulatorInstalled = false)
+        newDialog(versions, licenses = listOf(sdkLicense, armLicense), tools = tools) {
+            tickThe(accept())
+            assertEquals(1, boxes().size)
+            assertFalse(need("Create").off)
+            click("Android 16")
+            frames(60)
+            assertEquals(2, boxes().size)
+            assertTrue(need("Create").off, "the arm one is new")
+            tickThe(accept("Android SDK Arm DBT License"))
+            assertFalse(need("Create").off, "the tools' stayed ticked")
+            click("Android 15")
+            frames(60)
+            assertEquals(1, boxes().size)
+            assertFalse(need("Create").off)
         }
     }
 

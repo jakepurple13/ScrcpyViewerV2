@@ -120,10 +120,8 @@ internal data class Subtitle(
     val lines: Int = if (error) 2 else 1,
 )
 
-internal fun subtitle(listed: ListedRow): Subtitle = when (listed) {
-    is ListedRow.Real -> subtitle(listed.row)
-    is ListedRow.Pending -> pendingSubtitle(listed.new.state)
-}
+internal fun subtitle(listed: ListedRow): Subtitle =
+    listed.progress?.let(::pendingSubtitle) ?: subtitle((listed as ListedRow.Real).row)
 
 internal fun subtitle(row: EmulatorRow): Subtitle = when {
     row.deleting -> Subtitle("Deleting…")
@@ -238,7 +236,7 @@ internal fun EmulatorRowItem(
                 Text(listed.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 RowSubtitle(subtitle(listed), motion)
                 BootTrack(row, elapsed, motion)
-                PendingTrack(pending, motion)
+                PendingTrack(listed.progress, listed.queued, motion)
             }
         },
         controls = { RowControls(listed, elapsed, onEvent, motion) },
@@ -251,7 +249,10 @@ internal fun EmulatorRowItem(
                     menuInitiallyOpen, motion,
                 ) { dismiss ->
                     if (row != null) {
-                        EmulatorMenu(row, onEvent, dismiss, onWipe = { confirmWipe = true }, onDelete = { confirmDelete = true }, motion)
+                        EmulatorMenu(
+                            row, onEvent, dismiss, onWipe = { confirmWipe = true }, onDelete = { confirmDelete = true }, motion,
+                            installing = listed.progress != null,
+                        )
                     } else if (pending != null) {
                         PendingMenu(onDelete = { dismiss(); onEvent(EmulatorEvent.CancelPending(pending.new.key)) }, motion)
                     }
@@ -386,32 +387,28 @@ private enum class ChipKind { Booting, Running, Stopping, Failed, Downloading }
 
 private enum class ButtonKind { Start, Stop, None, Retry, Cancel }
 
-private fun chipKind(listed: ListedRow): ChipKind? = when (listed) {
-    is ListedRow.Real -> when (listed.row.state) {
+private fun chipKind(listed: ListedRow): ChipKind? = when (listed.progress) {
+    is PendingState.Downloading -> ChipKind.Downloading
+    // A failed one says all of its reason instead, which needs the room.
+    null -> when ((listed as ListedRow.Real).row.state) {
         AvdState.Stopped -> null
         is AvdState.Booting -> ChipKind.Booting
         is AvdState.Running -> ChipKind.Running
         is AvdState.Stopping -> ChipKind.Stopping
         is AvdState.Failed -> ChipKind.Failed
     }
-    is ListedRow.Pending -> when (listed.new.state) {
-        is PendingState.Downloading -> ChipKind.Downloading
-        // A failed one says all of its reason instead, which needs the room.
-        else -> null
-    }
+    else -> null
 }
 
-private fun buttonKind(listed: ListedRow): ButtonKind = when (listed) {
-    is ListedRow.Real -> when (listed.row.state) {
+private fun buttonKind(listed: ListedRow): ButtonKind = when (listed.progress) {
+    PendingState.Waiting, is PendingState.Downloading, is PendingState.Unpacking, PendingState.WaitingForStop -> ButtonKind.Cancel
+    PendingState.Creating -> ButtonKind.None
+    is PendingState.Failed -> ButtonKind.Retry
+    null -> when ((listed as ListedRow.Real).row.state) {
         AvdState.Stopped -> ButtonKind.Start
         is AvdState.Booting, is AvdState.Running -> ButtonKind.Stop
         is AvdState.Stopping -> ButtonKind.None
         is AvdState.Failed -> ButtonKind.Retry
-    }
-    is ListedRow.Pending -> when (listed.new.state) {
-        PendingState.Waiting, is PendingState.Downloading, is PendingState.Unpacking, PendingState.WaitingForStop -> ButtonKind.Cancel
-        PendingState.Creating -> ButtonKind.None
-        is PendingState.Failed -> ButtonKind.Retry
     }
 }
 
@@ -420,7 +417,7 @@ private fun buttonKind(listed: ListedRow): ButtonKind = when (listed) {
 private fun RowControls(listed: ListedRow, elapsed: State<Int>, onEvent: (EmulatorEvent) -> Unit, motion: Boolean) {
     val chip = chipKind(listed)
     val button = buttonKind(listed)
-    val download = (listed as? ListedRow.Pending)?.new?.state as? PendingState.Downloading
+    val download = listed.progress as? PendingState.Downloading
     val percent = heldWhileLeaving(download != null, download?.percent ?: 0)
     // Held off while the AVD's files are being wiped or deleted (the launcher refuses it too), or the row leaves.
     val leaving = when (listed) {
@@ -454,7 +451,10 @@ private fun RowControls(listed: ListedRow, elapsed: State<Int>, onEvent: (Emulat
             when (kind) {
                 ButtonKind.Start -> TonalAction("Start", Icons.Filled.PlayArrow, startable) { send({ EmulatorEvent.Start(it) }, { null }) }
                 ButtonKind.Retry -> TonalAction("Retry", Icons.Filled.Replay, startable) {
-                    send({ EmulatorEvent.Retry(it) }, { EmulatorEvent.RetryPending(it) })
+                    send(
+                        { if (listed.progress != null) EmulatorEvent.RetryInstall(it) else EmulatorEvent.Retry(it) },
+                        { EmulatorEvent.RetryPending(it) },
+                    )
                 }
                 ButtonKind.Stop -> IconAction("Stop", Icons.Filled.Stop, 32.dp, 20.dp, enabled = !leaving, motion) {
                     send({ EmulatorEvent.Stop(it) }, { null })
@@ -463,7 +463,9 @@ private fun RowControls(listed: ListedRow, elapsed: State<Int>, onEvent: (Emulat
                 ButtonKind.Cancel -> Box(Modifier.height(32.dp), contentAlignment = Alignment.Center) {
                     IconAction("Cancel download", Icons.Filled.Close, 28.dp, 18.dp, enabled = !leaving, motion) {
                         // It comes in where Retry was: the second click of a double-click there must not cancel again.
-                        if (transition.currentState == EnterExitState.Visible) send({ null }, { EmulatorEvent.CancelPending(it) })
+                        if (transition.currentState == EnterExitState.Visible) {
+                            send({ EmulatorEvent.CancelInstall(it) }, { EmulatorEvent.CancelPending(it) })
+                        }
                     }
                 }
                 ButtonKind.None -> Spacer(Modifier.size(0.dp, 32.dp))

@@ -113,10 +113,11 @@ private data class Known(
 /**
  * The New emulator dialog: one form that opens filled in, so Create works straight away. [images] are the Android
  * versions, installed or to download, and [names] the names emulators already have; [emulator] is the installed
- * emulator's version. All may change while it is open. Create is off until a license in [licensesToAccept] (by its id)
- * that the chosen version comes with is accepted; a caller that doesn't know which are gets all of them asked.
+ * emulator's version. All may change while it is open. Create is off until each license in [licensesToAccept] (by its
+ * id) that the chosen version or its tools come with is accepted; a caller that doesn't know which are gets all of the
+ * versions' asked.
  * [downloading] are the folders ([SystemImage.dir]) of the versions that another new emulator is downloading.
- * [tools] are what has to be downloaded with a version; their licenses are asked for too.
+ * [tools] are what has to be downloaded with a version.
  * [onCreate] also gets the licenses that were accepted here, if any were asked for. [onLoad] loads the versions to
  * download again after it failed.
  *
@@ -146,27 +147,22 @@ fun NewEmulatorDialog(
         val form = state.form
         val nameError = form.nameError(known.names)
         val toolList = form.image?.let(form.tools::forImage)
-        val licenses = (listOfNotNull(form.image?.download) + toolList.orEmpty())
-            .map { it.license }.filter { it.id in known.licensesToAccept }
-        // One box for now: it covers those with the same text.
-        val license = licenses.firstOrNull()
-        // A tick is for the text it was put under: another license, or a new text of the same one, clears it.
-        val asked = heldWhileLeaving(license != null, license)
-        var accepted by remember(asked) { mutableStateOf(false) }
+        // The tools' first: they stay as versions change, so their boxes keep their places.
+        val licenses = licensesAsked(toolList.orEmpty() + listOfNotNull(form.image?.download), known.licensesToAccept)
+        val ticks = rememberLicenseTicks(licenses)
         val note = footerNote(form, known.freeSpace, known.downloading, loading = known.remote == RemoteState.Loading)
         val image = form.image.takeIf {
-            nameError == null && toolList != null && note?.problem != true && (license == null || accepted)
+            nameError == null && toolList != null && note?.problem != true && ticks.covers(licenses)
         }
-        var reading by remember { mutableStateOf(false) }
+        val reader = remember { LicenseReader() }
         val create = {
             if (image != null) {
-                val ticked = licenses.filterTo(mutableSetOf()) { it.id == license?.id && it.text == license.text }
+                val ticked = licenses.toSet()
                 close { onCreate(NewAvd(form.name.trim(), form.device, image, form.storageGb, form.memoryMb), ticked) }
             }
         }
         // Focus starts on the title, which shows nothing: Esc works at once and Tab goes on to the first field.
         val titleFocus = remember { FocusRequester() }
-        val linkFocus = remember { FocusRequester() }
         LaunchedEffect(Unit) { runCatching { titleFocus.requestFocus() } }
         Column {
             Text(
@@ -176,24 +172,16 @@ fun NewEmulatorDialog(
             )
             Fields(state, known, onLoad, nameError, create, motion, Modifier.weight(1f, fill = false))
             NewEmulatorFooter(
-                note, license, accepted,
-                onAccept = {
-                    accepted = it
+                note, licenses, ticks.texts,
+                onTick = { license, on ->
+                    ticks.tick(license, on)
                     state.form = state.form.copy(picked = true)
                 },
-                onRead = { reading = true }, linkFocus,
+                onRead = reader::read,
                 canCreate = image != null, create, onCancel = { close(onDismiss) }, motion,
             )
         }
-        if (asked != null) {
-            LicenseDialog(
-                reading, asked, motion,
-                onDismiss = {
-                    reading = false
-                    runCatching { linkFocus.requestFocus() }
-                },
-            )
-        }
+        reader.Text(motion)
     }
 }
 
