@@ -134,8 +134,11 @@ sealed interface EmulatorEvent {
     /** Wipe data, once confirmed in the dialog. */
     data class Wipe(val avdId: String) : EmulatorEvent
 
-    /** Creates an emulator, as chosen in the New emulator dialog. */
-    data class Create(val new: NewAvd) : EmulatorEvent
+    /**
+     * Creates an emulator, as chosen in the New emulator dialog. [acceptedLicense] is the one the user ticked there: a
+     * version whose license still has to be accepted isn't downloaded without it.
+     */
+    data class Create(val new: NewAvd, val acceptedLicense: License? = null) : EmulatorEvent
 
     /** The New emulator dialog opened, or its Retry was pressed. */
     data object LoadVersions : EmulatorEvent
@@ -313,7 +316,7 @@ class EmulatorsViewModel(
             is EmulatorEvent.ToggleWindow -> updatePrefs(event.avdId) { it.copy(showWindow = !it.showWindow) }
             is EmulatorEvent.Reveal -> catalog.value.avds.firstOrNull { it.id == event.avdId }?.let { reveal(it.dir) }
             is EmulatorEvent.Wipe -> wipe(event.avdId)
-            is EmulatorEvent.Create -> create(event.new)
+            is EmulatorEvent.Create -> create(event.new, event.acceptedLicense)
             EmulatorEvent.LoadVersions -> load()
             is EmulatorEvent.CancelPending -> cancel(event.key)
             is EmulatorEvent.RetryPending -> downloads.retry(event.key)
@@ -381,10 +384,12 @@ class EmulatorsViewModel(
      * Runs and reports like [wipe]. A version to download goes to the queue instead. The dialog's checks are made again,
      * as what it showed can be out of date.
      */
-    private fun create(new: NewAvd) {
+    private fun create(new: NewAvd, acceptedLicense: License?) {
         val current = catalog.value
         if (needsNewerEmulator(new.image, current.emulatorVersion) != null) return
         if (spaceProblem(new.image, current.freeSpace) != null) return
+        val license = new.image.download?.license
+        if (license != null && license.id in current.licensesToAccept && acceptedLicense != license) return
         if (new.image.download != null) {
             val sdk = (current.sdk as? SdkLookup.Found)?.sdk ?: return
             downloads.add(new, sdk.root, avdHome(env, home))

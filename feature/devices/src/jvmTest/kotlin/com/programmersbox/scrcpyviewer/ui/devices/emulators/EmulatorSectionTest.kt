@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
+import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.onEdt
@@ -606,6 +607,48 @@ class EmulatorSectionTest {
             frames(40)
             assertNotNull(node("Create"), "the dialog is open")
             assertEquals(listOf<EmulatorEvent>(EmulatorEvent.LoadVersions), events)
+        }
+    }
+
+    @Test
+    fun `a version whose license isn't accepted waits for the tick`() = onEdt {
+        val offer = testDownload(37)
+        val open = ui(row(pixel)).copy(offers = listOf(offer), remote = RemoteState.Loaded)
+        withSection(open.copy(licensesToAccept = mapOf(sdkLicense.id to sdkLicense))) {
+            click("New emulator")
+            frames(60)
+            assertTrue(need("Create").off)
+            // On the box: the middle of the row is the link.
+            click(need("I accept the Android SDK License").boundsInRoot.centerLeft + Offset(12f, 0f))
+            frames(10)
+            assertFalse(need("Create").off)
+            click("Create")
+            frames(30)
+            val create = events.filterIsInstance<EmulatorEvent.Create>().single()
+            assertEquals(offer, create.new.image)
+            assertEquals(sdkLicense, create.acceptedLicense)
+        }
+        withSection(open) {
+            click("New emulator")
+            frames(60)
+            click("Create")
+            frames(30)
+            assertNull(events.filterIsInstance<EmulatorEvent.Create>().single().acceptedLicense, "none was asked for")
+        }
+    }
+
+    @Test
+    fun `the dialog gets the space, the emulator's version and the state of the lists`() = onEdt {
+        val open = ui(row(pixel)).copy(
+            offers = listOf(testDownload(37, minEmulator = Revision(36, 5)), testImage(36)), remote = RemoteState.Failed,
+            freeSpace = 1L shl 30, emulatorVersion = Revision(36, 1),
+        )
+        withSection(open) {
+            click("New emulator")
+            frames(60)
+            assertTrue(need("Create").off, "too little space")
+            assertNotNull(node("Needs emulator 36.5"))
+            assertNotNull(node("Couldn't load the versions to download."))
         }
     }
 

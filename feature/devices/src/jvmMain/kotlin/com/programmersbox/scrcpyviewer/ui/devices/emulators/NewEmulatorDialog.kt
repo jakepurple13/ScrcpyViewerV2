@@ -110,8 +110,9 @@ private data class Known(
  * The New emulator dialog: one form that opens filled in, so Create works straight away. [images] are the Android
  * versions, installed or to download, and [names] the names emulators already have; [emulator] is the installed
  * emulator's version. All may change while it is open. Create is off until a license in [licensesToAccept] (by its id)
- * that the chosen version comes with is accepted; a caller that doesn't know which are gets all of them asked. [onLoad]
- * loads the versions to download again after it failed.
+ * that the chosen version comes with is accepted; a caller that doesn't know which are gets all of them asked.
+ * [onCreate] also gets the license that was accepted here, if one was asked for. [onLoad] loads the versions to
+ * download again after it failed.
  *
  * Only the middle scrolls: the title and the footer stay in view. Each opening starts fresh.
  */
@@ -120,7 +121,7 @@ fun NewEmulatorDialog(
     visible: Boolean,
     images: List<SystemImage>,
     names: Set<String>,
-    onCreate: (NewAvd) -> Unit,
+    onCreate: (NewAvd, License?) -> Unit,
     onDismiss: () -> Unit,
     motion: Boolean = !LocalReduceMotion.current,
     emulator: Revision? = null,
@@ -145,7 +146,7 @@ fun NewEmulatorDialog(
         var reading by remember { mutableStateOf(false) }
         val create = {
             if (image != null) {
-                close { onCreate(NewAvd(form.name.trim(), form.device, image, form.storageGb, form.memoryMb)) }
+                close { onCreate(NewAvd(form.name.trim(), form.device, image, form.storageGb, form.memoryMb), license) }
             }
         }
         // Focus starts on the title, which shows nothing: Esc works at once and Tab goes on to the first field.
@@ -160,7 +161,12 @@ fun NewEmulatorDialog(
             )
             Fields(state, known, onLoad, nameError, create, motion, Modifier.weight(1f, fill = false))
             NewEmulatorFooter(
-                note, license, accepted, onAccept = { accepted = it }, onRead = { reading = true }, linkFocus,
+                note, license, accepted,
+                onAccept = {
+                    accepted = it
+                    state.form = state.form.copy(picked = true)
+                },
+                onRead = { reading = true }, linkFocus,
                 canCreate = image != null, create, onCancel = { close(onDismiss) }, motion,
             )
         }
@@ -346,10 +352,10 @@ private fun MoreOptions(form: NewEmulatorForm, open: MutableTransitionState<Bool
     AnimatedVisibility(open, enter = growEnter(motion), exit = shrinkExit(motion)) {
         Column {
             Labelled("Storage") {
-                GigabyteChoice(STORAGE_CHOICES, form.storageGb) { onChange(form.copy(storageGb = it)) }
+                GigabyteChoice(STORAGE_CHOICES, form.storageGb) { onChange(form.copy(storageGb = it, picked = true)) }
             }
             Labelled("Memory") {
-                GigabyteChoice(form.memoryChoices().map { it / 1024 }, form.memoryMb / 1024) { onChange(form.copy(memoryMb = it * 1024)) }
+                GigabyteChoice(form.memoryChoices().map { it / 1024 }, form.memoryMb / 1024) { onChange(form.copy(memoryMb = it * 1024, picked = true)) }
             }
         }
     }

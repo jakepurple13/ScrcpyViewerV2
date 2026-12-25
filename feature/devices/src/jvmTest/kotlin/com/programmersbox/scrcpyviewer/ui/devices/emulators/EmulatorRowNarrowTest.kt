@@ -112,7 +112,7 @@ class EmulatorRowNarrowTest {
                             DevicesContent(
                                 devices, onSelect = {}, onOpen = {}, onQuery = {}, onGroup = {}, onToggle = { _, _ -> }, onValue = { _, _ -> },
                                 onSave = {}, onSaveAsNew = {}, onMirror = {}, panes = panes, motion = true,
-                                emulators = emulators,
+                                emulators = { emulators },
                                 onEmulator = { if (it is EmulatorEvent.SetExpanded) emulators = emulators.copy(expanded = it.expanded) },
                                 emulatorNow = { 10_000 },
                             )

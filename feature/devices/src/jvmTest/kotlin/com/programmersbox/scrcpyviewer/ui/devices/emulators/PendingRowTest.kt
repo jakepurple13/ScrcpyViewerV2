@@ -10,6 +10,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -258,6 +259,31 @@ class PendingRowTest {
     }
 
     @Test
+    fun `the second click of a double-click on Retry doesn't cancel`() {
+        for (motion in listOf(true, false)) withSection(ui(pending(failed)), motion = motion) {
+            click("Retry")
+            section = ui(pending(PendingState.Waiting))
+            frames(2)
+            click("Cancel download")
+            assertEquals(listOf<EmulatorEvent>(EmulatorEvent.RetryPending(1)), events, "motion $motion")
+            frames(60)
+            click("Cancel download")
+            assertEquals(EmulatorEvent.CancelPending(1), events.last())
+        }
+    }
+
+    @Test
+    fun `only the reason of a failure is spoken by itself`() {
+        fun SceneDriver.live(text: String) = need(text).config.getOrNull(SemanticsProperties.LiveRegion)
+        withSection(ui(pending(PendingState.Waiting))) {
+            assertNull(live("Waiting"))
+            section = ui(pending(failed))
+            frames(60)
+            assertEquals(LiveRegionMode.Polite, live(failed.reason))
+        }
+    }
+
+    @Test
     fun `both kinds are in one list by name, and all count`() {
         withSection(ui(pending(downloading(0.3), "Beta"), pending(failed, "delta", key = 2), rows = listOf(real("Alpha"), real("Charlie")))) {
             val names = listOf("Alpha", "Beta", "Charlie", "delta")
@@ -305,7 +331,7 @@ class PendingRowTest {
     @Test
     fun `the row's states fade into each other`() {
         val states = listOf(PendingState.Waiting, downloading(0.5), PendingState.Unpacking, PendingState.Creating)
-        withSection(ui(pending(states[0]))) {
+        for (motion in listOf(true, false)) withSection(ui(pending(states[0])), motion = motion) {
             for ((from, to) in (states + failed).zipWithNext()) {
                 val old = subtitle(ListedRow.Pending(pending(from))).text
                 val new = subtitle(ListedRow.Pending(pending(to))).text

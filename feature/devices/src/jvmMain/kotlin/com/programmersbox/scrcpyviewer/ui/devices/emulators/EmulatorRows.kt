@@ -22,7 +22,8 @@ import kotlinx.coroutines.flow.first
 
 /**
  * A row of the list: an AVD, or a new emulator that isn't one yet. When the second becomes the first, [key] stays the
- * same, and so does the row.
+ * same, and so does the row. Its kinds are data classes: a row that stays equal isn't composed again when another
+ * one changes.
  */
 internal sealed interface ListedRow {
     val key: Any

@@ -966,6 +966,23 @@ class EmulatorsViewModelTest {
     }
 
     @Test
+    fun `Create is ignored until the version's license was accepted`() = runTest {
+        sdk()
+        val vm = viewModel(versions = { Result.success(listOf(remote(37))) })
+        vm.onEvent(EmulatorEvent.Reload)
+        vm.onEvent(EmulatorEvent.LoadVersions)
+        runCurrent()
+        assertEquals(mapOf(license.id to license), vm.state.value.licensesToAccept)
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37))))
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37)), License(license.id, "An older text")))
+        runCurrent()
+        assertEquals(emptyList(), vm.state.value.pending)
+        vm.onEvent(EmulatorEvent.Create(newAvd(download(37)), license))
+        runCurrent()
+        assertEquals(listOf("Pixel 9"), vm.state.value.pending.map { it.new.name })
+    }
+
+    @Test
     fun `Create is ignored for too old an emulator or too little space`() = runTest {
         sdk()
         val here = installImage(34)

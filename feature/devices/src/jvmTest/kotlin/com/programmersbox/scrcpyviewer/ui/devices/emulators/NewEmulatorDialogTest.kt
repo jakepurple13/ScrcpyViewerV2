@@ -48,6 +48,7 @@ class NewEmulatorDialogTest {
 
     private class Calls {
         val created = mutableListOf<NewAvd>()
+        val accepted = mutableListOf<License?>()
         val deleted = mutableListOf<Boolean>()
         var dismissed = 0
         var loads = 0
@@ -82,7 +83,7 @@ class NewEmulatorDialogTest {
                 visible, this.images, this.names,
                 emulator = emulator, remote = this.remote, freeSpace = freeSpace, licensesToAccept = this.licenses,
                 onLoad = { calls.loads++ },
-                onCreate = { calls.created += it; visible = false },
+                onCreate = { new, license -> calls.created += new; calls.accepted += license; visible = false },
                 onDismiss = { calls.dismissed++; visible = false },
                 motion = motion,
             )
@@ -552,6 +553,100 @@ class NewEmulatorDialogTest {
     }
 
     @Test
+    fun `the loading line has a spinner only with motion`() = onEdt {
+        for (motion in listOf(true, false)) newDialog(five.take(2), remote = RemoteState.Loading, motion = motion) {
+            assertNotNull(node(loading))
+            assertEquals(motion, nodes().any { SemanticsProperties.ProgressBarRangeInfo in it.config }, "motion $motion")
+        }
+    }
+
+    @Test
+    fun `lists that arrive move an untouched form to a version with a license, and Create waits for it`() = onEdt {
+        val calls = newDialog(listOf(testImage(36)), remote = RemoteState.Loading, licenses = listOf(sdkLicense)) {
+            assertFalse(need("Create").off)
+            assertNull(box())
+            images = listOf(testDownload(37)) + images
+            remote = RemoteState.Loaded
+            frames(60)
+            assertEquals("Pixel 9 Android 17", name())
+            assertNotNull(box())
+            assertTrue(need("Create").off)
+            click(nameField().boundsInRoot.center)
+            key(Key.Enter)
+            frames(30)
+        }
+        assertEquals(emptyList(), calls.created)
+    }
+
+    @Test
+    fun `lists that arrive keep the version of a form the user changed`() = onEdt {
+        val touches = mapOf<String, SceneDriver.() -> Unit>(
+            "name" to { type("Mine") },
+            "storage" to { click("More options"); frames(60); click("16 GB") },
+            "memory" to { click("More options"); frames(60); click("8 GB") },
+        )
+        for ((what, touch) in touches) newDialog(listOf(testImage(36)), remote = RemoteState.Loading, licenses = listOf(sdkLicense)) {
+            touch()
+            images = listOf(testDownload(37)) + images
+            remote = RemoteState.Loaded
+            frames(60)
+            assertNull(box(), "$what: still Android 16")
+            assertNotNull(node(ready), what)
+            assertFalse(need("Create").off, what)
+        }
+        // The tick was for this version.
+        newDialog(listOf(testDownload(36)), remote = RemoteState.Loading, licenses = listOf(sdkLicense)) {
+            tick()
+            images = listOf(testDownload(37)) + images
+            remote = RemoteState.Loaded
+            frames(60)
+            assertEquals("Pixel 9 Android 16", name())
+            assertFalse(need("Create").off)
+        }
+    }
+
+    @Test
+    fun `a new text of the license clears the tick by itself`() = onEdt {
+        newDialog(listOf(testDownload(37)), licenses = listOf(sdkLicense)) {
+            tick()
+            assertFalse(need("Create").off)
+            val changed = License(sdkLicense.id, "Other terms")
+            images = listOf(testDownload(37, license = changed))
+            licenses = mapOf(changed.id to changed)
+            frames(30)
+            assertTrue(need("Create").off)
+        }
+    }
+
+    @Test
+    fun `the license is read and accepted with the keyboard alone`() = onEdt {
+        val calls = newDialog(listOf(testDownload(37)), licenses = listOf(sdkLicense)) {
+            fun tabTo(what: String, found: () -> Boolean) {
+                repeat(20) { if (!found()) key(Key.Tab) }
+                assertTrue(found(), "Tab reaches $what")
+            }
+            tabTo("the box") { focused()?.config?.getOrNull(SemanticsProperties.Role) == Role.Checkbox }
+            key(Key.Spacebar)
+            assertEquals(ToggleableState.On, box()?.config?.getOrNull(SemanticsProperties.ToggleableState))
+            key(Key.Tab)
+            assertTrue(assertNotNull(focused()).says("Android SDK License"), "then the link")
+            key(Key.Enter)
+            frames(60)
+            assertNotNull(node("1. Introduction"))
+            tabTo("Close") { focused()?.says("Close") == true }
+            key(Key.Enter)
+            frames(60)
+            assertNull(node("1. Introduction"))
+            assertTrue(assertNotNull(focused()).says("Android SDK License"), "back on the link")
+            tabTo("Create") { focused()?.says("Create") == true }
+            key(Key.Enter)
+            frames(30)
+        }
+        assertEquals(1, calls.created.size)
+        assertEquals(listOf<License?>(sdkLicense), calls.accepted)
+    }
+
+    @Test
     fun `focus stays on its version while more load`() = onEdt {
         newDialog(listOf(testImage(36), testImage(35)), remote = RemoteState.Loading) {
             click("Android 15")
@@ -740,7 +835,7 @@ class NewEmulatorDialogTest {
             }
             if (motion) assertGlides(from, values, "license row at $width") else assertSnaps(from, values, "license row at $width")
         }
-        newDialog(versions, freeSpace = 9L shl 30) {
+        for (motion in listOf(true, false)) newDialog(versions, freeSpace = 9L shl 30, motion = motion) {
             need("Android 16").config[SemanticsActions.OnClick].action?.invoke()
             frames(4)
             assertNotNull(node(ready))

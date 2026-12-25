@@ -95,7 +95,10 @@ internal fun LicenseRow(
     }
 }
 
-/** Paragraphs laid out as the dialog opens: more than fit in any window. */
+/**
+ * Paragraphs laid out as the dialog opens. They fill most windows; in a taller one the card grows for the first frames,
+ * while it still fades in.
+ */
 private const val FIRST_PARAGRAPHS = 16
 
 /** And then in each frame. */

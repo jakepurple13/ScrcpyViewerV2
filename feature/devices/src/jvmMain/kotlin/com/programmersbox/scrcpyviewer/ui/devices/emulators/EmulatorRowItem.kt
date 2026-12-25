@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.ui.devices.emulators
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -56,7 +57,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -325,6 +329,8 @@ private fun RowSubtitle(subtitle: Subtitle, motion: Boolean) {
     ) { s ->
         Text(
             s.text,
+            // A failure comes on its own, so it is spoken. The other states would be too much.
+            if (s.error) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
             style = if (s.group != null) MaterialTheme.typography.bodySmall.evenDigits() else MaterialTheme.typography.bodySmall,
             fontFamily = if (s.mono) FontFamily.Monospace else null,
             color = if (s.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -456,7 +462,8 @@ private fun RowControls(listed: ListedRow, elapsed: State<Int>, onEvent: (Emulat
                 // As wide as More, whose place at the row's end it has.
                 ButtonKind.Cancel -> Box(Modifier.height(32.dp), contentAlignment = Alignment.Center) {
                     IconAction("Cancel download", Icons.Filled.Close, 28.dp, 18.dp, enabled = !leaving, motion) {
-                        send({ null }, { EmulatorEvent.CancelPending(it) })
+                        // It comes in where Retry was: the second click of a double-click there must not cancel again.
+                        if (transition.currentState == EnterExitState.Visible) send({ null }, { EmulatorEvent.CancelPending(it) })
                     }
                 }
                 ButtonKind.None -> Spacer(Modifier.size(0.dp, 32.dp))

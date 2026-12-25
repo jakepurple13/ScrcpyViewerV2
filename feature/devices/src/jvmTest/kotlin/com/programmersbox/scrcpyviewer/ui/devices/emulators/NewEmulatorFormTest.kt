@@ -236,7 +236,7 @@ class NewEmulatorFormTest {
         val named = form.withName("Work").copy(storageGb = 16).refreshed(all, emptySet(), installed)
         assertEquals("Work", named.name)
         assertEquals(16, named.storageGb)
-        assertEquals(all[0], named.image)
+        assertEquals(here[0], named.image, "typing a name keeps the version")
         assertEquals("", form.withName("").refreshed(all, emptySet(), installed).name, "a cleared name stays")
     }
 

@@ -15,8 +15,8 @@ import com.programmersbox.scrcpyviewer.emulator.watchTags
 /**
  * What the New emulator dialog holds. [name] follows the device and version until [nameEdited]. [image] is null when no
  * Android version fits the other choices. [playStore] keeps its value on a watch or TV, for the way back to a phone.
- * [emulator] is the installed emulator's version, and [picked] is set once the user chose a kind, device, version or the
- * Play Store switch.
+ * [emulator] is the installed emulator's version, and [picked] is set once the user changed anything, or accepted the
+ * version's license.
  */
 data class NewEmulatorForm(
     val kind: AvdKind,
@@ -84,24 +84,14 @@ private fun NewEmulatorForm.canUse(image: SystemImage): Boolean = needsNewerEmul
 
 /**
  * The form after the versions, names or emulator changed under the open dialog. An untouched one opens anew, so it moves
- * to the newest version; one the user chose in keeps its choice. A name the user typed or just cleared stays.
+ * to the newest version; one the user changed keeps its version. A name the user typed or just cleared stays.
  */
 internal fun NewEmulatorForm.refreshed(
     images: List<SystemImage>,
     names: Set<String>,
     emulator: Revision? = this.emulator,
 ): NewEmulatorForm {
-    val next = if (picked) {
-        copy(emulator = emulator).refit(images, names)
-    } else {
-        val opened = newEmulatorForm(images, names, emulator)
-        opened.copy(
-            storageGb = storageGb,
-            memoryMb = maxOf(memoryMb, opened.memoryChoices().first()),
-            name = if (nameEdited) name else opened.name,
-            nameEdited = nameEdited,
-        )
-    }
+    val next = if (picked) copy(emulator = emulator).refit(images, names) else newEmulatorForm(images, names, emulator)
     return if (name.isBlank()) next.copy(name = name) else next
 }
 
@@ -134,7 +124,7 @@ internal fun NewEmulatorForm.withPlayStore(on: Boolean, images: List<SystemImage
     copy(playStore = on, picked = true).refit(images, names)
 
 /** A cleared name stays empty while the field is edited, and follows the choices again from the next one. */
-internal fun NewEmulatorForm.withName(name: String): NewEmulatorForm = copy(name = name, nameEdited = name.isNotBlank())
+internal fun NewEmulatorForm.withName(name: String): NewEmulatorForm = copy(name = name, nameEdited = name.isNotBlank(), picked = true)
 
 /** In MB, smallest first. */
 internal fun NewEmulatorForm.memoryChoices(): List<Int> =

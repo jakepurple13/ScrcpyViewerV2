@@ -167,8 +167,8 @@ private fun RemoteLine(remote: RemoteState, below: Boolean, onLoad: () -> Unit, 
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // As wide as a radio button, so the text lines up with the versions.
-                if (!it) Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                // As wide as a radio button, so the text lines up with the versions. Without motion the text is enough.
+                if (!it && motion) Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 }
                 Text(

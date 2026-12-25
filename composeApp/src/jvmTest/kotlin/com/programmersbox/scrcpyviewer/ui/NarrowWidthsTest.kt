@@ -729,7 +729,7 @@ class NarrowWidthsTest {
                 ScrcpyViewerTheme(ThemeMode.Light) {
                     Surface(Modifier.fillMaxSize()) {
                         com.programmersbox.scrcpyviewer.ui.devices.emulators.NewEmulatorDialog(
-                            visible = true, images = images, names = emptySet(), onCreate = {}, onDismiss = {}, motion = false,
+                            visible = true, images = images, names = emptySet(), onCreate = { _, _ -> }, onDismiss = {}, motion = false,
                         )
                     }
                 }
@@ -754,7 +754,7 @@ class NarrowWidthsTest {
                 ScrcpyViewerTheme(ThemeMode.Light) {
                     Surface(Modifier.fillMaxSize()) {
                         com.programmersbox.scrcpyviewer.ui.devices.emulators.NewEmulatorDialog(
-                            visible = true, images = images, names = emptySet(), onCreate = {}, onDismiss = {}, motion = false,
+                            visible = true, images = images, names = emptySet(), onCreate = { _, _ -> }, onDismiss = {}, motion = false,
                             freeSpace = freeSpace, licensesToAccept = mapOf(license.id to license),
                             remote = com.programmersbox.scrcpyviewer.ui.devices.emulators.RemoteState.Failed,
                         )

@@ -75,6 +75,9 @@ fun EmulatorSection(
 ) {
     val found = state.sdk is SdkLookup.Found
     var creating by remember { mutableStateOf(false) }
+    val expanded = state.expanded
+    // Made anew with each state: the same names keep their set, so the open dialog can tell that nothing changed.
+    val names = remember { Held(state.takenNames) }.also { if (it.value != state.takenNames) it.value = state.takenNames }.value
     val onNew = {
         creating = true
         onEvent(EmulatorEvent.LoadVersions)
@@ -82,17 +85,17 @@ fun EmulatorSection(
     NewEmulatorDialog(
         visible = creating,
         images = state.offers,
-        names = state.takenNames,
+        names = names,
         emulator = state.emulatorVersion,
         remote = state.remote,
         freeSpace = state.freeSpace,
         licensesToAccept = state.licensesToAccept,
         onLoad = { onEvent(EmulatorEvent.LoadVersions) },
-        onCreate = {
+        onCreate = { new, acceptedLicense ->
             creating = false
-            onEvent(EmulatorEvent.Create(it))
+            onEvent(EmulatorEvent.Create(new, acceptedLicense))
             // The new row shows up in here.
-            if (!state.expanded) onEvent(EmulatorEvent.SetExpanded(true))
+            if (!expanded) onEvent(EmulatorEvent.SetExpanded(true))
         },
         onDismiss = { creating = false },
         motion = motion,
@@ -101,15 +104,15 @@ fun EmulatorSection(
         SectionHeader(
             // Each row of the list, so a new emulator counts from when its row is there and not again once it is made.
             count = if (found) state.rows.size + state.pending.size else 0,
-            expanded = state.expanded,
-            onToggle = { onEvent(EmulatorEvent.SetExpanded(!state.expanded)) },
+            expanded = expanded,
+            onToggle = { onEvent(EmulatorEvent.SetExpanded(!expanded)) },
             onNew = onNew,
             // Any version can be downloaded, so the SDK is all it takes.
             newEnabled = found,
             motion = motion,
         )
-        val visible = remember { MutableTransitionState(state.expanded) }
-        visible.targetState = state.expanded
+        val visible = remember { MutableTransitionState(expanded) }
+        visible.targetState = expanded
         AnimatedVisibility(visible, enter = foldEnter(motion), exit = foldExit(motion)) {
             SectionBody(state, onEvent, onNew, onChooseSdk, motion, now)
         }

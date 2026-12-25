@@ -135,7 +135,7 @@ class DevicesScreenshotTest {
                             state, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {},
                             panes = screenshotPanes(listWidthPx, pushed),
                             detailTab = detailTab, info = info,
-                            emulators = emulators, motion = true, emulatorNow = { emulatorNow },
+                            emulators = { emulators }, motion = true, emulatorNow = { emulatorNow },
                         )
                     }
                 }
@@ -534,7 +534,7 @@ class DevicesScreenshotTest {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                     DevicesContent(
                         withEmulators, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {},
-                        panes = screenshotPanes(460, false), emulators = allStates, motion = true, emulatorNow = { emulatorNow },
+                        panes = screenshotPanes(460, false), emulators = { allStates }, motion = true, emulatorNow = { emulatorNow },
                     )
                     dialog()
                 }
@@ -547,12 +547,12 @@ class DevicesScreenshotTest {
     fun `emulators new dialog`() {
         for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) for (width in listOf(360, 520, 1000)) {
             renderEmulatorDialog("emulators-${mode.name.lowercase()}-new-$width.png", mode, width, 760) {
-                NewEmulatorDialog(true, allStates.images, setOf("Pixel 9"), onCreate = {}, onDismiss = {}, motion = true)
+                NewEmulatorDialog(true, allStates.images, setOf("Pixel 9"), onCreate = { _, _ -> }, onDismiss = {}, motion = true)
             }
         }
         for (style in listOf(ThemeStyle.Glass, ThemeStyle.Soft, ThemeStyle.Retro)) {
             renderEmulatorDialog("emulators-light-new-${style.name.lowercase()}.png", ThemeMode.Light, 520, 760, style) {
-                NewEmulatorDialog(true, allStates.images, setOf("Pixel 9"), onCreate = {}, onDismiss = {}, motion = true)
+                NewEmulatorDialog(true, allStates.images, setOf("Pixel 9"), onCreate = { _, _ -> }, onDismiss = {}, motion = true)
             }
         }
     }
@@ -589,7 +589,7 @@ class DevicesScreenshotTest {
         for (case in cases) for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) for (width in listOf(360, 1000)) {
             renderEmulatorDialog("emulators-${mode.name.lowercase()}-new-${case.name}-$width.png", mode, width, 820) {
                 NewEmulatorDialog(
-                    true, case.images, setOf("Pixel 9"), onCreate = {}, onDismiss = {}, motion = true, emulator = case.emulator,
+                    true, case.images, setOf("Pixel 9"), onCreate = { _, _ -> }, onDismiss = {}, motion = true, emulator = case.emulator,
                     remote = case.remote, freeSpace = case.freeSpace, licensesToAccept = case.licenses,
                 )
             }
@@ -597,7 +597,7 @@ class DevicesScreenshotTest {
         for (style in listOf(ThemeStyle.Glass, ThemeStyle.Soft, ThemeStyle.Retro)) {
             renderEmulatorDialog("emulators-light-new-license-${style.name.lowercase()}.png", ThemeMode.Light, 520, 820, style) {
                 NewEmulatorDialog(
-                    true, offers(), setOf("Pixel 9"), onCreate = {}, onDismiss = {}, motion = true, licensesToAccept = mapOf(license.id to license),
+                    true, offers(), setOf("Pixel 9"), onCreate = { _, _ -> }, onDismiss = {}, motion = true, licensesToAccept = mapOf(license.id to license),
                 )
             }
         }
@@ -653,7 +653,7 @@ class DevicesScreenshotTest {
                     DevicesContent(
                         withEmulators, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {},
                         panes = screenshotPanes(460, false),
-                        emulators = allStates.copy(hiddenSerials = setOf("emulator-5556")), motion = true,
+                        emulators = { allStates.copy(hiddenSerials = setOf("emulator-5556")) }, motion = true,
                         emulatorNow = { emulatorNow },
                     )
                     // Pixel Tablet is the stopped one in [allStates].
@@ -819,7 +819,7 @@ class DevicesScreenshotTest {
                     DevicesContent(
                         state.copy(devices = state.devices.take(1)), {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {},
                         panes = screenshotPanes(560, false),
-                        emulators = emulators, motion = true, emulatorNow = { 9_000 },
+                        emulators = { emulators }, motion = true, emulatorNow = { 9_000 },
                     )
                 }
             }

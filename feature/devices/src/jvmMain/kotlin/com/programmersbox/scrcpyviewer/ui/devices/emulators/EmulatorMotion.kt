@@ -29,7 +29,8 @@ import com.programmersbox.scrcpyviewer.ui.common.collapseSpring
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 
 // The Emulators section's motion (spec "Motion" table). Every change takes [motion]; without it (reduced motion) each
-// one is instant or a [EMULATOR_REDUCED_MILLIS] fade, and the spinners still turn.
+// one is instant or a [EMULATOR_REDUCED_MILLIS] fade. The spinners in the state chips still turn; a new emulator's bar stands
+// still, and the version list says that it is loading without a spinner.
 
 /** The chevron turns -90 degrees as the section folds. */
 internal const val FOLD_CHEVRON_MILLIS = 350
