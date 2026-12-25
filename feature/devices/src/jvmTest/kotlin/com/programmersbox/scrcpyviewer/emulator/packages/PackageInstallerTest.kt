@@ -453,7 +453,7 @@ class PackageInstallerTest {
         val sdk = newSdk(incomplete = true)
         val tries = AtomicInteger()
         val waits = AtomicInteger()
-        // Every move works the third time: the old folder's and the new one's.
+        // Every move works the third time: the old folder's, the new one's, and the old one's again before it is deleted.
         val busy = { from: Path, to: Path ->
             when (tries.incrementAndGet() % 3) {
                 1 -> throw AccessDeniedException("$from")
@@ -463,7 +463,7 @@ class PackageInstallerTest {
         }
         installer(move = busy, wait = { waits.incrementAndGet() }).install(pkg(), sdk, target(sdk)) {}
         assertEquals("the system", Files.readString(target(sdk).resolve("system.img")))
-        assertEquals(6 to 4, tries.get() to waits.get())
+        assertEquals(9 to 6, tries.get() to waits.get())
         assertNoInstallFolder(sdk)
     }
 
@@ -708,8 +708,8 @@ class PackageInstallerTest {
     @Test
     fun `an SDK we never touched gets nothing from looking for leftovers`() {
         val sdk = newSdk()
-        installer().deleteLeftovers(sdk)
-        installer().deleteLeftovers(sdk.resolveSibling("missing"))
+        assertTrue(!installer().deleteLeftovers(sdk))
+        assertTrue(!installer().deleteLeftovers(sdk.resolveSibling("missing")))
         assertEquals(emptyList(), ours(sdk))
         assertTrue(!Files.exists(sdk.resolveSibling("missing")))
     }
@@ -1028,6 +1028,58 @@ class PackageInstallerTest {
             installer().install(toolPkg(tool).copy(revision = Revision(36, 5)), again, again.resolve(tool), notAsked) {}
             assertEquals(old, tree(again))
             assertEquals(0, requests.get())
+        }
+    }
+
+    /** Copies of the SDK as an app leaves it that is killed before or after each move of an update that goes well. */
+    private suspend fun killedAtEachMove(tool: String): List<Pair<String, Path>> {
+        val sdk = newSdk()
+        writeTool(sdk, tool, "36.5")
+        val copies = mutableListOf<Pair<String, Path>>()
+        fun keep(moment: String) {
+            val copy = Files.createTempDirectory("killed").resolve("sdk")
+            // But the lock, which Windows doesn't let anyone read while it is held.
+            for (from in Files.walk(sdk).use { it.toList() }) {
+                if (from.name != "lock") Files.copy(from, copy.resolve(sdk.relativize(from)))
+            }
+            copies += moment to copy
+        }
+        val zip = toolZip(tool)
+        installer(move = { from, to ->
+            keep("before ${to.name}")
+            realMove(from, to)
+            keep("after ${to.name}")
+        }) { respond(zip) }.install(toolPkg(tool), sdk, sdk.resolve(tool)) {}
+        assertNoInstallFolder(sdk)
+        return copies
+    }
+
+    @Test
+    fun `an app killed at any moment of an update leaves the old tool or the new one`() = runBlocking {
+        for (tool in toolNames) {
+            val copies = killedAtEachMove(tool)
+            assertEquals(6, copies.size, "moved aside, moved in, renamed")
+            val expected = listOf("old", "old", "old", "new", "new", "new")
+            for ((copy, text) in copies.zip(expected)) {
+                val (moment, sdk) = copy
+                assertTrue(installer().deleteLeftovers(sdk), moment)
+                assertEquals(text, toolText(sdk, tool), moment)
+                assertNoInstallFolder(sdk, moment)
+            }
+        }
+    }
+
+    @Test
+    fun `what is left of a replaced tool is never put back`() = runBlocking {
+        for (tool in toolNames) {
+            val (_, sdk) = killedAtEachMove(tool).last()
+            // The delete had begun, and the user removes the new one before the next start.
+            val replaced = sdk.resolve(".scrcpy-vwr").resolve((ours(sdk) - "lock").single()).resolve("replaced").resolve(tool)
+            Files.delete(replaced.resolve(program(tool)))
+            deleteTree(sdk.resolve(tool))
+            installer().deleteLeftovers(sdk)
+            assertTrue(!Files.exists(sdk.resolve(tool)))
+            assertNoInstallFolder(sdk)
         }
     }
 

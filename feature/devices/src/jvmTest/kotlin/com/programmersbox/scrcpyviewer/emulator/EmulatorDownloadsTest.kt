@@ -132,7 +132,7 @@ class EmulatorDownloadsTest {
     private fun TestScope.downloads() = EmulatorDownloads(
         scope = backgroundScope,
         installPackage = { pkg, _, target, beforeReplace, onStep -> install(pkg, target, beforeReplace, onStep) },
-        cleanSdk = { cleaned.add(it) },
+        cleanSdk = { cleaned.add(it); it == sdk },
         createAvd = { new, _ -> create(new) },
         startAvd = { avd, sdk, cold -> started += "${avd.id} ${sdk.root.name}" + if (cold) " cold" else "" },
         whileNoneStarts = ::refusingStarts,
@@ -464,8 +464,10 @@ class EmulatorDownloadsTest {
         val downloads = downloads()
         repeat(2) { downloads.deleteLeftovers(sdk) }
         assertEquals(emptyList(), cleaned)
+        assertEquals(0, downloads.cleanups.value)
         runCurrent()
         assertEquals(listOf(sdk), cleaned)
+        assertEquals(1, downloads.cleanups.value, "there were some")
         val otherSdk = Files.createDirectories(root.resolve("sdk2"))
         downloads.add(new("A"), sdk, home)
         runCurrent()
@@ -473,6 +475,7 @@ class EmulatorDownloadsTest {
         downloads.add(NewAvd("B", deviceProfiles.first(), image(36, otherSdk)), otherSdk, home)
         runCurrent()
         assertEquals(listOf(sdk, otherSdk), cleaned)
+        assertEquals(1, downloads.cleanups.value, "there were none")
         assertEquals(2, calls.size)
     }
 
@@ -496,7 +499,7 @@ class EmulatorDownloadsTest {
         downloads = EmulatorDownloads(
             scope = scope,
             installPackage = { _, _, _, _, onStep -> onStep(InstallStep.Unpacking) },
-            cleanSdk = {},
+            cleanSdk = { false },
             startAvd = { _, _, _ -> error("not reached") },
             whileNoneStarts = { it() },
             isRunning = { false },
@@ -927,7 +930,7 @@ class EmulatorDownloadsTest {
         val downloads = EmulatorDownloads(
             scope = scope,
             installPackage = { _, _, _, _, onStep -> onStep(InstallStep.Unpacking) },
-            cleanSdk = {},
+            cleanSdk = { false },
             createAvd = { _, _ -> error("not reached") },
             startAvd = { avd, _, _ -> starts += avd.id },
             whileNoneStarts = { it() },

@@ -148,6 +148,8 @@ class EmulatorLauncherTest {
         ioContext: CoroutineContext = EmptyCoroutineContext,
         // Never checked there, so that only the tests of the check have one.
         os: OpenPlatform = OpenPlatform.Mac,
+        arch: String = "amd64",
+        realArch: suspend () -> String? = { null },
     ) = EmulatorLauncher(
         adb = adb,
         devices = devices,
@@ -169,6 +171,8 @@ class EmulatorLauncherTest {
         os = os,
         startCheck = { command, env -> startCheck(command, env) },
         runElevated = { runElevated(it) },
+        arch = arch,
+        realArch = realArch,
     ).also { runCurrent() }
 
     private fun TestScope.notices(launcher: EmulatorLauncher): List<EmulatorNotice> {
@@ -695,7 +699,7 @@ class EmulatorLauncherTest {
         val launcher = EmulatorLauncher(
             adb, devices, settings, MirrorRequests(requested), logDir, scope,
             starter = { _, _, _ -> FakeProcess().also { processes += it } }, isPortFree = { true }, uiContext = EmptyCoroutineContext,
-            os = OpenPlatform.Linux,
+            os = OpenPlatform.Linux, arch = "amd64",
             // Not a pass, which would be kept.
             startCheck = { _, _ -> FakeProcess().also { scope.launch { it.exit.complete(138) } } },
         )
@@ -731,6 +735,39 @@ class EmulatorLauncherTest {
         }
         assertEquals(0, startedInUpdate)
         assertTrue(processes.isNotEmpty() && processes.all { it.destroyed })
+    }
+
+    @Test
+    fun `an ARM computer that Java takes for x64 has no emulator, and isn't checked`() = runTest {
+        var asked = 0
+        val answer = CompletableDeferred<String?>()
+        val launcher = launcher(os = OpenPlatform.Windows, realArch = { asked++; answer.await() })
+        assertTrue(launcher.supported.value, "as Java says")
+        assertEquals(0, asked)
+        launcher.start(pixel, sdk)
+        runCurrent()
+        assertEquals(BootStage.Starting, (launcher.stateOf(pixel.id) as AvdState.Booting).stage)
+        answer.complete("ARM64")
+        runCurrent()
+        assertFalse(launcher.supported.value)
+        assertEquals(1, starter.started.size)
+        launcher.start(tablet, sdk)
+        runCurrent()
+        assertEquals(2, starter.started.size)
+        assertEquals(1, asked, "once")
+        assertEquals(emptyList(), checks)
+    }
+
+    @Test
+    fun `the processor is only looked up on Windows, where Java can be wrong`() = runTest {
+        for (real in listOf("AMD64", null)) {
+            assertTrue(launcher(os = OpenPlatform.Windows, realArch = { real }).checkSupported())
+        }
+        val unasked: suspend () -> String? = { error("not asked") }
+        assertTrue(launcher(os = OpenPlatform.Mac, arch = "aarch64", realArch = unasked).checkSupported())
+        assertTrue(launcher(os = OpenPlatform.Linux, realArch = unasked).checkSupported())
+        assertFalse(launcher(os = OpenPlatform.Linux, arch = "aarch64", realArch = unasked).checkSupported())
+        assertFalse(launcher(os = OpenPlatform.Windows, arch = "aarch64", realArch = unasked).checkSupported())
     }
 
     // --- Turning on Windows Hypervisor Platform ---------------------------------------------------------------------

@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -71,7 +72,7 @@ class EmulatorDownloads internal constructor(
         onStep: (InstallStep) -> Unit,
     ) -> Unit,
     /** [PackageInstaller.deleteLeftovers]. */
-    private val cleanSdk: (Path) -> Unit,
+    private val cleanSdk: (Path) -> Boolean,
     /** [EmulatorLauncher.create], without a notice when it fails: the row says why. */
     private val createAvd: suspend (NewAvd, Path) -> Result<Avd>,
     /** [EmulatorLauncher.start]. */
@@ -208,6 +209,11 @@ class EmulatorDownloads internal constructor(
     private var running: Install? = null
     private val cleaned = HashMap<Path, Job>()
 
+    private val _cleanups = MutableStateFlow(0)
+
+    /** Counts the times that [deleteLeftovers] found some: an emulator moved aside is back only now. */
+    val cleanups: StateFlow<Int> = _cleanups.asStateFlow()
+
     /** Two that accept the same license at once would write the same file. */
     private val licenseLock = Mutex()
 
@@ -335,7 +341,7 @@ class EmulatorDownloads internal constructor(
     }
 
     private fun cleanUp(sdkRoot: Path): Job = synchronized(lock) {
-        cleaned.getOrPut(sdkRoot.absolute()) { scope.launch(io) { cleanSdk(sdkRoot) } }
+        cleaned.getOrPut(sdkRoot.absolute()) { scope.launch(io) { if (cleanSdk(sdkRoot)) _cleanups.update { it + 1 } } }
     }
 
     /** Callers hold [lock]. */

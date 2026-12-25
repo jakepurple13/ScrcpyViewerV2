@@ -114,7 +114,7 @@ class DownloadCompositionTest {
         )
         var report: (InstallStep) -> Unit = { error("not downloading") }
         val downloads = EmulatorDownloads(
-            scope = scope, installPackage = { _, _, _, _, onStep -> report = onStep; awaitCancellation() }, cleanSdk = {},
+            scope = scope, installPackage = { _, _, _, _, onStep -> report = onStep; awaitCancellation() }, cleanSdk = { false },
             createAvd = { _, _ -> error("not reached") }, startAvd = launcher::start, whileNoneStarts = launcher::whileNoneStarts,
             isRunning = { false }, processAlive = launcher.processAlive, io = EmptyCoroutineContext,
         )

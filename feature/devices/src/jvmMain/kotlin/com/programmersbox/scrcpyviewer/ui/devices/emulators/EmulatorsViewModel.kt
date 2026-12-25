@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.devices.emulators
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.programmersbox.scrcpyviewer.emulator.Avd
+import com.programmersbox.scrcpyviewer.emulator.packages.EMULATOR
 import com.programmersbox.scrcpyviewer.emulator.packages.offeredImages
 import com.programmersbox.scrcpyviewer.emulator.packages.packageKind
 import com.programmersbox.scrcpyviewer.emulator.packages.parseRevision
@@ -32,7 +33,6 @@ import com.programmersbox.scrcpyviewer.emulator.InstallFolder
 import com.programmersbox.scrcpyviewer.emulator.installFolder
 import com.programmersbox.scrcpyviewer.emulator.missingTools
 import com.programmersbox.scrcpyviewer.emulator.sdkRoot
-import com.programmersbox.scrcpyviewer.emulator.packages.hasEmulator
 import com.programmersbox.scrcpyviewer.emulator.packages.installSpace
 import com.programmersbox.scrcpyviewer.emulator.packages.licenseHash
 import com.programmersbox.scrcpyviewer.emulator.hostAbis
@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -231,6 +232,7 @@ private data class LauncherState(
     val alive: Set<String>,
     val deleting: Set<String>,
     val turnOn: TurnOnStatus,
+    val supported: Boolean = true,
 )
 
 /**
@@ -264,10 +266,7 @@ class EmulatorsViewModel(
     private val loadVersions: suspend () -> Result<List<RemotePackage>> = remoteImages::load,
     /** What is left on the disk of a folder. */
     private val freeSpace: (Path) -> Long = { Files.getFileStore(it).usableSpace },
-    /** This computer's `os.arch`: Google has no emulator for some. */
-    arch: String = System.getProperty("os.arch"),
 ) : ViewModel(scope) {
-    private val supported = hasEmulator(os, arch)
     private val env = environment.env
     private val home = environment.home
     private val sizeOf = environment.sizeOf
@@ -292,7 +291,8 @@ class EmulatorsViewModel(
 
     val state: StateFlow<EmulatorsUiState> = combine(
         combine(catalog, downloads.pending, downloads.installing, loading, ::Listing), sizes,
-        combine(launcher.states, launcher.wiping, launcher.processAlive, launcher.deleting, launcher.turnOnStatus, ::LauncherState),
+        combine(launcher.states, launcher.wiping, launcher.processAlive, launcher.deleting, launcher.turnOnStatus, ::LauncherState)
+            .combine(launcher.supported) { launched, supported -> launched.copy(supported = supported) },
         launcher.bootingSerials, settings.settings,
     ) { listing, sizes, launched, booting, s ->
         val cat = listing.catalog
@@ -333,13 +333,13 @@ class EmulatorsViewModel(
             licensesToAccept = cat.licensesToAccept,
             rowKeys = rowKeys.toMap(),
             installFolder = cat.installFolder,
-            supported = supported,
+            supported = launched.supported,
             tools = cat.tools,
             installing = listing.installing,
         )
     }.stateIn(
         viewModelScope, SharingStarted.Eagerly,
-        EmulatorsUiState(expanded = settings.settings.value.emulatorsExpanded, home = home, supported = supported),
+        EmulatorsUiState(expanded = settings.settings.value.emulatorsExpanded, home = home, supported = launcher.supported.value),
     )
 
     init {
@@ -367,6 +367,11 @@ class EmulatorsViewModel(
                 before = now
             }
         }
+        // An emulator that an app killed halfway had moved aside is back only after the first read.
+        val cleanups = downloads.cleanups.value
+        viewModelScope.launch { downloads.cleanups.dropWhile { it == cleanups }.collect { reload() } }
+        // Not waited for: the rows don't need it.
+        viewModelScope.launch { launcher.checkSupported() }
         // Tools for a start leave the list once it is started, or canceled.
         viewModelScope.launch {
             var before = emptyMap<String, PendingState>()
@@ -447,7 +452,7 @@ class EmulatorsViewModel(
         if (tools?.isEmpty() == true) return start(current, avd.id, event.cold)
         val root = current.sdk?.sdkRoot
         val reason = folderRefusal(current.installFolder)
-            ?: NOT_SUPPORTED.takeUnless { supported }
+            ?: NOT_SUPPORTED.takeUnless { launcher.supported.value }
             ?: NO_LIST.takeIf { tools == null }
             ?: licenseRefusal(tools.orEmpty(), event.acceptedLicenses, current)
             ?: shortOfSpace(installSpace(tools.orEmpty()), current.freeSpace)
@@ -527,7 +532,7 @@ class EmulatorsViewModel(
         val downloads = new.image.download != null || tools?.isEmpty() != true
         // Nothing is written in the SDK for an emulator that downloads nothing.
         folderRefusal(current.installFolder, downloads)?.let { return it }
-        if (!supported && tools?.isEmpty() != true) return NOT_SUPPORTED
+        if (!launcher.supported.value && tools?.isEmpty() != true) return NOT_SUPPORTED
         // Its version is in, or goes to, a folder of the SDK the dialog showed.
         if (sdk.sdkRoot?.let(new.image.dir::startsWith) != true) return "the SDK folder changed."
         needsNewerEmulator(new.image, current.emulatorVersion, current.tools)?.let { return "Needs emulator ${it.label}." }
@@ -614,8 +619,8 @@ class EmulatorsViewModel(
                 ?.takeIf { imageUse(avd, avdHome) == ImageUse.OnlyThis }
                 ?.let { avd.id to it }
         }
-        // Nothing is installed in a folder with other things in it, so nothing is offered for it.
-        val offered = root?.takeUnless { folder is InstallFolder.NotAnSdk }
+        // Nothing is installed in a folder with other things in it or one that can't be written, so nothing is offered.
+        val offered = root?.takeIf { folder is InstallFolder.Ready }
             ?.let { offeredImages(remote.orEmpty(), images, it, abis) }.orEmpty()
             // Nor one for a folder that the user has other files in.
             .filter { packageKind(it.download!!.path, os)!!.canReplace(root!!) }
@@ -624,6 +629,7 @@ class EmulatorsViewModel(
             needed = missing(null),
             byMinimum = offered.mapNotNull { it.download?.minEmulator }.distinct().associateWith(::missing),
             emulatorInstalled = sdk is SdkLookup.Found,
+            emulatorUpdatable = root != null && packageKind(EMULATOR, os)!!.canReplace(root),
         )
         val toolPackages = tools.needed.orEmpty() + tools.byMinimum.values.flatMap { it.orEmpty() }
         val unaccepted = (offered.mapNotNull { it.download } + toolPackages).map { it.license }.distinct()

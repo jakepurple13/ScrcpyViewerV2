@@ -6,7 +6,7 @@ import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
 import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.emulator.packages.desktopFiles
 import com.programmersbox.scrcpyviewer.emulator.packages.exists
-import com.programmersbox.scrcpyviewer.emulator.packages.hasContent
+import com.programmersbox.scrcpyviewer.emulator.packages.hasProgram
 import com.programmersbox.scrcpyviewer.emulator.packages.installedRevision
 import com.programmersbox.scrcpyviewer.emulator.packages.isPlainFolder
 import com.programmersbox.scrcpyviewer.emulator.packages.isProofOfSdk
@@ -68,9 +68,8 @@ internal fun installFolder(sdk: SdkLookup, os: OpenPlatform = OpenPlatform.curre
 
 /** What is in the place of a tool that isn't there, when an install wouldn't replace it. */
 private fun blockedTool(root: Path, os: OpenPlatform): InstallFolder? =
-    listOf(PLATFORM_TOOLS, EMULATOR).map { packageKind(it, os)!! }
-        .firstOrNull { !hasContent(it.folderIn(root).resolve(it.program!!)) && !it.canReplace(root) }
-        ?.folderIn(root)?.let { if (isPlainFolder(it)) InstallFolder.NotAnSdk(it) else InstallFolder.ReadOnly(it) }
+    listOf(PLATFORM_TOOLS, EMULATOR).firstOrNull { !hasProgram(root, it, os) && !packageKind(it, os)!!.canReplace(root) }
+        ?.let(root::resolve)?.let { if (isPlainFolder(it)) InstallFolder.NotAnSdk(it) else InstallFolder.ReadOnly(it) }
 
 /**
  * The tools to download before an emulator can run in [sdkRoot], platform-tools first. A tool is wanted when it is missing,
@@ -83,7 +82,7 @@ internal fun missingTools(
     needed: Revision?,
     os: OpenPlatform = OpenPlatform.current(),
 ): List<RemotePackage>? {
-    fun isMissing(tool: String) = !packageKind(tool, os)!!.isComplete(sdkRoot)
+    fun isMissing(tool: String) = !hasProgram(sdkRoot, tool, os)
     // One that doesn't say its revision can't be trusted to be new enough.
     fun isTooOld() = needed != null && installedRevision(sdkRoot, EMULATOR, os).let { it == null || it < needed }
 

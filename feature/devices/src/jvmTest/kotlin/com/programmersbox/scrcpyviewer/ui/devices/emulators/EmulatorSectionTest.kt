@@ -301,13 +301,14 @@ class EmulatorSectionTest {
         platform: OpenPlatform = OpenPlatform.Mac,
         motion: Boolean = true,
         events: MutableList<Any> = mutableListOf(),
+        installFailed: Boolean = false,
     ): SceneDriver = SceneDriver(ImageComposeScene(320, 420, Density(1f)) {
         ScrcpyViewerTheme(ThemeMode.Light) {
             Surface(Modifier.fillMaxSize()) {
                 Column {
                     EmulatorMenu(
                         row, onEvent = { events += it }, onDismiss = { events += "dismiss" }, onWipe = { events += "wipe" }, onDelete = { events += "delete" },
-                        motion = motion, platform = platform,
+                        motion = motion, platform = platform, installing = installFailed, installFailed = installFailed,
                     )
                 }
             }
@@ -342,6 +343,22 @@ class EmulatorSectionTest {
             try {
                 d.frames(20)
                 assertTrue(assertNotNull(d.node("Wipe data…")).config.contains(SemanticsProperties.Disabled), "$row")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `a failed download of the tools can be dismissed`() = onEdt {
+        for (failed in listOf(true, false)) {
+            val events = mutableListOf<Any>()
+            val d = menuScene(row(pixel), events = events, installFailed = failed)
+            try {
+                d.frames(20)
+                assertEquals(failed, d.node("Dismiss") != null)
+                if (failed) d.click("Dismiss")
+                assertEquals(if (failed) listOf<Any>("dismiss", EmulatorEvent.CancelInstall(pixel.id)) else emptyList(), events)
             } finally {
                 d.scene.close()
             }

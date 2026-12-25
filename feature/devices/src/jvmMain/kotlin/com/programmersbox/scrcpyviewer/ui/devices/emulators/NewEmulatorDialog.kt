@@ -108,6 +108,7 @@ private data class Known(
     val licensesToAccept: Map<String, License>,
     val downloading: Set<Path>,
     val tools: EmulatorTools,
+    val noDownloads: String?,
 )
 
 /**
@@ -117,7 +118,8 @@ private data class Known(
  * id) that the chosen version or its tools come with is accepted; a caller that doesn't know which are gets all of the
  * versions' asked.
  * [downloading] are the folders ([SystemImage.dir]) of the versions that another new emulator is downloading.
- * [tools] are what has to be downloaded with a version.
+ * [tools] are what has to be downloaded with a version. [noDownloads] says why there is none to download, whatever Google's
+ * list has: it stands in for the versions where there are none.
  * [onCreate] also gets the licenses that were accepted here, if any were asked for. [onLoad] loads the versions to
  * download again after it failed.
  *
@@ -138,9 +140,12 @@ fun NewEmulatorDialog(
     downloading: Set<Path> = emptySet(),
     onLoad: () -> Unit = {},
     tools: EmulatorTools = EmulatorTools(),
+    noDownloads: String? = null,
 ) {
     // While it closes after Create, the new emulator's own name must not turn up as taken.
-    val known = heldWhileLeaving(visible, Known(images, names, emulator, remote, freeSpace, licensesToAccept, downloading, tools))
+    val known = heldWhileLeaving(
+        visible, Known(images, names, emulator, remote, freeSpace, licensesToAccept, downloading, tools, noDownloads),
+    )
     EmulatorDialog(visible, onDismiss, Modifier.dialogWidth(460.dp), motion) { close ->
         val state = remember { NewEmulatorState(known) }
         state.update(known)
@@ -150,7 +155,7 @@ fun NewEmulatorDialog(
         // The tools' first: they stay as versions change, so their boxes keep their places.
         val licenses = licensesAsked(toolList.orEmpty() + listOfNotNull(form.image?.download), known.licensesToAccept)
         val ticks = rememberLicenseTicks(licenses)
-        val note = footerNote(form, known.freeSpace, known.downloading, loading = known.remote == RemoteState.Loading)
+        val note = footerNote(form, known.freeSpace, known.downloading, loading = known.remote.isComing)
         val image = form.image.takeIf {
             nameError == null && toolList != null && note?.problem != true && ticks.covers(licenses)
         }
@@ -220,6 +225,7 @@ private fun Fields(
             VersionList(
                 form, images, state.allVersions, onOlder = { state.allVersions = true },
                 onPick = { state.form = form.withImage(it, names) }, known.remote, onLoad, motion, known.downloading,
+                known.noDownloads,
             )
         }
         AnimatedVisibility(form.kind.hasPlayStoreChoice, enter = growEnter(motion), exit = shrinkExit(motion)) {

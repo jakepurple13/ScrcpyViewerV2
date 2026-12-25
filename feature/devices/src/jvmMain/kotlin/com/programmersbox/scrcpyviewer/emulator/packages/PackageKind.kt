@@ -98,7 +98,10 @@ private class ToolKind(private val tool: String, os: OpenPlatform) : PackageKind
     override val neededFiles = listOf(program, SOURCE_PROPERTIES)
     override val spaceFactor = 4
 
-    /** The emulator takes a folder without `platforms` for no SDK at all, and may be all that was missing. */
+    /**
+     * Older emulators take a folder without `platforms` for no SDK at all; 37.3.9 only asks for `platform-tools`. An empty
+     * one does no harm.
+     */
     override val emptyFolders = listOf("platforms")
 
     override fun isComplete(sdkRoot: Path): Boolean = neededFiles.all { hasContent(folderIn(sdkRoot).resolve(it)) }
@@ -124,6 +127,10 @@ private class ToolKind(private val tool: String, os: OpenPlatform) : PackageKind
 /** Null for a package that is neither an image nor one of the tools. */
 internal fun packageKind(path: String, os: OpenPlatform): PackageKind? =
     if (path in programs) ToolKind(path, os) else imagePath(path)?.let { (api, tag, abi) -> ImageKind(api, tag, abi) }
+
+/** Whether [tool]'s program is there, which is all it takes to start: only an install asks for its revision too. */
+internal fun hasProgram(sdkRoot: Path, tool: String, os: OpenPlatform): Boolean =
+    ToolKind(tool, os).let { hasContent(it.folderIn(sdkRoot).resolve(it.program)) }
 
 /** What lies in [root], a folder laid out like an SDK, whether complete or not. */
 internal fun packagesIn(root: Path, os: OpenPlatform): List<PackageKind> {

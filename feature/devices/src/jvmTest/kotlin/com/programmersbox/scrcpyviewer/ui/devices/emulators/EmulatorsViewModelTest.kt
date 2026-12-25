@@ -96,6 +96,9 @@ class EmulatorsViewModelTest {
     private var createGate: CompletableDeferred<Unit>? = null
     private val installs = mutableListOf<Path>()
     private val cleaned = mutableListOf<Path>()
+
+    /** What looking for leftovers finds in the SDK. */
+    private var onClean: () -> Boolean = { false }
     private val remoteImages = RemoteImages(HttpClient(MockEngine { error("no network in tests") }))
     private val license = License("android-sdk-license", "Terms")
     private var freeBytes = 100 * GB
@@ -123,7 +126,7 @@ class EmulatorsViewModelTest {
                 putImage(target)
             }
         },
-        cleanSdk = { cleaned.add(it) },
+        cleanSdk = { cleaned.add(it); onClean() },
         createAvd = { new, avdHome -> launcher.create(new, avdHome, failureNotice = false).also { createGate?.await() } },
         startAvd = launcher::start,
         whileNoneStarts = launcher::whileNoneStarts,
@@ -257,12 +260,15 @@ class EmulatorsViewModelTest {
         ioContext: CoroutineContext = EmptyCoroutineContext,
         // Never checked there, so that only the test of the check has one.
         os: OpenPlatform = OpenPlatform.Mac,
+        arch: String = "amd64",
+        realArch: suspend () -> String? = { null },
     ) = EmulatorLauncher(
         adb = adb, devices = devices, settings = settings, mirrors = MirrorRequests(requested),
         logDir = tmp.resolve("logs"), scope = backgroundScope, starter = starter,
         clock = { testScheduler.currentTime }, isPortFree = { true }, uiContext = EmptyCoroutineContext,
         wipeData = wipeData, deleteAvd = deleteAvd, sizeOf = { 1L shl 30 }, ioContext = ioContext, os = os,
         startCheck = { _, _ -> FakeProcess().also { checks += it } }, runElevated = { turnOnCode.await() },
+        arch = arch, realArch = realArch,
     )
 
     private fun TestScope.notices(launcher: EmulatorLauncher): List<EmulatorNotice> {
@@ -282,11 +288,10 @@ class EmulatorsViewModelTest {
         versions: suspend () -> Result<List<RemotePackage>> = { Result.success(emptyList()) },
         freeSpace: (Path) -> Long = { freeBytes },
         os: OpenPlatform = OpenPlatform.Linux,
-        arch: String = "amd64",
     ) = EmulatorsViewModel(
         launcher, settings, EmulatorEnvironment(env::get, home, sizeOf), downloads, remoteImages, scope,
         os = os, io = io, reveal = reveal, fingerprintOf = fingerprintOf, loadVersions = versions,
-        freeSpace = freeSpace, arch = arch,
+        freeSpace = freeSpace,
     ).also {
         it.onEvent(EmulatorEvent.Reload)
         runCurrent()
@@ -570,7 +575,7 @@ class EmulatorsViewModelTest {
         val io = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
         val launcher = launcher()
         val vm = EmulatorsViewModel(
-            launcher, settings, EmulatorEnvironment(env::get, home) { measured += it.fileName.toString(); 1L },
+            launcher, settings, EmulatorEnvironment(env::get, home, { measured += it.fileName.toString(); 1L }),
             downloads(launcher), remoteImages, backgroundScope, os = OpenPlatform.Linux, io = io,
         )
         vm.onEvent(EmulatorEvent.Reload)
@@ -654,7 +659,7 @@ class EmulatorsViewModelTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { launcher.notices.toList(notices) }
         val vmScope = kotlinx.coroutines.CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job())
         val vm = EmulatorsViewModel(
-            launcher, settings, EmulatorEnvironment(env::get, home) { 1L }, downloads(launcher), remoteImages, vmScope,
+            launcher, settings, EmulatorEnvironment(env::get, home, { 1L }), downloads(launcher), remoteImages, vmScope,
             os = OpenPlatform.Linux, io = UnconfinedTestDispatcher(testScheduler), reveal = {},
         )
         vm.onEvent(EmulatorEvent.Reload)
@@ -1656,7 +1661,8 @@ class EmulatorsViewModelTest {
             vm.load()
             runCurrent()
             assertEquals(InstallFolder.ReadOnly(sdkRoot), vm.state.value.installFolder)
-            vm.onEvent(EmulatorEvent.Create(newAvd(vm.state.value.offers.single()), setOf(license)))
+            assertEquals(emptyList(), vm.state.value.offers)
+            vm.onEvent(EmulatorEvent.Create(newAvd(download(37)), setOf(license)))
             runCurrent()
             assertEquals(listOf("Couldn't create Pixel 9: Scrcpy Vwr can't write to $sdkRoot."), notices.map { it.text })
         } finally {
@@ -1665,10 +1671,102 @@ class EmulatorsViewModelTest {
     }
 
     @Test
-    fun `a computer without an emulator from Google says so`() = runTest {
+    fun `a read-only SDK with both tools offers only what is installed, which still works`() = runTest {
+        sdk()
+        val here = installImage(34)
+        if (!sdkRoot.toFile().setWritable(false) || Files.isWritable(sdkRoot)) return@runTest
+        try {
+            val vm = viewModel(versions = lists(37))
+            vm.load()
+            runCurrent()
+            assertEquals(InstallFolder.ReadOnly(sdkRoot), vm.state.value.installFolder)
+            assertEquals(listOf(here), vm.state.value.offers)
+            assertEquals(emptyMap(), vm.state.value.licensesToAccept)
+            vm.onEvent(EmulatorEvent.Create(newAvd(here)))
+            runCurrent()
+            assertEquals(listOf("Pixel 9"), vm.state.value.rows.map { it.avd.name })
+        } finally {
+            sdkRoot.toFile().setWritable(true)
+        }
+    }
+
+    @Test
+    fun `the real processor is found out after the first list, and once`() = runTest {
+        sdk()
+        avd("Pixel_9", "Pixel 9")
+        val answer = CompletableDeferred<String?>()
+        var asked = 0
+        val launcher = launcher(os = OpenPlatform.Windows, realArch = { asked++; answer.await() })
+        val vm = viewModel(launcher)
+        assertEquals(listOf("Pixel 9"), vm.state.value.rows.map { it.avd.name }, "not held up")
+        assertTrue(vm.state.value.supported)
+        val seen = mutableListOf<EmulatorsUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { seen += it } }
+        answer.complete("ARM64")
+        runCurrent()
+        assertEquals(listOf(true, false), seen.map { it.supported })
+        assertFalse(viewModel(launcher).state.value.supported)
+        assertEquals(1, asked)
+    }
+
+    @Test
+    fun `an answer that says nothing new changes nothing`() = runTest {
+        sdk()
+        val answer = CompletableDeferred<String?>()
+        val vm = viewModel(launcher(os = OpenPlatform.Windows, realArch = { answer.await() }))
+        val seen = mutableListOf<EmulatorsUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { seen += it } }
+        answer.complete("AMD64")
+        runCurrent()
+        assertEquals(1, seen.size)
+    }
+
+    @Test
+    fun `an emulator that was put back after a kill is there without another visit`() = runTest {
+        sdk(withEmulator = false)
+        onClean = {
+            putTool(sdkRoot.resolve("emulator"), EMULATOR, "37.3.9")
+            true
+        }
+        // The read has looked for the emulator by the time it is put back.
+        val queue = HeldDispatcher()
         val launcher = launcher()
+        val downloads = EmulatorDownloads(
+            scope = backgroundScope, installPackage = { _, _, _, _, _ -> error("nothing is installed") },
+            cleanSdk = { onClean() }, createAvd = { _, _ -> error("nothing is created") }, startAvd = launcher::start,
+            whileNoneStarts = launcher::whileNoneStarts, isRunning = { false }, processAlive = launcher.processAlive,
+            os = OpenPlatform.Linux, io = queue,
+        )
+        val vm = viewModel(launcher, downloads = downloads)
+        assertIs<SdkLookup.NoEmulator>(vm.state.value.sdk)
+        queue.release()
+        runCurrent()
+        assertIs<SdkLookup.Found>(vm.state.value.sdk)
+    }
+
+    @Test
+    fun `a linked emulator that is too old says which one a version needs`() = runTest {
+        sdk(withEmulator = false)
+        val elsewhere = tmp.resolve("elsewhere")
+        val wanted = Revision(37, 3, 10)
+        for (revision in listOf("37.3.9", "unknown")) {
+            putTool(elsewhere, EMULATOR, revision)
+            val link = sdkRoot.resolve("emulator")
+            if (!Files.exists(link) && runCatching { Files.createSymbolicLink(link, elsewhere) }.isFailure) return@runTest
+            val vm = viewModel(versions = { Result.success(bothTools + remote(37, minEmulator = wanted) + remote(36)) })
+            vm.load()
+            runCurrent()
+            val (new, old) = vm.state.value.offers
+            assertEquals(wanted, needsNewerEmulator(new, vm.state.value.emulatorVersion, vm.state.value.tools), revision)
+            assertEquals(emptyList(), vm.state.value.toolsFor(old))
+        }
+    }
+
+    @Test
+    fun `a computer without an emulator from Google says so`() = runTest {
+        val launcher = launcher(os = OpenPlatform.Linux, arch = "aarch64")
         val notices = notices(launcher)
-        val vm = viewModel(launcher, arch = "aarch64", versions = { Result.success(listOf(platformTools, remote(37))) })
+        val vm = viewModel(launcher, versions = { Result.success(listOf(platformTools, remote(37))) })
         vm.load()
         runCurrent()
         assertFalse(vm.state.value.supported)

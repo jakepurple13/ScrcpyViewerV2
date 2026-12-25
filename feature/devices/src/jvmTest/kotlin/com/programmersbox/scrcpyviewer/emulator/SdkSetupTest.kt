@@ -273,6 +273,8 @@ class SdkSetupTest {
         val root = sdk()
         Files.writeString(root.resolve(EMULATOR).resolve("emulator"), "")
         Files.delete(root.resolve(PLATFORM_TOOLS).resolve("source.properties"))
+        assertEquals(listOf(emulator), missing(root), "starting only takes the program")
+        Files.writeString(root.resolve(PLATFORM_TOOLS).resolve("adb"), "")
         write(root, "platform-tools/fastboot")
         assertEquals(listOf(platformTools, emulator), missing(root))
     }
@@ -286,6 +288,10 @@ class SdkSetupTest {
     @Test
     fun `an emulator without a readable revision is old only when one is needed`() {
         val root = sdk(emulator = "new")
+        assertEquals(emptyList(), missing(root))
+        assertEquals(listOf(emulator), missing(root, needed = Revision(1)))
+        Files.delete(root.resolve(EMULATOR).resolve("source.properties"))
+        write(root, "emulator/emulator-check")
         assertEquals(emptyList(), missing(root))
         assertEquals(listOf(emulator), missing(root, needed = Revision(1)))
     }

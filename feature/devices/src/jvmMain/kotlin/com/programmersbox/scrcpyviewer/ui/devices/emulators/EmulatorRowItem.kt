@@ -285,7 +285,7 @@ internal fun EmulatorRowItem(
                     if (row != null) {
                         EmulatorMenu(
                             row, onEvent, dismiss, onWipe = { confirmWipe = true }, onDelete = { confirmDelete = true }, motion,
-                            installing = listed.progress != null,
+                            installing = listed.progress != null, installFailed = listed.progress is PendingState.Failed,
                         )
                     } else if (pending != null) {
                         PendingMenu(onDelete = { dismiss(); onEvent(EmulatorEvent.CancelPending(pending.new.key)) }, motion)

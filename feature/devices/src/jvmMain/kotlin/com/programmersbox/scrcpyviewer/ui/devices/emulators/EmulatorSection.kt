@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.emulator.InstallFolder
 import com.programmersbox.scrcpyviewer.emulator.AvdState
 import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
@@ -82,6 +83,7 @@ fun EmulatorSection(
         downloading = downloading,
         onLoad = { onEvent(EmulatorEvent.LoadVersions) },
         tools = state.tools,
+        noDownloads = (state.installFolder as? InstallFolder.ReadOnly)?.let { readOnlyFolder(it.root, state.home) },
         onCreate = { new, acceptedLicenses ->
             creating = false
             onEvent(EmulatorEvent.Create(new, acceptedLicenses))

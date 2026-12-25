@@ -54,6 +54,9 @@ class InstallException(val problem: InstallProblem, cause: Throwable? = null, va
 private const val HOME = ".scrcpy-vwr"
 private const val LOCK = "lock"
 private const val PREVIOUS = "previous"
+
+/** What [PREVIOUS] is called once it has a replacement, and is only there to be deleted. */
+private const val REPLACED = "replaced"
 private val installFolder = Regex("install-[0-9a-f-]{36}")
 
 /** Often enough to look smooth. */
@@ -347,12 +350,21 @@ class PackageInstaller internal constructor(
         return takeLock(home)
     }
 
-    /** Deletes an install's [folder], but never something it moved aside that has no replacement: that goes back. */
+    /**
+     * Deletes an install's [folder], but never something it moved aside that has no replacement: that goes back. One that has
+     * is renamed first, so that what a delete cut short leaves of it never passes for the whole.
+     */
     private fun cleanUp(folder: Path, sdkRoot: Path) {
         runCatching {
             val previous = folder.resolve(PREVIOUS)
             Files.list(folder).use { it.toList() }.filter { it != previous }.forEach { runCatching { deleteEntry(it) } }
-            if (exists(previous)) putBack(previous, sdkRoot)
+            if (exists(previous)) {
+                putBack(previous, sdkRoot)
+                if (packagesIn(previous, os).isNotEmpty()) {
+                    move(previous, folder.resolve(REPLACED))
+                    forceFolder(folder)
+                }
+            }
             deleteTree(folder)
         }
     }
@@ -375,22 +387,21 @@ class PackageInstaller internal constructor(
 
     /**
      * Deletes what installs left in [sdkRoot] when the app was killed. Does nothing while an install is running there, in
-     * this copy of the app or another.
+     * this copy of the app or another. Returns whether there was something, so the SDK may have changed.
      */
-    fun deleteLeftovers(sdkRoot: Path) {
-        runCatching {
-            val home = sdkRoot.resolve(HOME)
-            if (!exists(home)) return
-            refuseLinks(home, sdkRoot)
-            takeLock(home)?.use { deleteInstallFolders(sdkRoot) }
-        }
-    }
+    fun deleteLeftovers(sdkRoot: Path): Boolean = runCatching {
+        val home = sdkRoot.resolve(HOME)
+        if (!exists(home)) return false
+        refuseLinks(home, sdkRoot)
+        takeLock(home)?.use { deleteInstallFolders(sdkRoot) } == true
+    }.getOrDefault(false)
 
     /** Only for the one that holds the lock: any install folder is then a leftover. */
-    private fun deleteInstallFolders(sdkRoot: Path) {
-        Files.list(sdkRoot.resolve(HOME)).use { it.toList() }
+    private fun deleteInstallFolders(sdkRoot: Path): Boolean {
+        val leftovers = Files.list(sdkRoot.resolve(HOME)).use { it.toList() }
             .filter { installFolder.matches(it.name) && Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) && !isLink(it) }
-            .forEach { cleanUp(it, sdkRoot) }
+        leftovers.forEach { cleanUp(it, sdkRoot) }
+        return leftovers.isNotEmpty()
     }
 }
 

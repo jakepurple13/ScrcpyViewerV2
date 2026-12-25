@@ -51,7 +51,7 @@ private data class Download(
     val there: Boolean get() = tools?.isEmpty() == true
 
     /** The list may still come. */
-    val loading: Boolean get() = tools == null && (remote == RemoteState.Loading || remote == RemoteState.NotLoaded)
+    val loading: Boolean get() = tools == null && remote.isComing
 
     /** What keeps the download from starting, or null. */
     val problem: String?

@@ -37,6 +37,9 @@ import java.nio.file.Path
 
 internal const val LIST_FAILED = "Couldn't load the list of downloads. Check your connection."
 
+/** The list of downloads may still come: opening the dialog asks for it. */
+internal val RemoteState.isComing: Boolean get() = this == RemoteState.NotLoaded || this == RemoteState.Loading
+
 /** What Create will do, or the [problem] that keeps it off. */
 internal data class FooterNote(val text: String, val problem: Boolean = false)
 

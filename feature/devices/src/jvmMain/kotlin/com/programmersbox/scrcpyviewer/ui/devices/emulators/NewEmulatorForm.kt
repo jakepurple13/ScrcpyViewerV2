@@ -43,6 +43,8 @@ data class EmulatorTools(
     val byMinimum: Map<Revision, List<RemotePackage>?> = emptyMap(),
     /** The SDK has an emulator. Without one, any version asks for a newer one than there is. */
     val emulatorInstalled: Boolean = true,
+    /** An install would replace it. Not when it is behind a link, or can't be told from the user's own files. */
+    val emulatorUpdatable: Boolean = true,
 ) {
     /** What creating with [image] downloads besides the image itself; null when it can't be used. */
     fun forImage(image: SystemImage): List<RemotePackage>? {
@@ -95,7 +97,9 @@ private fun blankForm(kind: AvdKind, images: List<SystemImage>, emulator: Revisi
 internal fun needsNewerEmulator(image: SystemImage, installed: Revision?, tools: EmulatorTools = EmulatorTools()): Revision? {
     val needed = image.download?.minEmulator ?: return null
     if (tools.byMinimum[needed] != null) return null
-    return needed.takeIf { !tools.emulatorInstalled || (installed != null && installed < needed) }
+    // One that can't be updated has to say that it is new enough.
+    val isTooOld = if (installed == null) !tools.emulatorUpdatable else installed < needed
+    return needed.takeIf { !tools.emulatorInstalled || isTooOld }
 }
 
 /**

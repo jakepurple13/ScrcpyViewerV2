@@ -67,7 +67,8 @@ private class FocusedVersion {
 
 /**
  * The Android versions that fit [form]: the newest three and the picked one until [all], then every one. While the
- * versions to download aren't there ([remote]), a line at the end says so, alone when nothing is installed.
+ * versions to download aren't there ([remote]), a line at the end says so, alone when nothing is installed. With
+ * [noDownloads] none will come, and that is said when nothing is installed.
  *
  * Unfolding removes the button that had focus, so the first version it reveals takes it. A version keeps focus when the
  * list around it changes.
@@ -83,10 +84,12 @@ internal fun VersionList(
     onLoad: () -> Unit,
     motion: Boolean,
     downloading: Set<Path> = emptySet(),
+    noDownloads: String? = null,
 ) {
+    val none = noDownloads ?: noVersions(form).takeIf { remote == RemoteState.Loaded }
     Column(Modifier.fillMaxWidth()) {
-        Versions(form, images, all, onOlder, onPick, sayNone = remote == RemoteState.Loaded, motion, downloading)
-        RemoteLine(remote, below = form.choices(images).isNotEmpty(), onLoad, motion)
+        Versions(form, images, all, onOlder, onPick, none, motion, downloading)
+        RemoteLine(if (noDownloads == null) remote else RemoteState.Loaded, below = form.choices(images).isNotEmpty(), onLoad, motion)
     }
 }
 
@@ -97,7 +100,7 @@ private fun Versions(
     all: Boolean,
     onOlder: () -> Unit,
     onPick: (SystemImage) -> Unit,
-    sayNone: Boolean,
+    none: String?,
     motion: Boolean,
     downloading: Set<Path>,
 ) {
@@ -106,7 +109,7 @@ private fun Versions(
     var revealed by remember { mutableStateOf<SystemImage?>(null) }
     val focused = remember { FocusedVersion() }
     AnimatedContent(
-        ShownVersions(shown, folded = shown.size < choices.size, none = noVersions(form).takeIf { sayNone && choices.isEmpty() }),
+        ShownVersions(shown, folded = shown.size < choices.size, none = none.takeIf { choices.isEmpty() }),
         transitionSpec = { bodyTransform(motion) },
         label = "android versions",
     ) { versions ->

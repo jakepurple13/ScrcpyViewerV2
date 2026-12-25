@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.emulator.packages.hasEmulator
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
 import com.programmersbox.scrcpyviewer.telemetry.Telemetry
@@ -148,6 +149,10 @@ class EmulatorLauncher(
     private val startCheck: (List<String>, Map<String, String>) -> EmulatorProcess = ::startQuietly,
     /** Runs the command that asks for administrator rights to its end, and gives its exit code. */
     private val runElevated: suspend (List<String>) -> Int = ::exitCodeOf,
+    /** Java's word for this computer's processor. On Windows it can be wrong. */
+    arch: String = System.getProperty("os.arch"),
+    /** [EmulatorEnvironment.realArch]. */
+    private val realArch: suspend () -> String? = { null },
 ) {
     private class Session(
         val avdId: String,
@@ -234,6 +239,23 @@ class EmulatorLauncher(
     /** Where [launchTurnOn] is. */
     val turnOnStatus: StateFlow<TurnOnStatus> = _turnOnStatus.asStateFlow()
 
+    private val _supported = MutableStateFlow(hasEmulator(os, arch))
+
+    /** Whether Google has an Android Emulator for this computer. Goes by Java's word until [checkSupported] knows better. */
+    val supported: StateFlow<Boolean> = _supported.asStateFlow()
+
+    /** Once for this run of the app: a computer keeps its processor. */
+    private val supportCheck = scope.async(ioContext, CoroutineStart.LAZY) {
+        if (os != OpenPlatform.Windows || !_supported.value) return@async
+        realArch()?.let { _supported.value = hasEmulator(os, it) }
+    }
+
+    /** [supported], once this computer's real processor is known. The first call finds that out, in up to 5 seconds. */
+    internal suspend fun checkSupported(): Boolean {
+        supportCheck.await()
+        return supported.value
+    }
+
     init {
         scope.launch { devices.collect(::onDevices) }
     }
@@ -246,7 +268,7 @@ class EmulatorLauncher(
      * [whileNoneStarts].
      *
      * The first start asks the emulator whether this computer can run it, and fails with an [AccelProblem] when not. The
-     * AVD is Booting meanwhile. macOS always can.
+     * AVD is Booting meanwhile. macOS always can. Where Google has no emulator it isn't asked: nothing would fix it.
      */
     internal fun start(avd: Avd, sdk: AndroidSdk, cold: Boolean = false): Unit = synchronized(lock) {
         val current = stateOf(avd.id)
@@ -269,7 +291,7 @@ class EmulatorLauncher(
         checks[avd.id] = check
         set(avd.id, AvdState.Booting(check.serial, BootStage.Starting, check.startedAt, cold))
         val job = scope.launch(start = CoroutineStart.LAZY) {
-            val code = withContext(ioContext) { accelCheck(sdk, startCheck) }
+            val code = if (checkSupported()) withContext(ioContext) { accelCheck(sdk, startCheck) } else null
             checked(check, code)
         }
         checkJobs[check] = job

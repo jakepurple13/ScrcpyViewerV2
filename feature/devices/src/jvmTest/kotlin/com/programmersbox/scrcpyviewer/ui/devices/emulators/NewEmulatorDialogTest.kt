@@ -75,6 +75,7 @@ class NewEmulatorDialogTest {
         freeSpace: Long? = null,
         emulator: Revision? = null,
         downloading: Set<Path> = emptySet(),
+        noDownloads: String? = null,
         block: SceneDriver.(Calls) -> Unit,
     ): Calls {
         this.downloading = downloading
@@ -86,7 +87,7 @@ class NewEmulatorDialogTest {
             NewEmulatorDialog(
                 visible, this.images, this.names,
                 emulator = emulator, remote = this.remote, freeSpace = freeSpace, licensesToAccept = this.licenses,
-                downloading = this.downloading, tools = tools,
+                downloading = this.downloading, tools = tools, noDownloads = noDownloads,
                 onLoad = { calls.loads++ },
                 onCreate = { new, license -> calls.created += new; calls.accepted += license; visible = false },
                 onDismiss = { calls.dismissed++; visible = false },
@@ -906,6 +907,36 @@ class NewEmulatorDialogTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `a read-only SDK says so when it has no version, and not that the list couldn't load`() = onEdt {
+        val readOnly = "Scrcpy Vwr can't write to /opt/android-sdk."
+        for (width in listOf(360, 520, 700, 1000)) for (motion in listOf(true, false)) for (remote in RemoteState.entries) {
+            newDialog(emptyList(), width = width, motion = motion, remote = remote, noDownloads = readOnly) {
+                val at = need(readOnly).boundsInRoot
+                assertTrue(at.height > 0 && at.left >= 0 && at.right <= width, "$at in $width")
+                assertTrue(need("Create").off)
+                for (text in listOf("Couldn't load the versions to download.", "Loading more versions…", "No Android version")) {
+                    assertNull(node(text), "$remote")
+                }
+            }
+        }
+        newDialog(five, remote = RemoteState.Failed, noDownloads = readOnly) {
+            assertNull(node(readOnly))
+            assertNull(node("Couldn't load the versions to download."))
+            assertFalse(need("Create").off)
+        }
+    }
+
+    @Test
+    fun `a list that isn't asked for yet hasn't failed`() = onEdt {
+        val failed = "Couldn't load the list of downloads. Check your connection."
+        val tools = EmulatorTools(needed = null, emulatorInstalled = false)
+        for (remote in listOf(RemoteState.NotLoaded, RemoteState.Loading)) {
+            newDialog(remote = remote, tools = tools) { assertNull(node(failed), "$remote") }
+        }
+        newDialog(remote = RemoteState.Failed, tools = tools) { assertNotNull(node(failed)) }
     }
 
     // --- Several licenses ---------------------------------------------------------------------------------------------
