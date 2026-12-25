@@ -69,11 +69,13 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import com.programmersbox.scrcpyviewer.emulator.AccelProblem
 import com.programmersbox.scrcpyviewer.emulator.AvdKind
 import com.programmersbox.scrcpyviewer.emulator.AvdState
 import com.programmersbox.scrcpyviewer.emulator.BootStage
 import com.programmersbox.scrcpyviewer.emulator.PendingState
 import com.programmersbox.scrcpyviewer.emulator.SystemImage
+import com.programmersbox.scrcpyviewer.emulator.TurnOnStatus
 import com.programmersbox.scrcpyviewer.emulator.formatSize
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.animateHeight
@@ -143,8 +145,22 @@ internal fun subtitle(row: EmulatorRow): Subtitle = when {
         )
         is AvdState.Running -> Subtitle(s.serial, mono = true)
         is AvdState.Stopping -> Subtitle(s.serial, mono = true)
-        is AvdState.Failed -> Subtitle(s.reason, error = true)
+        is AvdState.Failed -> when {
+            // Its first lines wouldn't say what to do.
+            s.problem != null -> Subtitle(if (row.needsRestart) RESTART_WINDOWS else s.reason, error = true, lines = Int.MAX_VALUE)
+            else -> Subtitle(s.reason, error = true)
+        }
     }
+}
+
+/** The feature is on, but only once Windows has restarted. */
+private val EmulatorRow.needsRestart: Boolean get() = turnOn == TurnOnStatus.RestartNeeded
+
+/** What Fix… helps with, or null when the row doesn't offer it. */
+private fun fixable(listed: ListedRow): AccelProblem? {
+    val row = (listed as? ListedRow.Real)?.row ?: return null
+    if (listed.progress != null || row.wiping || row.deleting) return null
+    return (row.state as? AvdState.Failed)?.problem?.takeIf { it.hasFix }
 }
 
 /** Seconds since [startedAt] (wall clock), checked each frame and changed once a second; 0 when null. */
@@ -188,7 +204,22 @@ internal fun EmulatorRowItem(
     val elapsed = rememberElapsedSeconds(booting?.startedAt, now)
     var confirmWipe by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var fixing by remember { mutableStateOf(false) }
+    val problem = fixable(listed)
     if (row != null) {
+        // One that starts again has nothing left to fix.
+        LaunchedEffect(problem) { if (problem == null) fixing = false }
+        val shownProblem = heldWhileLeaving(problem != null, problem)
+        if (shownProblem != null) {
+            AccelerationDialog(
+                visible = fixing && problem != null,
+                problem = shownProblem,
+                status = row.turnOn,
+                onTurnOn = { onEvent(EmulatorEvent.TurnOnVirtualization(row.avd.id)) },
+                onDismiss = { fixing = false },
+                motion = motion,
+            )
+        }
         WipeDialog(
             visible = confirmWipe && !row.deleting,
             name = row.avd.name,
@@ -235,6 +266,9 @@ internal fun EmulatorRowItem(
             Column {
                 Text(listed.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 RowSubtitle(subtitle(listed), motion)
+                AnimatedVisibility(problem != null && row?.needsRestart == false, enter = growEnter(motion), exit = shrinkExit(motion)) {
+                    InlineButton({ fixing = true }) { Text("Fix…") }
+                }
                 BootTrack(row, elapsed, motion)
                 PendingTrack(listed.progress, listed.queued, motion)
             }

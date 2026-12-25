@@ -110,6 +110,7 @@ class DownloadCompositionTest {
         val launcher = EmulatorLauncher(
             adb = AdbClient(adbPath = { error("no adb in tests") }), devices = devices, settings = settings, mirrors = requests,
             logDir = tmp.resolve("logs"), scope = scope, isPortFree = { true }, uiContext = EmptyCoroutineContext,
+            os = OpenPlatform.Mac,
         )
         var report: (InstallStep) -> Unit = { error("not downloading") }
         val downloads = EmulatorDownloads(

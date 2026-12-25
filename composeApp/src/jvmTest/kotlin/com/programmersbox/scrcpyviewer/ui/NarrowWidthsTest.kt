@@ -883,6 +883,56 @@ class NarrowWidthsTest {
         }
     }
 
+    // Emulators this computer can't run yet: what their rows say, and the dialog behind Fix….
+
+    @Test
+    fun `Emulators - turning on virtualization at every window width`() {
+        fun row(name: String, problem: com.programmersbox.scrcpyviewer.emulator.AccelProblem, reason: String) =
+            com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorRow(
+                com.programmersbox.scrcpyviewer.emulator.Avd(name, name, 36, "16", com.programmersbox.scrcpyviewer.emulator.AvdKind.Phone, Paths.get(name)),
+                com.programmersbox.scrcpyviewer.emulator.AvdState.Failed(reason, cold = false, problem), null,
+                com.programmersbox.scrcpyviewer.state.EmulatorPrefs(),
+            )
+        val sdk = Paths.get("sdk")
+        val featureOff = "Windows Hypervisor Platform is off."
+        val noKvm = "This computer can't use KVM."
+        val firmwareOff = "Virtualization is off in this computer's BIOS."
+        val rows = mapOf(
+            row("Pixel 9", com.programmersbox.scrcpyviewer.emulator.AccelProblem.WindowsFeatureOff, featureOff) to listOf(featureOff, "Fix…", "Retry"),
+            row("Pixel 9", com.programmersbox.scrcpyviewer.emulator.AccelProblem.KvmNoAccess, noKvm) to listOf(noKvm, "Fix…", "Retry"),
+            row("Pixel 9", com.programmersbox.scrcpyviewer.emulator.AccelProblem.FirmwareOff, firmwareOff) to listOf(firmwareOff, "Retry"),
+        )
+        for (window in windows) for ((row, labels) in rows) onEdt {
+            val state = com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorsUiState(
+                sdk = com.programmersbox.scrcpyviewer.emulator.SdkLookup.Found(
+                    com.programmersbox.scrcpyviewer.emulator.AndroidSdk(sdk, sdk.resolve("emulator"), "37.3.10"),
+                ),
+                installFolder = com.programmersbox.scrcpyviewer.emulator.InstallFolder.Ready(sdk), rows = listOf(row),
+            )
+            val d = SceneDriver(ImageComposeScene(window, 600, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    Surface(Modifier.fillMaxSize()) {
+                        Box(Modifier.width(minOf(window - RAIL, 460).dp).padding(horizontal = 12.dp)) {
+                            com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorSection(state, {}, {}, motion = false, now = { 0 })
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(60)
+                for (label in labels) check(d, label, window, "Row at $window")
+                if ("Fix…" in labels) {
+                    d.clickText("Fix…", window)
+                    d.frames(60)
+                    val inDialog = if (featureOff in labels) listOf("Turn on", "Cancel") else listOf("Copy", "sudo gpasswd -a \$USER kvm", "Close")
+                    for (label in inDialog) check(d, label, window, "Fix dialog at $window")
+                }
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     private fun emulatorDownload(major: Int, license: com.programmersbox.scrcpyviewer.emulator.packages.License) =
         com.programmersbox.scrcpyviewer.emulator.ApiLevel(major).let { api ->
             val tag = "google_apis_playstore"

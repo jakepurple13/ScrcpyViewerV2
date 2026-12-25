@@ -18,7 +18,9 @@ import com.programmersbox.scrcpyviewer.emulator.packages.InstallStep
 import com.programmersbox.scrcpyviewer.emulator.PendingState
 import com.programmersbox.scrcpyviewer.emulator.EmulatorDownloads
 import com.programmersbox.scrcpyviewer.emulator.ApiLevel
+import com.programmersbox.scrcpyviewer.emulator.AccelProblem
 import com.programmersbox.scrcpyviewer.emulator.AvdState
+import com.programmersbox.scrcpyviewer.emulator.TurnOnStatus
 import com.programmersbox.scrcpyviewer.emulator.BootStage
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
@@ -97,6 +99,9 @@ class EmulatorsViewModelTest {
     private val remoteImages = RemoteImages(HttpClient(MockEngine { error("no network in tests") }))
     private val license = License("android-sdk-license", "Terms")
     private var freeBytes = 100 * GB
+
+    private val checks = mutableListOf<FakeProcess>()
+    private val turnOnCode = CompletableDeferred<Int>()
 
     /** Set to hold the queue's tool downloads. */
     private var toolGate: CompletableDeferred<Unit>? = null
@@ -250,11 +255,14 @@ class EmulatorsViewModelTest {
         wipeData: suspend (Path) -> Unit = { error("no wipe expected") },
         deleteAvd: suspend (Avd, List<Path>) -> Unit = { avd, keep -> deleteAvdFiles(avd, keep) },
         ioContext: CoroutineContext = EmptyCoroutineContext,
+        // Never checked there, so that only the test of the check has one.
+        os: OpenPlatform = OpenPlatform.Mac,
     ) = EmulatorLauncher(
         adb = adb, devices = devices, settings = settings, mirrors = MirrorRequests(requested),
         logDir = tmp.resolve("logs"), scope = backgroundScope, starter = starter,
         clock = { testScheduler.currentTime }, isPortFree = { true }, uiContext = EmptyCoroutineContext,
-        wipeData = wipeData, deleteAvd = deleteAvd, sizeOf = { 1L shl 30 }, ioContext = ioContext,
+        wipeData = wipeData, deleteAvd = deleteAvd, sizeOf = { 1L shl 30 }, ioContext = ioContext, os = os,
+        startCheck = { _, _ -> FakeProcess().also { checks += it } }, runElevated = { turnOnCode.await() },
     )
 
     private fun TestScope.notices(launcher: EmulatorLauncher): List<EmulatorNotice> {
@@ -282,6 +290,68 @@ class EmulatorsViewModelTest {
     ).also {
         it.onEvent(EmulatorEvent.Reload)
         runCurrent()
+    }
+
+    private fun TestScope.failedCheck() {
+        checks.last().exit.complete(6)
+        runCurrent()
+    }
+
+    @Test
+    fun `turning virtualization on is said in its row, and starts it again`() = runTest {
+        sdk()
+        avd("Pixel_9", "Pixel 9")
+        avd("Tablet", "Tablet")
+        val vm = viewModel(launcher(os = OpenPlatform.Windows))
+        vm.onEvent(EmulatorEvent.ColdBoot("Pixel_9"))
+        runCurrent()
+        failedCheck()
+        vm.onEvent(EmulatorEvent.TurnOnVirtualization("Pixel_9"))
+        runCurrent()
+        assertEquals(TurnOnStatus.Waiting, vm.row("Pixel_9").turnOn)
+        assertEquals(TurnOnStatus.NotAsked, vm.row("Tablet").turnOn, "it has no such problem")
+        turnOnCode.complete(0)
+        runCurrent()
+        assertIs<AvdState.Booting>(vm.row("Pixel_9").state)
+        checks.last().exit.complete(0)
+        runCurrent()
+        assertTrue("-no-snapshot-load" in starter.commands.single())
+    }
+
+    @Test
+    fun `a needed restart stays in the row through a retry`() = runTest {
+        sdk()
+        avd("Pixel_9", "Pixel 9")
+        val vm = viewModel(launcher(os = OpenPlatform.Windows))
+        vm.onEvent(EmulatorEvent.Start("Pixel_9"))
+        runCurrent()
+        failedCheck()
+        vm.onEvent(EmulatorEvent.TurnOnVirtualization("Pixel_9"))
+        turnOnCode.complete(3010)
+        runCurrent()
+        assertEquals(TurnOnStatus.RestartNeeded, vm.row("Pixel_9").turnOn)
+        vm.onEvent(EmulatorEvent.Retry("Pixel_9"))
+        runCurrent()
+        assertIs<AvdState.Booting>(vm.row("Pixel_9").state)
+        failedCheck()
+        assertEquals(TurnOnStatus.RestartNeeded, vm.row("Pixel_9").turnOn)
+    }
+
+    @Test
+    fun `a start after its tools are installed is checked too`() = runTest {
+        sdk(withEmulator = false)
+        avd("Pixel_9", "Pixel 9")
+        val vm = viewModel(launcher(os = OpenPlatform.Linux), versions = lists())
+        vm.load()
+        runCurrent()
+        vm.onEvent(EmulatorEvent.InstallAndStart("Pixel_9", cold = false, acceptedLicenses = setOf(license)))
+        runCurrent()
+        assertEquals(1, checks.size)
+        assertIs<AvdState.Booting>(vm.row("Pixel_9").state)
+        assertEquals(emptyList(), starter.commands)
+        checks.single().exit.complete(11)
+        runCurrent()
+        assertEquals(AccelProblem.KvmNoAccess, assertIs<AvdState.Failed>(vm.row("Pixel_9").state).problem)
     }
 
     private fun EmulatorsViewModel.row(id: String) = state.value.rows.first { it.avd.id == id }

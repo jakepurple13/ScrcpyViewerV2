@@ -14,7 +14,9 @@ import com.programmersbox.scrcpyviewer.emulator.packages.License
 import com.programmersbox.scrcpyviewer.emulator.PendingState
 import com.programmersbox.scrcpyviewer.emulator.PendingEmulator
 import com.programmersbox.scrcpyviewer.emulator.EmulatorDownloads
+import com.programmersbox.scrcpyviewer.emulator.AccelProblem
 import com.programmersbox.scrcpyviewer.emulator.AvdState
+import com.programmersbox.scrcpyviewer.emulator.TurnOnStatus
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
 import com.programmersbox.scrcpyviewer.emulator.ImageUse
 import com.programmersbox.scrcpyviewer.emulator.NewAvd
@@ -74,6 +76,8 @@ data class EmulatorRow(
     val exiting: Boolean = false,
     /** Its files are being deleted: it cannot start, be wiped or be deleted again. */
     val deleting: Boolean = false,
+    /** Where turning on Windows Hypervisor Platform is, when it failed for want of that. */
+    val turnOn: TurnOnStatus = TurnOnStatus.NotAsked,
 )
 
 /** Where the lists of versions to download are. */
@@ -178,6 +182,9 @@ sealed interface EmulatorEvent {
     data class CancelInstall(val avdId: String) : EmulatorEvent
     data class RetryInstall(val avdId: String) : EmulatorEvent
 
+    /** Turn on, in the dialog behind Fix…: only then does Windows ask for administrator rights. Starts the emulator after. */
+    data class TurnOnVirtualization(val avdId: String) : EmulatorEvent
+
     /** The New emulator dialog opened, or its Retry was pressed. */
     data object LoadVersions : EmulatorEvent
 
@@ -222,6 +229,7 @@ private data class LauncherState(
     val wiping: Set<String>,
     val alive: Set<String>,
     val deleting: Set<String>,
+    val turnOn: TurnOnStatus,
 )
 
 /**
@@ -283,7 +291,7 @@ class EmulatorsViewModel(
 
     val state: StateFlow<EmulatorsUiState> = combine(
         combine(catalog, downloads.pending, downloads.installing, loading, ::Listing), sizes,
-        combine(launcher.states, launcher.wiping, launcher.processAlive, launcher.deleting, ::LauncherState),
+        combine(launcher.states, launcher.wiping, launcher.processAlive, launcher.deleting, launcher.turnOnStatus, ::LauncherState),
         launcher.bootingSerials, settings.settings,
     ) { listing, sizes, launched, booting, s ->
         val cat = listing.catalog
@@ -300,11 +308,14 @@ class EmulatorsViewModel(
             sdk = cat.sdk,
             // Only catalog AVDs: the launcher's map may hold others (an emulator of a Gradle managed device).
             rows = avds.map { avd ->
+                val state = launched.avds[avd.id] ?: AvdState.Stopped
                 EmulatorRow(
-                    avd, launched.avds[avd.id] ?: AvdState.Stopped, sizes[avd.dir], s.emulatorPrefs[avd.id] ?: EmulatorPrefs(),
+                    avd, state, sizes[avd.dir], s.emulatorPrefs[avd.id] ?: EmulatorPrefs(),
                     wiping = avd.id in launched.wiping,
                     exiting = avd.id in launched.alive,
                     deleting = avd.id in launched.deleting,
+                    turnOn = launched.turnOn.takeIf { (state as? AvdState.Failed)?.problem == AccelProblem.WindowsFeatureOff }
+                        ?: TurnOnStatus.NotAsked,
                 )
             },
             expanded = s.emulatorsExpanded,
@@ -387,6 +398,7 @@ class EmulatorsViewModel(
             is EmulatorEvent.InstallAndStart -> installAndStart(event)
             is EmulatorEvent.CancelInstall -> announceCanceled(downloads.cancelInstall(event.avdId))
             is EmulatorEvent.RetryInstall -> downloads.retryInstall(event.avdId)
+            is EmulatorEvent.TurnOnVirtualization -> turnOnVirtualization(event.avdId)
             EmulatorEvent.LoadVersions -> load()
             is EmulatorEvent.CancelPending -> cancel(event.key)
             is EmulatorEvent.RetryPending -> downloads.retry(event.key)
@@ -418,6 +430,12 @@ class EmulatorsViewModel(
         if (from.tools.needed?.isEmpty() != true) return
         launcher.start(avd, sdk, cold)
         reload(measure = false)
+    }
+
+    private fun turnOnVirtualization(avdId: String) {
+        val current = catalog.value
+        val sdk = (current.sdk as? SdkLookup.Found)?.sdk ?: return
+        current.avds.firstOrNull { it.id == avdId }?.let { launcher.launchTurnOn(it, sdk) }
     }
 
     /** The dialog's checks are made again, as for [create]. */

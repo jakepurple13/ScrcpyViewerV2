@@ -54,7 +54,9 @@ import com.programmersbox.scrcpyviewer.ui.devices.info.Load
 import com.programmersbox.scrcpyviewer.emulator.AndroidSdk
 import com.programmersbox.scrcpyviewer.emulator.Avd
 import com.programmersbox.scrcpyviewer.emulator.AvdKind
+import com.programmersbox.scrcpyviewer.emulator.AccelProblem
 import com.programmersbox.scrcpyviewer.emulator.AvdState
+import com.programmersbox.scrcpyviewer.emulator.TurnOnStatus
 import com.programmersbox.scrcpyviewer.emulator.BootStage
 import com.programmersbox.scrcpyviewer.emulator.SdkLookup
 import com.programmersbox.scrcpyviewer.state.EmulatorPrefs
@@ -82,6 +84,7 @@ import com.programmersbox.scrcpyviewer.emulator.packages.License
 import com.programmersbox.scrcpyviewer.emulator.packages.RemotePackage
 import com.programmersbox.scrcpyviewer.emulator.packages.Revision
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.LicenseDialog
+import com.programmersbox.scrcpyviewer.ui.devices.emulators.AccelerationDialog
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.InstallEmulatorDialog
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorTools
 import com.programmersbox.scrcpyviewer.emulator.InstallFolder
@@ -515,6 +518,38 @@ class DevicesScreenshotTest {
                     InstallFolder.Ready(sdkRoot), supported = true, freeSpace = 100 * gib, home = null,
                     onLoad = {}, onStart = {}, onDismiss = {}, motion = true,
                 )
+            }
+        }
+    }
+
+    /** Computers that can't run an emulator yet: each problem's row, and the dialog behind Fix…. */
+    @Test
+    fun `emulators without virtualization`() {
+        fun failed(problem: AccelProblem, reason: String) = AvdState.Failed(reason, cold = false, problem)
+        val featureOff = failed(AccelProblem.WindowsFeatureOff, "Windows Hypervisor Platform is off.")
+        val rows = allStates.copy(
+            rows = listOf(
+                emuRow(headsUp, featureOff),
+                emuRow(pixel9, featureOff).copy(turnOn = TurnOnStatus.RestartNeeded),
+                emuRow(pixelTablet, failed(AccelProblem.KvmMissing, "This computer can't use KVM.")),
+                emuRow(tv, failed(AccelProblem.FirmwareOff, "Virtualization is off in this computer's BIOS.")),
+                emuRow(wear, AvdState.Stopped),
+            ),
+        )
+        val dialogs = mapOf(
+            "turn-on" to (AccelProblem.WindowsFeatureOff to TurnOnStatus.NotAsked),
+            "waiting" to (AccelProblem.WindowsFeatureOff to TurnOnStatus.Waiting),
+            "failed" to (AccelProblem.WindowsFeatureOff to TurnOnStatus.Failed),
+            "restart" to (AccelProblem.WindowsFeatureOff to TurnOnStatus.RestartNeeded),
+            "kvm-access" to (AccelProblem.KvmNoAccess to TurnOnStatus.NotAsked),
+            "kvm-missing" to (AccelProblem.KvmMissing to TurnOnStatus.NotAsked),
+        )
+        val one = state.copy(devices = state.devices.take(1), advanced = false, errors = emptyMap(), canMirror = true)
+        for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) for (width in listOf(360, 1000)) {
+            val theme = mode.name.lowercase()
+            render("accel-$theme-rows-$width.png", mode, one, width = width, listWidthPx = 460.takeIf { width == 1000 }, emulators = rows)
+            for ((name, shown) in dialogs) renderEmulatorDialog("accel-$theme-$name-$width.png", mode, width, 640) {
+                AccelerationDialog(true, shown.first, shown.second, onTurnOn = {}, onDismiss = {}, motion = true, openLink = {})
             }
         }
     }

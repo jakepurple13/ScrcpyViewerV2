@@ -38,6 +38,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
@@ -83,6 +84,8 @@ internal fun EmulatorDialog(
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val dismiss = remember { { close { currentOnDismiss() } } }
     val scrimColor = remember { DialogProperties().scrimColor }
+    // A dialog layer brings Compose's own, which needs AWT; the app's works without (see ProvideAppClipboard).
+    val clipboard = LocalClipboard.current
     val shape = if (currentStyle == ThemeStyle.Retro) RectangleShape else MaterialTheme.shapes.extraLarge
     Dialog(
         onDismissRequest = dismiss,
@@ -126,7 +129,7 @@ internal fun EmulatorDialog(
                 shape = shape,
             ) {
                 // The shared controls inside read reduce motion from here.
-                CompositionLocalProvider(LocalReduceMotion provides !motion) { content(close) }
+                CompositionLocalProvider(LocalReduceMotion provides !motion, LocalClipboard provides clipboard) { content(close) }
             }
         }
     }
