@@ -363,7 +363,7 @@ private fun KindTag(kind: SwitchKind) {
 fun kindLegendText(kind: SwitchKind): String = when (kind) {
     SwitchKind.Reads -> "only looks."
     SwitchKind.PrivateData -> "can show private things."
-    SwitchKind.Changes -> "changes the phone. Each one is Off, Ask or Allow."
+    SwitchKind.Changes -> "changes the phone or your emulators. Each one is Off, Ask or Allow."
 }
 
 /** Under this width a legend line puts its text under its tag. */

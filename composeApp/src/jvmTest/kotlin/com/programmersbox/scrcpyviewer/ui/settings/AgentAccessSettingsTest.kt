@@ -646,7 +646,7 @@ class AgentAccessSettingsTest {
             tab("Phone")
             for (label in listOf(
                 "Reads", "only looks.", "Private data", "can show private things.", "Changes",
-                "changes the phone. Each one is Off, Ask or Allow.",
+                "changes the phone or your emulators. Each one is Off, Ask or Allow.",
             )) {
                 assertTrue(shown(label), "legend: $label")
             }
